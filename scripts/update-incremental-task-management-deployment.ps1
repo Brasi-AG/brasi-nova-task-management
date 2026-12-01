@@ -270,6 +270,7 @@ $script:ZipNamePattern = '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip\z'
 $script:JarNamePattern = '^[A-Za-z0-9][A-Za-z0-9._-]*\.jar\z'
 $script:ReleasePattern = '^[A-Za-z0-9][A-Za-z0-9._-]*\z'
 $script:PathSegmentPattern = '^[A-Za-z0-9._+-]+\z'
+$script:ManifestSchemaVersion = 1
 
 function Stop-InvalidManifest([string]$Field, [object]$Value) {
   throw "Manifest ungueltig: $Field '$Value' - Abbruch vor jedem Download, jedem Loeschen und jedem Stop."
@@ -313,6 +314,12 @@ function Test-ManifestFilePath([object]$Value) {
 function Assert-ManifestValid([object]$Manifest) {
   if ($null -eq $Manifest -or $Manifest -isnot [System.Management.Automation.PSCustomObject]) {
     Stop-InvalidManifest "Wurzel" "kein JSON-Objekt"
+  }
+  # Der DistBuilder schreibt schemaVersion als JSON-Zahl 1 (DeploymentDistBuilder: new Manifest(1, ...)); jede andere
+  # Fassung, ein Text oder ein Wahrheitswert ($true -eq 1) wird nicht gedeutet
+  $schemaVersion = Get-ManifestValue $Manifest "schemaVersion"
+  if (-not ($schemaVersion -is [int] -or $schemaVersion -is [long]) -or $schemaVersion -ne $script:ManifestSchemaVersion) {
+    Stop-InvalidManifest "schemaVersion (erwartet $($script:ManifestSchemaVersion))" $schemaVersion
   }
   $application = Get-ManifestValue $Manifest "applicationArtifact"
   if ($null -eq $application -or $application -isnot [System.Management.Automation.PSCustomObject]) {
@@ -414,6 +421,7 @@ function Assert-ManifestValid([object]$Manifest) {
   $seenFilePaths = @{}
   $seenFilePaths[$applicationPath.Replace('\', '/').ToLowerInvariant()] = $true
   $applicationEntries = 0
+  $applicationFile = $null
   $filesPerClassification = @{}
   foreach ($classification in $script:BundleClassifications) {
     $filesPerClassification[$classification] = 0
@@ -460,10 +468,23 @@ function Assert-ManifestValid([object]$Manifest) {
     if (-not (Test-ManifestSize $fileSize)) {
       Stop-InvalidManifest "files[].size ($filePath)" $fileSize
     }
+    if ($fileClassification -ceq "application") {
+      $applicationFile = $file
+    }
   }
   # Der DistBuilder schreibt die Anwendung immer als genau einen files[]-Eintrag (Pfad wie applicationArtifact.path)
   if ($applicationEntries -ne 1) {
     Stop-InvalidManifest "files[].classification (genau ein Eintrag application erwartet)" "gefunden: $applicationEntries"
+  }
+  # Der Anwendungseintrag beschreibt dieselbe Datei wie applicationArtifact: Hash und Groesse muessen gleich sein,
+  # sonst bleibt offen, welche Angabe gilt (Groesse als decimal wie bei den Zaehlern)
+  $applicationFileSha = Get-ManifestValue $applicationFile "sha256"
+  if ($applicationFileSha -cne $applicationSha) {
+    Stop-InvalidManifest "files[].sha256 (Anwendung, abweichend von applicationArtifact.sha256)" $applicationFileSha
+  }
+  $applicationFileSize = Get-ManifestValue $applicationFile "size"
+  if ([decimal]$applicationFileSize -ne [decimal]$applicationSize) {
+    Stop-InvalidManifest "files[].size (Anwendung, abweichend von applicationArtifact.size)" $applicationFileSize
   }
   # Zaehler und files[] muessen zusammenpassen: je Bundle-Klasse und insgesamt (samt Anwendung). Ein fehlender oder
   # zusaetzlicher Bibliothekseintrag faellt sonst nicht auf. Vergleich als decimal, damit grosse Zahlen weder
@@ -480,19 +501,21 @@ function Assert-ManifestValid([object]$Manifest) {
 
 # Abschlusspruefung des gestagten Standes (fail-closed): laeuft nach dem Staging aller Dateien und vor dem Stop.
 # Jede Datei (Anwendung und alle Manifest-Dateien ausser der Anwendung) muss im Staging liegen und Groesse sowie
-# Hash des Manifests haben (Get-DeploymentSha256: Snapshot- und interne JARs ueber den Inhaltshash). lib\ darf genau die
-# Manifest-Dateien enthalten, keine weitere. Das faengt ab, was die Einzelpruefungen beim Kopieren nicht sehen
-# (ueberschriebene oder nachtraeglich geaenderte Dateien, fremde Dateien im Staging).
+# Hash des Manifests haben (Get-DeploymentSha256: Snapshot- und interne JARs ueber den Inhaltshash). application\ darf
+# genau die Anwendung, lib\ genau die Manifest-Dateien enthalten, keine weitere (auch nicht in Unterordnern). Das faengt
+# ab, was die Einzelpruefungen beim Kopieren nicht sehen (ueberschriebene oder nachtraeglich geaenderte Dateien, fremde
+# Dateien im Staging).
 function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
   $failureTail = "Abbruch vor dem Stop."
   $checks = New-Object System.Collections.Generic.List[object]
   $application = $Manifest.applicationArtifact
   $checks.Add(@{ Path = [string]$application.path; Size = [int64]$application.size; Sha256 = [string]$application.sha256; Classification = "application" })
-  $expectedLibPaths = @{}
+  $expectedPaths = @{}
+  $expectedPaths[([string]$application.path).Replace('\', '/').ToLowerInvariant()] = $true
   foreach ($file in @($Manifest.files)) {
     if ($file.classification -eq "application") { continue }
     $checks.Add(@{ Path = [string]$file.path; Size = [int64]$file.size; Sha256 = [string]$file.sha256; Classification = [string]$file.classification })
-    $expectedLibPaths[([string]$file.path).Replace('\', '/').ToLowerInvariant()] = $true
+    $expectedPaths[([string]$file.path).Replace('\', '/').ToLowerInvariant()] = $true
   }
   foreach ($check in $checks) {
     $staged = Join-Path $Staging $check.Path
@@ -508,18 +531,20 @@ function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
       throw "Abschlusspruefung Staging: $($check.Path) weicht vom SHA-256 im Manifest ab - $failureTail"
     }
   }
-  $libRoot = [System.IO.Path]::GetFullPath((Join-Path $Staging "lib")).TrimEnd('\') + '\'
-  $extraPaths = New-Object System.Collections.Generic.List[string]
-  if (Test-Path -LiteralPath $libRoot -PathType Container) {
-    foreach ($entry in @(Get-ChildItem -LiteralPath $libRoot -Recurse -Force | Where-Object { -not $_.PSIsContainer })) {
-      $relative = "lib/" + $entry.FullName.Substring($libRoot.Length).Replace('\', '/')
-      if (-not $expectedLibPaths.ContainsKey($relative.ToLowerInvariant())) {
-        $extraPaths.Add($relative)
+  foreach ($folder in @("application", "lib")) {
+    $folderRoot = [System.IO.Path]::GetFullPath((Join-Path $Staging $folder)).TrimEnd('\') + '\'
+    $extraPaths = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $folderRoot -PathType Container) {
+      foreach ($entry in @(Get-ChildItem -LiteralPath $folderRoot -Recurse -Force | Where-Object { -not $_.PSIsContainer })) {
+        $relative = $folder + "/" + $entry.FullName.Substring($folderRoot.Length).Replace('\', '/')
+        if (-not $expectedPaths.ContainsKey($relative.ToLowerInvariant())) {
+          $extraPaths.Add($relative)
+        }
       }
     }
-  }
-  if ($extraPaths.Count -gt 0) {
-    throw "Abschlusspruefung Staging: lib enthaelt Dateien ausserhalb des Manifests: $($extraPaths -join ', ') - $failureTail"
+    if ($extraPaths.Count -gt 0) {
+      throw "Abschlusspruefung Staging: $folder enthaelt Dateien ausserhalb des Manifests: $($extraPaths -join ', ') - $failureTail"
+    }
   }
 }
 
