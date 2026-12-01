@@ -582,6 +582,127 @@ Describe "incremental updater manifest validation and run lock" {
     Test-Path -LiteralPath (Join-Path $fixture.Root "current\application") | Should -Be $false
   }
 
+  It "verifies the staged release once more before the stop and rejects an extra file in the staging root" {
+    $fixture = New-ValidationFixture "stage-extra-root" -WithCache
+    # Die Attrappe legt nach dem Kopieren des Manifests eine fremde Datei neben das Manifest in den Wurzelordner des Stagings
+    function global:Copy-Item {
+      param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+      Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      if ($Destination -like "*_staging*deployment-manifest.json") {
+        Set-Content -LiteralPath (Join-Path (Split-Path -Parent $Destination) "application.yml") -Value "extra" -Encoding ASCII
+      }
+    }
+    try {
+      $result = Invoke-ValidationUpdater $fixture
+    } finally {
+      Microsoft.PowerShell.Management\Remove-Item Function:\Copy-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    $result.Failure | Should -Match "Abschlusspruefung Staging: Wurzelordner enthaelt Dateien ausserhalb des Manifests: application\.yml"
+    $result.Failure | Should -Match "Abbruch vor dem Stop"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\application.yml") | Should -Be $false
+  }
+
+  It "verifies the staged release once more before the stop and rejects a foreign folder with files in the staging root" {
+    $fixture = New-ValidationFixture "stage-extra-root-folder" -WithCache
+    # Die Attrappe legt nach dem Kopieren des Manifests einen fremden Ordner mit Datei (config\application.yml) in den Wurzelordner des Stagings
+    function global:Copy-Item {
+      param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+      Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      if ($Destination -like "*_staging*deployment-manifest.json") {
+        $configFolder = Join-Path (Split-Path -Parent $Destination) "config"
+        New-Item -ItemType Directory -Force -Path $configFolder | Out-Null
+        Set-Content -LiteralPath (Join-Path $configFolder "application.yml") -Value "extra" -Encoding ASCII
+      }
+    }
+    try {
+      $result = Invoke-ValidationUpdater $fixture
+    } finally {
+      Microsoft.PowerShell.Management\Remove-Item Function:\Copy-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    $result.Failure | Should -Match "Abschlusspruefung Staging: Wurzelordner enthaelt Dateien ausserhalb des Manifests: config/ - Abbruch vor dem Stop"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    # Weder gestoppt noch getauscht: der alte Stand bleibt unberuehrt, config kommt nicht nach current
+    ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\config") | Should -Be $false
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\application") | Should -Be $false
+  }
+
+  It "verifies the staged release once more before the stop and rejects a missing manifest file in the staging" {
+    $fixture = New-ValidationFixture "stage-manifest-missing" -WithCache
+    # Die Attrappe entfernt das Manifest direkt nach dem Kopieren wieder aus dem Staging
+    function global:Copy-Item {
+      param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+      Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      if ($Destination -like "*_staging*deployment-manifest.json") {
+        Microsoft.PowerShell.Management\Remove-Item -LiteralPath $Destination -Force
+      }
+    }
+    try {
+      $result = Invoke-ValidationUpdater $fixture
+    } finally {
+      Microsoft.PowerShell.Management\Remove-Item Function:\Copy-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    $result.Failure | Should -Match "Abschlusspruefung Staging: deployment-manifest\.json fehlt im Staging - Abbruch vor dem Stop"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    # Weder gestoppt noch getauscht: der alte Stand bleibt unberuehrt
+    ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\lib") | Should -Be $false
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\deployment-manifest.json") | Should -Be $false
+  }
+
+  It "verifies the staged release once more before the stop and rejects a damaged manifest file in the staging" {
+    $fixture = New-ValidationFixture "stage-manifest-damaged" -WithCache
+    # Die Attrappe ueberschreibt das Manifest direkt nach dem Kopieren im Staging mit einem leeren Objekt
+    function global:Copy-Item {
+      param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+      Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      if ($Destination -like "*_staging*deployment-manifest.json") {
+        [System.IO.File]::WriteAllText($Destination, "{}")
+      }
+    }
+    try {
+      $result = Invoke-ValidationUpdater $fixture
+    } finally {
+      Microsoft.PowerShell.Management\Remove-Item Function:\Copy-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    $result.Failure | Should -Match "Abschlusspruefung Staging: deployment-manifest\.json weicht vom geprueften Manifest ab - Abbruch vor dem Stop"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\lib") | Should -Be $false
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\deployment-manifest.json") | Should -Be $false
+  }
+
+  # ConvertTo-Json schreibt 2.0 oder 2e0 nicht zurueck; der Fall ersetzt die Zahl deshalb im Manifesttext der gh-Attrappe
+  It "rejects a counter written as <literal> in the manifest text" -ForEach @(
+    @{ literal = "2.0" },
+    @{ literal = "2e0" },
+    @{ literal = "2E0" }
+  ) {
+    $fixture = New-ValidationFixture ("rule-integer-" + (Get-LabelSha256 $literal).Substring(0, 12))
+    $stored = Join-Path $fixture.Store "deployment-manifest.json"
+    $text = Get-Content -Raw -LiteralPath $stored
+    $pattern = '("fileCount":\s*)2(\s*[,}\r\n])'
+    @([regex]::Matches($text, $pattern)).Count | Should -Be 1
+    [regex]::Replace($text, $pattern, '${1}' + $literal + '${2}') | Set-Content -LiteralPath $stored -Encoding UTF8 -NoNewline
+
+    $result = Invoke-ValidationUpdater $fixture
+
+    $result.Failure | Should -Match "Manifest ungueltig: summary\.fileCount"
+    $result.Failure | Should -Match "Abbruch vor jedem Download, jedem Loeschen und jedem Stop"
+    @(Get-GhLogLines $fixture.GhLog).Count | Should -Be 1
+    ($global:UpdaterCalls -join ",") | Should -Be ""
+  }
+
   It "keeps a guard file outside the cache when contentSha256 points there" {
     # Mit vollstaendigem Cache erreichte ein ungeprueftes Manifest das rekursive Loeschen von _deploy
     $fixture = New-ValidationFixture "victim" { param($m) (Get-LibBundle $m).contentSha256 = '..\..\_deploy' } -WithCache
@@ -697,7 +818,10 @@ Describe "incremental updater final staging verification" {
           (New-ManifestFileEntry "lib\b.jar" "third-party-dependencies" $libB (Get-TestSha256 $libB))
         )
       }
-      @{ Staging = $staging; Manifest = $manifest; App = $app; LibA = $libA; LibB = $libB }
+      # Das gestagte Manifest ist die Kopie des geprueften Manifests; ManifestSha256 ist der Hash der Quelle beim Lesen
+      $stagedManifest = Join-Path $staging "deployment-manifest.json"
+      $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $stagedManifest -Encoding ASCII
+      @{ Staging = $staging; Manifest = $manifest; App = $app; LibA = $libA; LibB = $libB; StagedManifest = $stagedManifest; ManifestSha256 = (Get-TestSha256 $stagedManifest) }
     }
   }
 
@@ -709,7 +833,7 @@ Describe "incremental updater final staging verification" {
     . ([scriptblock]::Create($script:StagedCheckSource))
     $fixture = New-StagedFixture "final-ok"
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Not -Throw
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Not -Throw
   }
 
   It "rejects a staged library with changed content of the same size" {
@@ -717,7 +841,7 @@ Describe "incremental updater final staging verification" {
     $fixture = New-StagedFixture "final-sha"
     Set-Content -LiteralPath $fixture.LibA -Value "library X" -Encoding ASCII
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw "*lib/a.jar*"
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*lib/a.jar*"
   }
 
   It "rejects a staged library with a different size" {
@@ -725,7 +849,7 @@ Describe "incremental updater final staging verification" {
     $fixture = New-StagedFixture "final-size"
     Set-Content -LiteralPath $fixture.LibB -Value "library b but longer" -Encoding ASCII
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw "*b.jar*Groesse*"
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*b.jar*Groesse*"
   }
 
   It "rejects a changed staged application artifact" {
@@ -733,7 +857,7 @@ Describe "incremental updater final staging verification" {
     $fixture = New-StagedFixture "final-app"
     Set-Content -LiteralPath $fixture.App -Value "application!" -Encoding ASCII
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw "*app.jar*"
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*app.jar*"
   }
 
   It "rejects a missing staged library" {
@@ -741,7 +865,7 @@ Describe "incremental updater final staging verification" {
     $fixture = New-StagedFixture "final-missing"
     Remove-Item -LiteralPath $fixture.LibA
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw "*lib/a.jar*fehlt*"
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*lib/a.jar*fehlt*"
   }
 
   It "rejects an extra file in the staged lib folder, also in a subfolder" -ForEach @(
@@ -754,7 +878,7 @@ Describe "incremental updater final staging verification" {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $extraPath) | Out-Null
     Set-Content -LiteralPath $extraPath -Value "not in manifest" -Encoding ASCII
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw "*extra.jar*"
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*extra.jar*"
   }
 
   It "rejects an extra file in the staged application folder (<extra>)" -ForEach @(
@@ -770,7 +894,146 @@ Describe "incremental updater final staging verification" {
     Set-Content -LiteralPath $extraPath -Value "not in manifest" -Encoding ASCII
     $expected = "*application/" + $extra.Replace('\', '/') + "*"
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw $expected
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw $expected
+  }
+
+  # Im Wurzelordner legt der Updater neben application\ und lib\ nur deployment-manifest.json ab; die Datei muss
+  # vorhanden sein und dem Manifest entsprechen, das gelesen und geprueft wurde (SHA-256 der Quelle)
+  It "rejects a staging without the manifest file" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-manifest-missing"
+    Remove-Item -LiteralPath $fixture.StagedManifest
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*Abschlusspruefung Staging: deployment-manifest.json fehlt im Staging - Abbruch vor dem Stop.*"
+  }
+
+  It "rejects a staged manifest file that differs from the checked manifest (<case>)" -ForEach @(
+    @{ case = "leeres Objekt"; mutate = { param($path) [System.IO.File]::WriteAllText($path, "{}") } },
+    @{ case = "leere Datei"; mutate = { param($path) [System.IO.File]::WriteAllBytes($path, [byte[]]@()) } },
+    @{ case = "abgeschnitten"; mutate = { param($path) $text = [System.IO.File]::ReadAllText($path); [System.IO.File]::WriteAllText($path, $text.Substring(0, [int]($text.Length / 2))) } },
+    @{ case = "ein Zeichen angehaengt"; mutate = { param($path) [System.IO.File]::AppendAllText($path, " ") } }
+  ) {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture ("final-root-manifest-changed-" + (Get-LabelSha256 $case).Substring(0, 8))
+    & $mutate $fixture.StagedManifest
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*Abschlusspruefung Staging: deployment-manifest.json weicht vom geprueften Manifest ab - Abbruch vor dem Stop.*"
+  }
+
+  It "rejects a staged manifest file when the checked manifest has another hash" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-manifest-other-hash"
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging (Get-LabelSha256 "other manifest") } | Should -Throw "*deployment-manifest.json weicht vom geprueften Manifest ab - Abbruch vor dem Stop.*"
+  }
+
+  It "rejects an extra file in the staging root (<extra>)" -ForEach @(
+    @{ extra = "application.yml" },
+    @{ extra = "extra.jar" },
+    @{ extra = "deployment-manifest.json.bak" },
+    @{ extra = ".env" }
+  ) {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture ("final-root-extra-" + (Get-LabelSha256 $extra).Substring(0, 8))
+    Set-Content -LiteralPath (Join-Path $fixture.Staging $extra) -Value "not in manifest" -Encoding ASCII
+    $expected = "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: " + $extra + " - Abbruch vor dem Stop.*"
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw $expected
+  }
+
+  It "rejects an extra folder in the staging root (<extra>)" -ForEach @(
+    @{ extra = "config"; withFile = $true; hidden = $false },
+    @{ extra = "empty-folder"; withFile = $false; hidden = $false },
+    @{ extra = ".hidden-folder"; withFile = $false; hidden = $true },
+    @{ extra = "hidden-config"; withFile = $true; hidden = $true }
+  ) {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture ("final-root-folder-" + (Get-LabelSha256 $extra).Substring(0, 8))
+    $extraFolder = Join-Path $fixture.Staging $extra
+    New-Item -ItemType Directory -Force -Path $extraFolder | Out-Null
+    if ($withFile) {
+      Set-Content -LiteralPath (Join-Path $extraFolder "application.yml") -Value "not in manifest" -Encoding ASCII
+    }
+    if ($hidden) {
+      $item = Get-Item -LiteralPath $extraFolder -Force
+      $item.Attributes = $item.Attributes -bor [System.IO.FileAttributes]::Hidden
+    }
+    $expected = "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: " + $extra + "/ - Abbruch vor dem Stop.*"
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw $expected
+  }
+
+  It "rejects a hidden file in the staging root" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-hidden-file"
+    $hiddenFile = Join-Path $fixture.Staging "secret.yml"
+    Set-Content -LiteralPath $hiddenFile -Value "not in manifest" -Encoding ASCII
+    $item = Get-Item -LiteralPath $hiddenFile -Force
+    $item.Attributes = $item.Attributes -bor [System.IO.FileAttributes]::Hidden
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: secret.yml - Abbruch vor dem Stop.*"
+  }
+
+  It "rejects a folder named like the manifest file in the staging root" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-manifest-folder"
+    Remove-Item -LiteralPath $fixture.StagedManifest
+    New-Item -ItemType Directory -Force -Path $fixture.StagedManifest | Out-Null
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: deployment-manifest.json/ - Abbruch vor dem Stop.*"
+  }
+
+  It "rejects a file named lib instead of the lib folder in the staging root" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-lib-file"
+    # Manifest nur mit der Anwendung: ohne Bibliotheksdateien faellt das fehlende lib-Verzeichnis nicht schon bei den Dateipruefungen auf
+    $fixture.Manifest.files = @($fixture.Manifest.files | Where-Object { $_.classification -eq "application" })
+    Remove-Item -LiteralPath (Join-Path $fixture.Staging "lib") -Recurse -Force
+    Set-Content -LiteralPath (Join-Path $fixture.Staging "lib") -Value "not a folder" -Encoding ASCII
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: lib - Abbruch vor dem Stop.*"
+  }
+
+  # Namen im Wurzelordner werden exakt verglichen (-ccontains); -contains ignorierte die Schreibweise.
+  # Auf dem Standard-NTFS (ohne Unterscheidung der Schreibweise) ist ein Application\ neben application\ nicht
+  # herstellbar. Der Fall "statt" laeuft deshalb mit einem echten Ordner, der von application in Application
+  # umbenannt wird, der Fall "neben" sowie Datei und lib mit einer Auflistung, der gemockte Eintraege angehaengt werden.
+  It "rejects the application folder written as Application instead of application" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-case-renamed"
+    Rename-Item -LiteralPath (Join-Path $fixture.Staging "application") -NewName "application-tmp"
+    Rename-Item -LiteralPath (Join-Path $fixture.Staging "application-tmp") -NewName "Application"
+    @(Get-ChildItem -LiteralPath $fixture.Staging -Force | ForEach-Object { $_.Name } | Sort-Object) | Should -Contain "Application"
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: Application/ - Abbruch vor dem Stop.*"
+  }
+
+  It "rejects an entry in the staging root that differs only in case (mocked listing: <extra>)" -ForEach @(
+    @{ extra = "Application"; container = $true; expected = "Application/" },
+    @{ extra = "LIB"; container = $true; expected = "LIB/" },
+    @{ extra = "Deployment-Manifest.json"; container = $false; expected = "Deployment-Manifest.json" }
+  ) {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture ("final-root-case-" + (Get-LabelSha256 $extra).Substring(0, 8))
+    $script:CaseStagingRoot = $fixture.Staging
+    $script:CaseEntries = @([pscustomobject]@{ Name = $extra; PSIsContainer = $container })
+    # Die echte Auflistung des Wurzelordners plus der Eintrag, der nur in der Schreibweise abweicht
+    function Get-ChildItem {
+      param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)
+      $real = @(Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters)
+      if ($LiteralPath -eq $script:CaseStagingRoot -and -not $Recurse) { return @($real + $script:CaseEntries) }
+      return $real
+    }
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Throw ("*Wurzelordner enthaelt Dateien ausserhalb des Manifests: " + $expected + " - Abbruch vor dem Stop.*")
+  }
+
+  It "accepts the application and lib folders together with the manifest file in the staging root" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-expected-entries"
+
+    @(Get-ChildItem -LiteralPath $fixture.Staging -Force | ForEach-Object { $_.Name } | Sort-Object) -join "," | Should -Be "application,deployment-manifest.json,lib"
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Not -Throw
   }
 
   It "compares a snapshot jar by its content hash, not by the raw file hash" {
@@ -795,7 +1058,60 @@ Describe "incremental updater final staging verification" {
     Copy-Item -LiteralPath $second -Destination $staged
     $fixture.Manifest.files = @($fixture.Manifest.files) + (New-ManifestFileEntry "lib/snap.jar" "snapshot-dependencies" $staged $expected)
 
-    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Not -Throw
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging $fixture.ManifestSha256 } | Should -Not -Throw
+  }
+}
+
+# Groessen und Zaehler nimmt der Updater nur als ganze JSON-Zahl ohne Bruch- und Exponentteil (wie Jackson ein long
+# schreibt). Windows PowerShell 5.1 liefert mit ConvertFrom-Json: 100 -> Int32, 9999999999 -> Int64, 100.0 -> Decimal
+# ("100.0"), 1e2 -> Double (100), 99999999999999999999 -> Decimal ohne Nachkommastellen. Entscheidung: angenommen
+# werden nur Int32 und Int64 ab 0; Decimal und Double werden immer abgelehnt, auch ohne Nachkommaanteil (1e2,
+# Zahlen ueber Int64, PowerShell 7 liefert 100.0 als Double 100). Die Typspalte haelt das Verhalten von 5.1 fest.
+Describe "incremental updater manifest size check" {
+  BeforeAll {
+    $script:SizeCheckAst = Get-UpdaterFunctions @("Test-ManifestSize") | Select-Object -First 1
+  }
+
+  It "defines Test-ManifestSize in the updater" {
+    $script:SizeCheckAst | Should -Not -BeNullOrEmpty
+  }
+
+  It "reads <literal> as <type> and returns <accepted>" -ForEach @(
+    @{ literal = "0"; type = "Int32"; accepted = $true },
+    @{ literal = "100"; type = "Int32"; accepted = $true },
+    @{ literal = "-0"; type = "Int32"; accepted = $true },
+    @{ literal = "9999999999"; type = "Int64"; accepted = $true },
+    @{ literal = "9223372036854775807"; type = "Int64"; accepted = $true },
+    @{ literal = "100.0"; type = "Decimal"; accepted = $false },
+    @{ literal = "0.0"; type = "Decimal"; accepted = $false },
+    @{ literal = "1.5"; type = "Decimal"; accepted = $false },
+    @{ literal = "1e2"; type = "Double"; accepted = $false },
+    @{ literal = "1E2"; type = "Double"; accepted = $false },
+    @{ literal = "99999999999999999999"; type = "Decimal"; accepted = $false },
+    @{ literal = "-1"; type = "Int32"; accepted = $false },
+    @{ literal = "-9999999999"; type = "Int64"; accepted = $false },
+    @{ literal = '"100"'; type = "String"; accepted = $false },
+    @{ literal = "true"; type = "Boolean"; accepted = $false },
+    @{ literal = "null"; type = "null"; accepted = $false },
+    @{ literal = "[100]"; type = "Object[]"; accepted = $false },
+    @{ literal = '{"v":100}'; type = "PSCustomObject"; accepted = $false }
+  ) {
+    . ([scriptblock]::Create($script:SizeCheckAst.Extent.Text))
+    $value = (ConvertFrom-Json ('{"v":' + $literal + '}')).v
+    $actualType = if ($null -eq $value) { "null" } else { $value.GetType().Name }
+
+    $actualType | Should -Be $type
+    Test-ManifestSize $value | Should -Be $accepted
+  }
+
+  It "rejects a double without fraction as PowerShell 7 reads 100.0 (<value>)" -ForEach @(
+    @{ value = [double]100 },
+    @{ value = [double]0 },
+    @{ value = [decimal]100 }
+  ) {
+    . ([scriptblock]::Create($script:SizeCheckAst.Extent.Text))
+
+    Test-ManifestSize $value | Should -Be $false
   }
 }
 
