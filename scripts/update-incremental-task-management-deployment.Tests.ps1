@@ -582,6 +582,51 @@ Describe "incremental updater manifest validation and run lock" {
     Test-Path -LiteralPath (Join-Path $fixture.Root "current\application") | Should -Be $false
   }
 
+  It "verifies the staged release once more before the stop and rejects an extra file in the staging root" {
+    $fixture = New-ValidationFixture "stage-extra-root" -WithCache
+    # Die Attrappe legt nach dem Kopieren des Manifests eine fremde Datei neben das Manifest in den Wurzelordner des Stagings
+    function global:Copy-Item {
+      param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+      Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      if ($Destination -like "*_staging*deployment-manifest.json") {
+        Set-Content -LiteralPath (Join-Path (Split-Path -Parent $Destination) "application.yml") -Value "extra" -Encoding ASCII
+      }
+    }
+    try {
+      $result = Invoke-ValidationUpdater $fixture
+    } finally {
+      Microsoft.PowerShell.Management\Remove-Item Function:\Copy-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    $result.Failure | Should -Match "Abschlusspruefung Staging: Wurzelordner enthaelt Dateien ausserhalb des Manifests: application\.yml"
+    $result.Failure | Should -Match "Abbruch vor dem Stop"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\application.yml") | Should -Be $false
+  }
+
+  # ConvertTo-Json schreibt 2.0 oder 2e0 nicht zurueck; der Fall ersetzt die Zahl deshalb im Manifesttext der gh-Attrappe
+  It "rejects a counter written as <literal> in the manifest text" -ForEach @(
+    @{ literal = "2.0" },
+    @{ literal = "2e0" },
+    @{ literal = "2E0" }
+  ) {
+    $fixture = New-ValidationFixture ("rule-integer-" + (Get-LabelSha256 $literal).Substring(0, 12))
+    $stored = Join-Path $fixture.Store "deployment-manifest.json"
+    $text = Get-Content -Raw -LiteralPath $stored
+    $pattern = '("fileCount":\s*)2(\s*[,}\r\n])'
+    @([regex]::Matches($text, $pattern)).Count | Should -Be 1
+    [regex]::Replace($text, $pattern, '${1}' + $literal + '${2}') | Set-Content -LiteralPath $stored -Encoding UTF8 -NoNewline
+
+    $result = Invoke-ValidationUpdater $fixture
+
+    $result.Failure | Should -Match "Manifest ungueltig: summary\.fileCount"
+    $result.Failure | Should -Match "Abbruch vor jedem Download, jedem Loeschen und jedem Stop"
+    @(Get-GhLogLines $fixture.GhLog).Count | Should -Be 1
+    ($global:UpdaterCalls -join ",") | Should -Be ""
+  }
+
   It "keeps a guard file outside the cache when contentSha256 points there" {
     # Mit vollstaendigem Cache erreichte ein ungeprueftes Manifest das rekursive Loeschen von _deploy
     $fixture = New-ValidationFixture "victim" { param($m) (Get-LibBundle $m).contentSha256 = '..\..\_deploy' } -WithCache
@@ -773,6 +818,30 @@ Describe "incremental updater final staging verification" {
     { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw $expected
   }
 
+  # Im Wurzelordner legt der Updater neben application\ und lib\ nur deployment-manifest.json ab
+  It "accepts the manifest file in the staging root" {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture "final-root-manifest"
+    Set-Content -LiteralPath (Join-Path $fixture.Staging "deployment-manifest.json") -Value "{}" -Encoding ASCII
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Not -Throw
+  }
+
+  It "rejects an extra file in the staging root (<extra>)" -ForEach @(
+    @{ extra = "application.yml" },
+    @{ extra = "extra.jar" },
+    @{ extra = "deployment-manifest.json.bak" },
+    @{ extra = ".env" }
+  ) {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture ("final-root-extra-" + (Get-LabelSha256 $extra).Substring(0, 8))
+    Set-Content -LiteralPath (Join-Path $fixture.Staging "deployment-manifest.json") -Value "{}" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $fixture.Staging $extra) -Value "not in manifest" -Encoding ASCII
+    $expected = "*Wurzelordner enthaelt Dateien ausserhalb des Manifests: " + $extra + " - Abbruch vor dem Stop.*"
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw $expected
+  }
+
   It "compares a snapshot jar by its content hash, not by the raw file hash" {
     . ([scriptblock]::Create($script:StagedCheckSource))
     $fixture = New-StagedFixture "final-snapshot"
@@ -796,6 +865,59 @@ Describe "incremental updater final staging verification" {
     $fixture.Manifest.files = @($fixture.Manifest.files) + (New-ManifestFileEntry "lib/snap.jar" "snapshot-dependencies" $staged $expected)
 
     { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Not -Throw
+  }
+}
+
+# Groessen und Zaehler nimmt der Updater nur als ganze JSON-Zahl ohne Bruch- und Exponentteil (wie Jackson ein long
+# schreibt). Windows PowerShell 5.1 liefert mit ConvertFrom-Json: 100 -> Int32, 9999999999 -> Int64, 100.0 -> Decimal
+# ("100.0"), 1e2 -> Double (100), 99999999999999999999 -> Decimal ohne Nachkommastellen. Entscheidung: angenommen
+# werden nur Int32 und Int64 ab 0; Decimal und Double werden immer abgelehnt, auch ohne Nachkommaanteil (1e2,
+# Zahlen ueber Int64, PowerShell 7 liefert 100.0 als Double 100). Die Typspalte haelt das Verhalten von 5.1 fest.
+Describe "incremental updater manifest size check" {
+  BeforeAll {
+    $script:SizeCheckAst = Get-UpdaterFunctions @("Test-ManifestSize") | Select-Object -First 1
+  }
+
+  It "defines Test-ManifestSize in the updater" {
+    $script:SizeCheckAst | Should -Not -BeNullOrEmpty
+  }
+
+  It "reads <literal> as <type> and returns <accepted>" -ForEach @(
+    @{ literal = "0"; type = "Int32"; accepted = $true },
+    @{ literal = "100"; type = "Int32"; accepted = $true },
+    @{ literal = "-0"; type = "Int32"; accepted = $true },
+    @{ literal = "9999999999"; type = "Int64"; accepted = $true },
+    @{ literal = "9223372036854775807"; type = "Int64"; accepted = $true },
+    @{ literal = "100.0"; type = "Decimal"; accepted = $false },
+    @{ literal = "0.0"; type = "Decimal"; accepted = $false },
+    @{ literal = "1.5"; type = "Decimal"; accepted = $false },
+    @{ literal = "1e2"; type = "Double"; accepted = $false },
+    @{ literal = "1E2"; type = "Double"; accepted = $false },
+    @{ literal = "99999999999999999999"; type = "Decimal"; accepted = $false },
+    @{ literal = "-1"; type = "Int32"; accepted = $false },
+    @{ literal = "-9999999999"; type = "Int64"; accepted = $false },
+    @{ literal = '"100"'; type = "String"; accepted = $false },
+    @{ literal = "true"; type = "Boolean"; accepted = $false },
+    @{ literal = "null"; type = "null"; accepted = $false },
+    @{ literal = "[100]"; type = "Object[]"; accepted = $false },
+    @{ literal = '{"v":100}'; type = "PSCustomObject"; accepted = $false }
+  ) {
+    . ([scriptblock]::Create($script:SizeCheckAst.Extent.Text))
+    $value = (ConvertFrom-Json ('{"v":' + $literal + '}')).v
+    $actualType = if ($null -eq $value) { "null" } else { $value.GetType().Name }
+
+    $actualType | Should -Be $type
+    Test-ManifestSize $value | Should -Be $accepted
+  }
+
+  It "rejects a double without fraction as PowerShell 7 reads 100.0 (<value>)" -ForEach @(
+    @{ value = [double]100 },
+    @{ value = [double]0 },
+    @{ value = [decimal]100 }
+  ) {
+    . ([scriptblock]::Create($script:SizeCheckAst.Extent.Text))
+
+    Test-ManifestSize $value | Should -Be $false
   }
 }
 

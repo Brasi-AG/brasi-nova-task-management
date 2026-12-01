@@ -288,11 +288,12 @@ function Test-ManifestText([object]$Value, [string]$Pattern) {
   return ($Value -is [string]) -and ($Value -cmatch $Pattern)
 }
 
-# Groesse: nicht negative ganze Zahl als JSON-Zahl (kein Text, kein Bruch, kein Wahrheitswert)
+# Groesse: nicht negative ganze JSON-Zahl ohne Bruch- und Exponentteil (kein Text, kein Wahrheitswert). Windows
+# PowerShell 5.1 liest solche Zahlen als Int32 oder Int64; Decimal (100.0, Zahlen ueber Int64) und Double (1e2) werden
+# auch ohne Nachkommaanteil abgelehnt.
 function Test-ManifestSize([object]$Value) {
-  if ($null -eq $Value -or $Value -is [string] -or $Value -is [bool]) { return $false }
-  if (-not ($Value -is [int] -or $Value -is [long] -or $Value -is [decimal] -or $Value -is [double])) { return $false }
-  return ([string]$Value) -cmatch '^[0-9]+\z'
+  if (-not ($Value -is [int] -or $Value -is [long])) { return $false }
+  return $Value -ge 0
 }
 
 # Relativer Dateipfad unter application\ oder lib\; Trenner / oder \; kein .- oder ..-Segment, kein leeres Segment,
@@ -502,9 +503,9 @@ function Assert-ManifestValid([object]$Manifest) {
 # Abschlusspruefung des gestagten Standes (fail-closed): laeuft nach dem Staging aller Dateien und vor dem Stop.
 # Jede Datei (Anwendung und alle Manifest-Dateien ausser der Anwendung) muss im Staging liegen und Groesse sowie
 # Hash des Manifests haben (Get-DeploymentSha256: Snapshot- und interne JARs ueber den Inhaltshash). application\ darf
-# genau die Anwendung, lib\ genau die Manifest-Dateien enthalten, keine weitere (auch nicht in Unterordnern). Das faengt
-# ab, was die Einzelpruefungen beim Kopieren nicht sehen (ueberschriebene oder nachtraeglich geaenderte Dateien, fremde
-# Dateien im Staging).
+# genau die Anwendung, lib\ genau die Manifest-Dateien enthalten, keine weitere (auch nicht in Unterordnern); direkt im
+# Wurzelordner darf nur deployment-manifest.json liegen. Das faengt ab, was die Einzelpruefungen beim Kopieren nicht
+# sehen (ueberschriebene oder nachtraeglich geaenderte Dateien, fremde Dateien im Staging).
 function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
   $failureTail = "Abbruch vor dem Stop."
   $checks = New-Object System.Collections.Generic.List[object]
@@ -545,6 +546,17 @@ function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
     if ($extraPaths.Count -gt 0) {
       throw "Abschlusspruefung Staging: $folder enthaelt Dateien ausserhalb des Manifests: $($extraPaths -join ', ') - $failureTail"
     }
+  }
+  # Wurzelordner: der Updater legt dort neben application\ und lib\ nur das Manifest ab
+  $allowedRootFiles = @("deployment-manifest.json")
+  $extraRootFiles = New-Object System.Collections.Generic.List[string]
+  foreach ($entry in @(Get-ChildItem -LiteralPath $Staging -Force | Where-Object { -not $_.PSIsContainer })) {
+    if ($allowedRootFiles -notcontains $entry.Name) {
+      $extraRootFiles.Add($entry.Name)
+    }
+  }
+  if ($extraRootFiles.Count -gt 0) {
+    throw "Abschlusspruefung Staging: Wurzelordner enthaelt Dateien ausserhalb des Manifests: $($extraRootFiles -join ', ') - $failureTail"
   }
 }
 
