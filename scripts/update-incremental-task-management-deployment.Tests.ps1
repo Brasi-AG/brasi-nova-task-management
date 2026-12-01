@@ -133,7 +133,14 @@ Describe "incremental updater with a real DeploymentDistBuilder manifest" {
     @{ case = "contentSha256 leaves the cache"; mutate = { param($m) $m.bundles[0].contentSha256 = '..\..\_deploy' } },
     @{ case = "the last file path leaves the staging"; mutate = { param($m) $m.files[$m.files.Count - 1].path = 'lib/../../winsw/x.xml' } },
     @{ case = "a library entry is removed while the counters stay"; mutate = { param($m) $first = @($m.files | Where-Object { $_.classification -ne 'application' })[0]; $m.files = @($m.files | Where-Object { $_.path -ne $first.path }) } },
-    @{ case = "a library entry is added while the counters stay"; mutate = { param($m) $first = @($m.files | Where-Object { $_.classification -ne 'application' })[0]; $m.files = @($m.files) + [pscustomobject]@{ path = 'lib/zz-extra.jar'; fileName = 'zz-extra.jar'; classification = $first.classification; sha256 = $first.sha256; size = $first.size } } }
+    @{ case = "a library entry is added while the counters stay"; mutate = { param($m) $first = @($m.files | Where-Object { $_.classification -ne 'application' })[0]; $m.files = @($m.files) + [pscustomobject]@{ path = 'lib/zz-extra.jar'; fileName = 'zz-extra.jar'; classification = $first.classification; sha256 = $first.sha256; size = $first.size } } },
+    @{ case = "summary.fileCount is raised by one"; mutate = { param($m) $m.summary.fileCount = $m.summary.fileCount + 1 } },
+    @{ case = "a bundle fileCount is lowered by one"; mutate = { param($m) $m.bundles[1].fileCount = $m.bundles[1].fileCount - 1 } },
+    @{ case = "schemaVersion is raised to 2"; mutate = { param($m) $m.schemaVersion = 2 } },
+    @{ case = "schemaVersion is given as text"; mutate = { param($m) $m.schemaVersion = "1" } },
+    @{ case = "schemaVersion is removed"; mutate = { param($m) $m.PSObject.Properties.Remove("schemaVersion") } },
+    @{ case = "the application entry in files carries another sha256"; mutate = { param($m) (@($m.files | Where-Object { $_.classification -eq 'application' })[0]).sha256 = (Get-LabelSha256 'other-application') } },
+    @{ case = "the application entry in files carries another size"; mutate = { param($m) $f = @($m.files | Where-Object { $_.classification -eq 'application' })[0]; $f.size = $f.size + 1 } }
   ) {
     $fixture = New-RealManifestFixture ("real-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
 
@@ -358,7 +365,21 @@ Describe "incremental updater manifest validation and run lock" {
     @{ case = "zu grossem Bundle-fileCount"; mutate = { param($m) (Get-LibBundle $m).fileCount = 2 } },
     @{ case = "zu kleinem Bundle-fileCount"; mutate = { param($m) (Get-LibBundle $m).fileCount = 0 } },
     @{ case = "entferntem lib-Eintrag bei unveraenderten Zaehlern"; mutate = { param($m) Remove-ManifestFile $m 'lib/dep.jar' } },
-    @{ case = "zusaetzlichem lib-Eintrag bei unveraenderten Zaehlern"; mutate = { param($m) Add-ManifestFile $m 'lib/extra.jar' 'third-party-dependencies' } }
+    @{ case = "zusaetzlichem lib-Eintrag bei unveraenderten Zaehlern"; mutate = { param($m) Add-ManifestFile $m 'lib/extra.jar' 'third-party-dependencies' } },
+    @{ case = "fehlender schemaVersion"; mutate = { param($m) $m.PSObject.Properties.Remove("schemaVersion") } },
+    @{ case = "schemaVersion null"; mutate = { param($m) $m.schemaVersion = $null } },
+    @{ case = "schemaVersion 2"; mutate = { param($m) $m.schemaVersion = 2 } },
+    @{ case = "schemaVersion 0"; mutate = { param($m) $m.schemaVersion = 0 } },
+    @{ case = "negativer schemaVersion"; mutate = { param($m) $m.schemaVersion = -1 } },
+    @{ case = "gebrochener schemaVersion"; mutate = { param($m) $m.schemaVersion = 1.5 } },
+    @{ case = "schemaVersion als Text"; mutate = { param($m) $m.schemaVersion = "1" } },
+    @{ case = "schemaVersion als Wahrheitswert"; mutate = { param($m) $m.schemaVersion = $true } },
+    @{ case = "schemaVersion als Objekt"; mutate = { param($m) $m.schemaVersion = [pscustomobject]@{ value = 1 } } },
+    @{ case = "Anwendungseintrag mit anderem sha256"; mutate = { param($m) (Get-ApplicationFile $m).sha256 = (Get-LabelSha256 "other-application") } },
+    @{ case = "applicationArtifact.sha256 geaendert, Anwendungseintrag nicht"; mutate = { param($m) $m.applicationArtifact.sha256 = (Get-LabelSha256 "other-application") } },
+    @{ case = "Anwendungseintrag mit groesserer Groesse"; mutate = { param($m) $f = Get-ApplicationFile $m; $f.size = $f.size + 1 } },
+    @{ case = "Anwendungseintrag mit Groesse 0"; mutate = { param($m) (Get-ApplicationFile $m).size = 0 } },
+    @{ case = "applicationArtifact.size geaendert, Anwendungseintrag nicht"; mutate = { param($m) $m.applicationArtifact.size = $m.applicationArtifact.size + 1 } }
   ) {
     $fixture = New-ValidationFixture ("invalid-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
 
@@ -458,6 +479,36 @@ Describe "incremental updater manifest validation and run lock" {
     ($global:UpdaterCalls -join ",") | Should -Be ""
   }
 
+  It "names the rule when <case>" -ForEach @(
+    @{ case = "schemaVersion is 2"; mutate = { param($m) $m.schemaVersion = 2 }; expected = "Manifest ungueltig: schemaVersion \(erwartet 1\) '2'" },
+    @{ case = "schemaVersion is missing"; mutate = { param($m) $m.PSObject.Properties.Remove("schemaVersion") }; expected = "Manifest ungueltig: schemaVersion \(erwartet 1\) ''" },
+    @{ case = "the application entry deviates in sha256"; mutate = { param($m) (Get-ApplicationFile $m).sha256 = (Get-LabelSha256 "other-application") }; expected = "Manifest ungueltig: files\[\]\.sha256 \(Anwendung, abweichend von applicationArtifact\.sha256\) '[0-9a-f]{64}'" },
+    @{ case = "the application entry deviates in size"; mutate = { param($m) (Get-ApplicationFile $m).size = 0 }; expected = "Manifest ungueltig: files\[\]\.size \(Anwendung, abweichend von applicationArtifact\.size\) '0'" }
+  ) {
+    $fixture = New-ValidationFixture ("rule-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
+
+    $result = Invoke-ValidationUpdater $fixture
+
+    $result.Failure | Should -Match $expected
+    $result.Failure | Should -Match "Abbruch vor jedem Download, jedem Loeschen und jedem Stop"
+    @(Get-GhLogLines $fixture.GhLog).Count | Should -Be 1
+    ($global:UpdaterCalls -join ",") | Should -Be ""
+  }
+
+  It "rejects <case> in a dry run too" -ForEach @(
+    @{ case = "schemaVersion 2"; mutate = { param($m) $m.schemaVersion = 2 } },
+    @{ case = "an application entry with another sha256"; mutate = { param($m) (Get-ApplicationFile $m).sha256 = (Get-LabelSha256 "other-application") } },
+    @{ case = "an application entry with another size"; mutate = { param($m) $f = Get-ApplicationFile $m; $f.size = $f.size + 1 } }
+  ) {
+    $fixture = New-ValidationFixture ("dry-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
+
+    $result = Invoke-ValidationUpdater $fixture -DryRun
+
+    $result.Failure | Should -Match "Manifest ungueltig"
+    $result.Output | Should -Not -Match "Remote manifest:"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "cache") | Should -Be $false
+  }
+
   It "rejects an invalid manifest in a dry run too" {
     $fixture = New-ValidationFixture "invalid-dry-run" { param($m) (Get-LibBundle $m).contentSha256 = '..\..\_deploy' }
 
@@ -504,6 +555,31 @@ Describe "incremental updater manifest validation and run lock" {
     ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
     Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
     Test-Path -LiteralPath (Join-Path $fixture.Root "current\lib") | Should -Be $false
+  }
+
+  It "verifies the staged release once more before the stop and rejects an extra file in staged application" {
+    $fixture = New-ValidationFixture "stage-extra-application" -WithCache
+    # Die Attrappe legt nach dem Kopieren des Manifests eine fremde Datei in application des Stagings ab
+    function global:Copy-Item {
+      param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+      Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      if ($Destination -like "*_staging*deployment-manifest.json") {
+        Set-Content -LiteralPath (Join-Path (Split-Path -Parent $Destination) "application\extra.jar") -Value "extra" -Encoding ASCII
+      }
+    }
+    try {
+      $result = Invoke-ValidationUpdater $fixture
+    } finally {
+      Microsoft.PowerShell.Management\Remove-Item Function:\Copy-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    $result.Failure | Should -Match "Abschlusspruefung Staging"
+    $result.Failure | Should -Match "application/extra\.jar"
+    $result.Failure | Should -Match "Abbruch vor dem Stop"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    ($global:UpdaterCalls -join ",") | Should -Not -Match "Stop svc"
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\application") | Should -Be $false
   }
 
   It "keeps a guard file outside the cache when contentSha256 points there" {
@@ -679,6 +755,22 @@ Describe "incremental updater final staging verification" {
     Set-Content -LiteralPath $extraPath -Value "not in manifest" -Encoding ASCII
 
     { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw "*extra.jar*"
+  }
+
+  It "rejects an extra file in the staged application folder (<extra>)" -ForEach @(
+    @{ extra = "extra.jar" },
+    @{ extra = "sub\extra.jar" },
+    @{ extra = "app.jar.bak" },
+    @{ extra = "lib\a.jar" }
+  ) {
+    . ([scriptblock]::Create($script:StagedCheckSource))
+    $fixture = New-StagedFixture ("final-app-extra-" + (Get-LabelSha256 $extra).Substring(0, 8))
+    $extraPath = Join-Path $fixture.Staging ("application\" + $extra)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $extraPath) | Out-Null
+    Set-Content -LiteralPath $extraPath -Value "not in manifest" -Encoding ASCII
+    $expected = "*application/" + $extra.Replace('\', '/') + "*"
+
+    { Assert-StagedReleaseComplete $fixture.Manifest $fixture.Staging } | Should -Throw $expected
   }
 
   It "compares a snapshot jar by its content hash, not by the raw file hash" {
