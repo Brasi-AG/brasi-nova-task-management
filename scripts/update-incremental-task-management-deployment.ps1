@@ -504,9 +504,11 @@ function Assert-ManifestValid([object]$Manifest) {
 # Jede Datei (Anwendung und alle Manifest-Dateien ausser der Anwendung) muss im Staging liegen und Groesse sowie
 # Hash des Manifests haben (Get-DeploymentSha256: Snapshot- und interne JARs ueber den Inhaltshash). application\ darf
 # genau die Anwendung, lib\ genau die Manifest-Dateien enthalten, keine weitere (auch nicht in Unterordnern); direkt im
-# Wurzelordner duerfen nur deployment-manifest.json, application und lib liegen. Das faengt ab, was die Einzelpruefungen beim Kopieren nicht
-# sehen (ueberschriebene oder nachtraeglich geaenderte Dateien, fremde Dateien im Staging).
-function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
+# Wurzelordner duerfen nur deployment-manifest.json, application und lib liegen (Namen exakt, mit Gross-/Kleinschreibung);
+# deployment-manifest.json muss im Staging liegen und denselben SHA-256 haben ($ManifestSha256) wie das Manifest, das
+# gelesen und geprueft wurde. Das faengt ab, was die Einzelpruefungen beim Kopieren nicht sehen (ueberschriebene oder
+# nachtraeglich geaenderte Dateien, fremde Dateien im Staging, fehlendes oder beschaedigtes Manifest).
+function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging, [string]$ManifestSha256) {
   $failureTail = "Abbruch vor dem Stop."
   $checks = New-Object System.Collections.Generic.List[object]
   $application = $Manifest.applicationArtifact
@@ -554,13 +556,23 @@ function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
   $allowedRootFolders = @("application", "lib")
   $extraRootFiles = New-Object System.Collections.Generic.List[string]
   foreach ($entry in @(Get-ChildItem -LiteralPath $Staging -Force)) {
-    $isAllowed = if ($entry.PSIsContainer) { $allowedRootFolders -contains $entry.Name } else { $allowedRootFiles -contains $entry.Name }
+    # -ccontains: exakter Namensvergleich; -contains ignoriert die Schreibweise und liesse z. B. Application\ durch
+    $isAllowed = if ($entry.PSIsContainer) { $allowedRootFolders -ccontains $entry.Name } else { $allowedRootFiles -ccontains $entry.Name }
     if (-not $isAllowed) {
       $extraRootFiles.Add($(if ($entry.PSIsContainer) { $entry.Name + "/" } else { $entry.Name }))
     }
   }
   if ($extraRootFiles.Count -gt 0) {
     throw "Abschlusspruefung Staging: Wurzelordner enthaelt Dateien ausserhalb des Manifests: $($extraRootFiles -join ', ') - $failureTail"
+  }
+  # Das Manifest im Staging wird spaeter als current\deployment-manifest.json gelesen: es muss vorhanden sein und
+  # byteweise dem Manifest entsprechen, das gelesen und geprueft wurde
+  $stagedManifest = Join-Path $Staging "deployment-manifest.json"
+  if (-not (Test-Path -LiteralPath $stagedManifest -PathType Leaf)) {
+    throw "Abschlusspruefung Staging: deployment-manifest.json fehlt im Staging - $failureTail"
+  }
+  if ((Get-Sha256 $stagedManifest) -ne $ManifestSha256) {
+    throw "Abschlusspruefung Staging: deployment-manifest.json weicht vom geprueften Manifest ab - $failureTail"
   }
 }
 
@@ -669,6 +681,8 @@ try {
 
   $manifestPath = Join-Path $downloads "deployment-manifest.json"
   Receive-Asset "deployment-manifest.json" $manifestPath $Tag
+  # Hash vor dem Lesen: das Manifest im Staging muss spaeter genau diesen Stand haben (Assert-StagedReleaseComplete)
+  $manifestSha256 = Get-Sha256 $manifestPath
   $next = Read-Manifest $manifestPath
   # Vor jedem Pfad aus Manifestwerten, jedem weiteren Download, jedem Loeschen und jedem Stop
   Assert-ManifestValid $next
@@ -735,7 +749,7 @@ try {
   }
 
   # Noch einmal alles gestagte gegen das Manifest, vor dem Stop und vor jedem Tausch
-  Assert-StagedReleaseComplete $next $staging
+  Assert-StagedReleaseComplete $next $staging $manifestSha256
 
   $previous = Join-Path $root ("releases\previous-" + (Get-Date -Format "yyyyMMddHHmmss"))
   $currentPath = Join-Path $root "current"
