@@ -504,7 +504,7 @@ function Assert-ManifestValid([object]$Manifest) {
 # Jede Datei (Anwendung und alle Manifest-Dateien ausser der Anwendung) muss im Staging liegen und Groesse sowie
 # Hash des Manifests haben (Get-DeploymentSha256: Snapshot- und interne JARs ueber den Inhaltshash). application\ darf
 # genau die Anwendung, lib\ genau die Manifest-Dateien enthalten, keine weitere (auch nicht in Unterordnern); direkt im
-# Wurzelordner darf nur deployment-manifest.json liegen. Das faengt ab, was die Einzelpruefungen beim Kopieren nicht
+# Wurzelordner duerfen nur deployment-manifest.json, application und lib liegen. Das faengt ab, was die Einzelpruefungen beim Kopieren nicht
 # sehen (ueberschriebene oder nachtraeglich geaenderte Dateien, fremde Dateien im Staging).
 function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
   $failureTail = "Abbruch vor dem Stop."
@@ -547,12 +547,16 @@ function Assert-StagedReleaseComplete([object]$Manifest, [string]$Staging) {
       throw "Abschlusspruefung Staging: $folder enthaelt Dateien ausserhalb des Manifests: $($extraPaths -join ', ') - $failureTail"
     }
   }
-  # Wurzelordner: der Updater legt dort neben application\ und lib\ nur das Manifest ab
+  # Wurzelordner: der Updater legt dort nur die Datei deployment-manifest.json und die Ordner application und lib an.
+  # Jeder andere Eintrag (Datei oder Ordner, auch leer oder versteckt) und jeder Eintrag mit falscher Art (Ordner
+  # statt Datei, Datei statt Ordner) bricht ab; Ordner stehen mit "/" in der Meldung.
   $allowedRootFiles = @("deployment-manifest.json")
+  $allowedRootFolders = @("application", "lib")
   $extraRootFiles = New-Object System.Collections.Generic.List[string]
-  foreach ($entry in @(Get-ChildItem -LiteralPath $Staging -Force | Where-Object { -not $_.PSIsContainer })) {
-    if ($allowedRootFiles -notcontains $entry.Name) {
-      $extraRootFiles.Add($entry.Name)
+  foreach ($entry in @(Get-ChildItem -LiteralPath $Staging -Force)) {
+    $isAllowed = if ($entry.PSIsContainer) { $allowedRootFolders -contains $entry.Name } else { $allowedRootFiles -contains $entry.Name }
+    if (-not $isAllowed) {
+      $extraRootFiles.Add($(if ($entry.PSIsContainer) { $entry.Name + "/" } else { $entry.Name }))
     }
   }
   if ($extraRootFiles.Count -gt 0) {
