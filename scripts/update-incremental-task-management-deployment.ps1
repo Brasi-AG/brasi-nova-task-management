@@ -284,6 +284,26 @@ function Get-ManifestValue([object]$Item, [string]$Name) {
   return $null
 }
 
+# Wert eines Zahlenfelds unveraendert: die Rueckgabe von Get-ManifestValue rollt eine Liste [1] zur Zahl 1 aus und
+# liesse sie als gueltigen Zaehler oder gueltige Groesse durch; das Komma haelt die Liste zusammen, Test-ManifestSize
+# lehnt sie ab. $null, wenn das Objekt oder die Eigenschaft fehlt.
+function Get-ManifestNumber([object]$Item, [string]$Name) {
+  if ($null -eq $Item -or $Item -isnot [System.Management.Automation.PSCustomObject]) { return $null }
+  $property = $Item.PSObject.Properties[$Name]
+  if ($property) { return ,$property.Value }
+  return $null
+}
+
+# Wert eines Textfelds unveraendert, aus demselben Grund wie bei Get-ManifestNumber: eine Liste ["abc"] wuerde sonst
+# zum Text "abc" ausgerollt und als gueltiger Hash, Name oder Pfad gelten; zusammengehalten lehnen die Pruefungen sie
+# ab. $null, wenn das Objekt oder die Eigenschaft fehlt.
+function Get-ManifestText([object]$Item, [string]$Name) {
+  if ($null -eq $Item -or $Item -isnot [System.Management.Automation.PSCustomObject]) { return $null }
+  $property = $Item.PSObject.Properties[$Name]
+  if ($property) { return ,$property.Value }
+  return $null
+}
+
 function Test-ManifestText([object]$Value, [string]$Pattern) {
   return ($Value -is [string]) -and ($Value -cmatch $Pattern)
 }
@@ -317,8 +337,8 @@ function Assert-ManifestValid([object]$Manifest) {
     Stop-InvalidManifest "Wurzel" "kein JSON-Objekt"
   }
   # Der DistBuilder schreibt schemaVersion als JSON-Zahl 1 (DeploymentDistBuilder: new Manifest(1, ...)); jede andere
-  # Fassung, ein Text oder ein Wahrheitswert ($true -eq 1) wird nicht gedeutet
-  $schemaVersion = Get-ManifestValue $Manifest "schemaVersion"
+  # Fassung, ein Text, eine Liste oder ein Wahrheitswert ($true -eq 1) wird nicht gedeutet
+  $schemaVersion = Get-ManifestNumber $Manifest "schemaVersion"
   if (-not ($schemaVersion -is [int] -or $schemaVersion -is [long]) -or $schemaVersion -ne $script:ManifestSchemaVersion) {
     Stop-InvalidManifest "schemaVersion (erwartet $($script:ManifestSchemaVersion))" $schemaVersion
   }
@@ -326,19 +346,19 @@ function Assert-ManifestValid([object]$Manifest) {
   if ($null -eq $application -or $application -isnot [System.Management.Automation.PSCustomObject]) {
     Stop-InvalidManifest "applicationArtifact" "fehlt"
   }
-  $applicationFileName = Get-ManifestValue $application "fileName"
+  $applicationFileName = Get-ManifestText $application "fileName"
   if (-not (Test-ManifestText $applicationFileName $script:JarNamePattern)) {
     Stop-InvalidManifest "applicationArtifact.fileName" $applicationFileName
   }
-  $applicationPath = Get-ManifestValue $application "path"
+  $applicationPath = Get-ManifestText $application "path"
   if ($applicationPath -isnot [string] -or $applicationPath -cne ("application/" + $applicationFileName)) {
     Stop-InvalidManifest "applicationArtifact.path" $applicationPath
   }
-  $applicationSha = Get-ManifestValue $application "sha256"
+  $applicationSha = Get-ManifestText $application "sha256"
   if (-not (Test-ManifestText $applicationSha $script:Sha256Pattern)) {
     Stop-InvalidManifest "applicationArtifact.sha256" $applicationSha
   }
-  $applicationSize = Get-ManifestValue $application "size"
+  $applicationSize = Get-ManifestNumber $application "size"
   if (-not (Test-ManifestSize $applicationSize)) {
     Stop-InvalidManifest "applicationArtifact.size" $applicationSize
   }
@@ -349,7 +369,7 @@ function Assert-ManifestValid([object]$Manifest) {
     if ($null -eq $bundle -or $bundle -isnot [System.Management.Automation.PSCustomObject]) {
       Stop-InvalidManifest "bundles[]" "kein Objekt"
     }
-    $classification = Get-ManifestValue $bundle "classification"
+    $classification = Get-ManifestText $bundle "classification"
     if ($classification -isnot [string] -or $script:BundleClassifications -cnotcontains $classification) {
       Stop-InvalidManifest "bundles[].classification" $classification
     }
@@ -357,13 +377,13 @@ function Assert-ManifestValid([object]$Manifest) {
       Stop-InvalidManifest "bundles[].classification (doppelt)" $classification
     }
     $seen += $classification
-    $contentSha = Get-ManifestValue $bundle "contentSha256"
+    $contentSha = Get-ManifestText $bundle "contentSha256"
     if (-not (Test-ManifestText $contentSha $script:Sha256Pattern)) {
       Stop-InvalidManifest "$classification.contentSha256" $contentSha
     }
     $hasArtifactSha = $false
     foreach ($field in @("artifactSha256", "sha256")) {
-      $value = Get-ManifestValue $bundle $field
+      $value = Get-ManifestText $bundle $field
       if ($null -eq $value) { continue }
       if (-not (Test-ManifestText $value $script:Sha256Pattern)) {
         Stop-InvalidManifest "$classification.$field" $value
@@ -375,7 +395,7 @@ function Assert-ManifestValid([object]$Manifest) {
     }
     $hasAssetName = $false
     foreach ($field in @("assetName", "asset", "fileName")) {
-      $value = Get-ManifestValue $bundle $field
+      $value = Get-ManifestText $bundle $field
       if ($null -eq $value) { continue }
       if (-not (Test-ManifestText $value $script:ZipNamePattern)) {
         Stop-InvalidManifest "$classification.$field" $value
@@ -385,15 +405,15 @@ function Assert-ManifestValid([object]$Manifest) {
     if (-not $hasAssetName) {
       Stop-InvalidManifest "$classification.assetName" "fehlt"
     }
-    $release = Get-ManifestValue $bundle "release"
+    $release = Get-ManifestText $bundle "release"
     if ($null -ne $release -and -not (Test-ManifestText $release $script:ReleasePattern)) {
       Stop-InvalidManifest "$classification.release" $release
     }
-    $bundleSize = Get-ManifestValue $bundle "size"
+    $bundleSize = Get-ManifestNumber $bundle "size"
     if (-not (Test-ManifestSize $bundleSize)) {
       Stop-InvalidManifest "$classification.size" $bundleSize
     }
-    $bundleFileCount = Get-ManifestValue $bundle "fileCount"
+    $bundleFileCount = Get-ManifestNumber $bundle "fileCount"
     if (-not (Test-ManifestSize $bundleFileCount)) {
       Stop-InvalidManifest "$classification.fileCount" $bundleFileCount
     }
@@ -410,7 +430,7 @@ function Assert-ManifestValid([object]$Manifest) {
   if ($null -eq $summary -or $summary -isnot [System.Management.Automation.PSCustomObject]) {
     Stop-InvalidManifest "summary" "fehlt oder kein Objekt"
   }
-  $summaryFileCount = Get-ManifestValue $summary "fileCount"
+  $summaryFileCount = Get-ManifestNumber $summary "fileCount"
   if (-not (Test-ManifestSize $summaryFileCount)) {
     Stop-InvalidManifest "summary.fileCount" $summaryFileCount
   }
@@ -433,12 +453,12 @@ function Assert-ManifestValid([object]$Manifest) {
     if ($file -isnot [System.Management.Automation.PSCustomObject]) {
       Stop-InvalidManifest "files[]" "kein Objekt"
     }
-    $filePath = Get-ManifestValue $file "path"
+    $filePath = Get-ManifestText $file "path"
     if (-not (Test-ManifestFilePath $filePath)) {
       Stop-InvalidManifest "files[].path" $filePath
     }
     $normalizedFilePath = $filePath.Replace('\', '/').ToLowerInvariant()
-    $fileClassification = Get-ManifestValue $file "classification"
+    $fileClassification = Get-ManifestText $file "classification"
     if ($fileClassification -isnot [string] -or
         ($fileClassification -cne "application" -and $script:BundleClassifications -cnotcontains $fileClassification)) {
       Stop-InvalidManifest "files[].classification ($filePath)" $fileClassification
@@ -461,11 +481,11 @@ function Assert-ManifestValid([object]$Manifest) {
       $seenFilePaths[$normalizedFilePath] = $true
       $filesPerClassification[$fileClassification]++
     }
-    $fileSha = Get-ManifestValue $file "sha256"
+    $fileSha = Get-ManifestText $file "sha256"
     if (-not (Test-ManifestText $fileSha $script:Sha256Pattern)) {
       Stop-InvalidManifest "files[].sha256 ($filePath)" $fileSha
     }
-    $fileSize = Get-ManifestValue $file "size"
+    $fileSize = Get-ManifestNumber $file "size"
     if (-not (Test-ManifestSize $fileSize)) {
       Stop-InvalidManifest "files[].size ($filePath)" $fileSize
     }
@@ -479,11 +499,11 @@ function Assert-ManifestValid([object]$Manifest) {
   }
   # Der Anwendungseintrag beschreibt dieselbe Datei wie applicationArtifact: Hash und Groesse muessen gleich sein,
   # sonst bleibt offen, welche Angabe gilt (Groesse als decimal wie bei den Zaehlern)
-  $applicationFileSha = Get-ManifestValue $applicationFile "sha256"
+  $applicationFileSha = Get-ManifestText $applicationFile "sha256"
   if ($applicationFileSha -cne $applicationSha) {
     Stop-InvalidManifest "files[].sha256 (Anwendung, abweichend von applicationArtifact.sha256)" $applicationFileSha
   }
-  $applicationFileSize = Get-ManifestValue $applicationFile "size"
+  $applicationFileSize = Get-ManifestNumber $applicationFile "size"
   if ([decimal]$applicationFileSize -ne [decimal]$applicationSize) {
     Stop-InvalidManifest "files[].size (Anwendung, abweichend von applicationArtifact.size)" $applicationFileSize
   }
