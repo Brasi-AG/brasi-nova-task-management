@@ -46,8 +46,10 @@ class FirmRelationProjectionServiceTest {
 
   private static final UUID TEN = UUID.fromString("00000153-0000-0000-0000-000000000561");
   private static final long TENANT_ID = 561L;
+  private static final long OTHER_TENANT_ID = 562L;
   private static final UUID FIRM_A = UUID.fromString("00000153-0000-0000-aaaa-000000000001");
   private static final UUID FIRM_B = UUID.fromString("00000153-0000-0000-aaaa-000000000002");
+  private static final UUID FIRM_C = UUID.fromString("00000153-0000-0000-aaaa-000000000003");
   private static final UUID PROV_1 = UUID.fromString("00000153-0000-0000-bbbb-000000000001");
   private static final UUID PROV_2 = UUID.fromString("00000153-0000-0000-bbbb-000000000002");
   private static final UUID EDGE_AB = UUID.fromString("00000153-0000-0000-eeee-000000000001");
@@ -168,6 +170,7 @@ class FirmRelationProjectionServiceTest {
     final TaskGroupEdge stored = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
     when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(stored));
     when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(stored));
+    when(edges.findAllByEdgeRef(EDGE_AB)).thenReturn(List.of(stored));
     final FirmRelationStatePayload state =
         new FirmRelationStatePayload(
             FIRM_A, 3, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 1)), List.of());
@@ -180,6 +183,62 @@ class FirmRelationProjectionServiceTest {
     verify(edges, never()).findAllForGraph();
     verify(edges).save(stored);
     assertThat(stored.getFetchedAt()).as("Abrufzeit aufgefrischt").isEqualTo(T2);
+  }
+
+  @Test
+  @DisplayName(
+      "Auffrischung mit lokal gleichem Inhalt wechselt die global wirksame Zeile (hoehere"
+          + " Version): Lock, Graph und Zyklus-Abweisung")
+  void refresh_that_flips_effective_row_takes_lock_and_rejects_cycle() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
+    // Mandant 561: Kante A->B in Version 1; Mandant 562: dieselbe Kante A->C in Version 2 (wirksam).
+    final TaskGroupEdge own = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
+    final TaskGroupEdge other = storedEdge(EDGE_AB, FIRM_A, FIRM_C, 2, T1);
+    other.setTenantId(OTHER_TENANT_ID);
+    // Gegenkante B->A (Mandant 561): mit der wirksamen Kante A->C kein Zyklus, mit A->B einer.
+    final TaskGroupEdge opposite = storedEdge(EDGE_BA, FIRM_B, FIRM_A, 1, T1);
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(own));
+    when(edges.findAllByEdgeRef(EDGE_AB)).thenReturn(List.of(own, other));
+    when(edges.findAllForGraph()).thenReturn(List.of(own, other, opposite));
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(own));
+    // Version 3 mit lokal unveraendertem Inhalt A->B: die Zeile von Mandant 561 wuerde wirksam.
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 3, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 3)), List.of());
+
+    final FirmRelationApplyOutcome outcome =
+        applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.CYCLE_REJECTED);
+    verify(graphLock).acquireExclusive();
+    verify(edges).findAllForGraph();
+    verify(edges, never()).save(any());
+    assertThat(own.getSourceVersion()).as("Zeile unveraendert").isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName(
+      "Auffrischung, die nicht die wirksame Zeile wird (andere Mandantenzeile hat hoehere"
+          + " Version): weder Lock noch Graph")
+  void refresh_behind_newer_foreign_row_needs_no_lock() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
+    final TaskGroupEdge own = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
+    final TaskGroupEdge other = storedEdge(EDGE_AB, FIRM_A, FIRM_C, 5, T1);
+    other.setTenantId(OTHER_TENANT_ID);
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(own));
+    when(edges.findAllByEdgeRef(EDGE_AB)).thenReturn(List.of(own, other));
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(own));
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 3, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 2)), List.of());
+
+    final FirmRelationApplyOutcome outcome =
+        applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    verifyNoInteractions(graphLock);
+    verify(edges, never()).findAllForGraph();
+    verify(edges).save(own);
   }
 
   @Test
@@ -281,6 +340,7 @@ class FirmRelationProjectionServiceTest {
 
     assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.DEACTIVATED);
     assertThat(head.getEntityState()).isEqualTo(EntityState.DEACTIVE);
+    assertThat(head.getFirmStatus()).as("FIRMA_STATUS nach 404 leer").isNull();
     assertThat(head.getProviderRef()).isNull();
     assertThat(head.getFetchedAt()).isEqualTo(T2);
     assertThat(open.getEndsAt()).isEqualTo(T2);

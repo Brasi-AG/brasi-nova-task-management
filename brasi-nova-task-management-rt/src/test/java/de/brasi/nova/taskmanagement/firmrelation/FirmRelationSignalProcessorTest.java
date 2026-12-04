@@ -235,6 +235,63 @@ class FirmRelationSignalProcessorTest {
     verify(relations, never()).findActiveHeads();
   }
 
+  @Test
+  @DisplayName(
+      "Gesamtabruf: totalPages 0 bei positivem totalFirms scheitert, keine Firma wird einzeln"
+          + " abgerufen oder deaktiviert")
+  void resync_zero_pages_with_firms_fails_without_purge() {
+    when(client.fetchTenantPage(TEN, 0, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(), new FirmRelationsPagePayload(0, 500, 3, 0), null));
+
+    assertThatThrownBy(() -> processor.resyncTenant(TENANT_ID, TEN))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("unvollstaendig")
+        .hasMessageContaining("0 verschiedene Firmen gelesen, 3 angekuendigt");
+
+    verify(relations, never()).findActiveHeads();
+    verify(client, never()).fetchFirm(any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "Gesamtabruf: leere letzte Seite trotz positivem totalFirms, gelesene Firmen weniger als"
+          + " angekuendigt, Fehler ohne Abschluss")
+  void resync_empty_last_page_with_missing_firms_fails_without_purge() {
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(FIRM_A, 1, "ACTIVE", null, List.of(), List.of());
+    when(client.fetchTenantPage(TEN, 0, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(state), new FirmRelationsPagePayload(0, 500, 2, 2), null));
+    when(client.fetchTenantPage(TEN, 1, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(), new FirmRelationsPagePayload(1, 500, 2, 2), null));
+
+    assertThatThrownBy(() -> processor.resyncTenant(TENANT_ID, TEN))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("1 verschiedene Firmen gelesen, 2 angekuendigt");
+
+    verify(relations, never()).findActiveHeads();
+    verify(client, never()).fetchFirm(any(), any());
+  }
+
+  @Test
+  @DisplayName("Gesamtabruf: leerer Mandant (null Firmen, null Seiten) ist ein gueltiger Abschluss")
+  void resync_empty_tenant_is_valid() {
+    when(client.fetchTenantPage(TEN, 0, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(), new FirmRelationsPagePayload(0, 500, 0, 0), null));
+    when(relations.findActiveHeads()).thenReturn(List.of());
+
+    assertThat(processor.resyncTenant(TENANT_ID, TEN)).isZero();
+
+    verify(relations).findActiveHeads();
+  }
+
   private static FirmRelationSignal providerSignal(final int attempt) {
     return new FirmRelationSignal(
         FirmRelationSignal.FIRM_PROVIDER_CHANGED,

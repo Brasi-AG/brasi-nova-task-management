@@ -241,9 +241,10 @@ public class FirmRelationSignalProcessor {
 
   /**
    * Gesamtabruf eines Mandanten ohne Quittung (Kanten-Signal mit unbekannter Kante, Nachtlauf):
-   * alle Seiten abrufen und jede Seite in einer Transaktion uebernehmen; danach lokal aktive
-   * Firmen, die keine Seite lieferte, einzeln abrufen, damit erst ein bestaetigtes 404 sie
-   * deaktiviert (eine Firma kann zwischen zwei Seiten verrutschen).
+   * alle Seiten abrufen und jede Seite in einer Transaktion uebernehmen; stimmt die Zahl der
+   * gelesenen Firmen nicht mit {@code totalFirms} ueberein, scheitert der Abgleich ohne weiteren
+   * Abruf. Danach lokal aktive Firmen, die keine Seite lieferte, einzeln abrufen, damit erst ein
+   * bestaetigtes 404 sie deaktiviert (eine Firma kann zwischen zwei Seiten verrutschen).
    *
    * @param tenantId interne Mandanten-ID
    * @param tenantUuid Mandanten-UUID
@@ -285,6 +286,8 @@ public class FirmRelationSignalProcessor {
       page++;
       more = page < info.totalPages();
     }
+    // Vor dem Abruf der uebrigen Firmen: kein Abschluss, wenn weniger oder mehr Firmen kamen.
+    requireAllFirmsRead(tenantUuid, firstInfo, delivered.size());
     for (final TaskFirmRelation head : relations.findActiveHeads()) {
       final UUID firmRef = head.getFirmRef();
       if (delivered.contains(firmRef)) {
@@ -340,6 +343,28 @@ public class FirmRelationSignalProcessor {
               + " ist leer, obwohl "
               + info.totalPages()
               + " Seiten angekuendigt sind.");
+    }
+  }
+
+  /**
+   * Prueft nach der letzten Seite, dass die Zahl der gelesenen, verschiedenen Firmen {@code
+   * totalFirms} entspricht. Sonst (etwa {@code totalPages = 0} oder eine leere letzte Seite trotz
+   * positivem {@code totalFirms}) ist der Abruf unvollstaendig, und die lokal aktiven Firmen
+   * ausserhalb der gelieferten Seiten duerften nicht einzeln abgerufen und deaktiviert werden.
+   */
+  private static void requireAllFirmsRead(
+      final UUID tenantUuid, final FirmRelationsPagePayload first, final int read) {
+    if (read != first.totalFirms()) {
+      throw new FirmRelationFetchException(
+          "Gesamtabruf der Firmenbeziehungen von Mandant "
+              + tenantUuid
+              + " unvollstaendig: "
+              + read
+              + " verschiedene Firmen gelesen, "
+              + first.totalFirms()
+              + " angekuendigt ("
+              + first.totalPages()
+              + " Seiten).");
     }
   }
 

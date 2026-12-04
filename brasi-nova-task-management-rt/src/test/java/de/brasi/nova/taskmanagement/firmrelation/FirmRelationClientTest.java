@@ -193,6 +193,24 @@ class FirmRelationClientTest {
         .hasMessageContaining("Seite 0 statt 1");
   }
 
+  @Test
+  @DisplayName("Gesamtabruf: keine Seiten bei positiver Firmenzahl ist ein Fehler, kein Ende")
+  void fetch_tenant_page_zero_pages_with_firms_is_failure() {
+    respondPage("{\"number\":0,\"size\":500,\"totalFirms\":3,\"totalPages\":0}", 0);
+
+    assertThatThrownBy(() -> client.fetchTenantPage(TENANT, 0, 500))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("0 Seiten bei 3 Firmen");
+  }
+
+  @Test
+  @DisplayName("Gesamtabruf: keine Seiten bei null Firmen (leerer Mandant) bleibt gueltig")
+  void fetch_tenant_page_zero_pages_without_firms_is_valid() {
+    respondPage("{\"number\":0,\"size\":500,\"totalFirms\":0,\"totalPages\":0}", 0);
+
+    assertThat(client.fetchTenantPage(TENANT, 0, 500).page().totalPages()).isZero();
+  }
+
   private void respondPage(final String pageJson, final int page) {
     server
         .expect(once(), requestTo(BASE_URL + tenantPath() + "?page=" + page + "&size=500"))

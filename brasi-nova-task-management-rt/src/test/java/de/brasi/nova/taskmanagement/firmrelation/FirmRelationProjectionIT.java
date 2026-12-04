@@ -656,6 +656,61 @@ class FirmRelationProjectionIT {
     }
   }
 
+  /**
+   * Dieselbe Kante in zwei Mandanten mit verschiedener Version und verschiedenem Inhalt: Eine
+   * Auffrischung von Mandant A mit lokal gleichem Inhalt, aber hoeherer Version, wuerde die global
+   * wirksame Zeile wechseln und einen Zyklus mit einer dritten Kante bilden. Sie muss Lock und
+   * Zykluspruefung durchlaufen und abgewiesen werden.
+   */
+  @Test
+  @DisplayName(
+      "Auffrischung mit lokal gleichem Inhalt wechselt die global wirksame Kantenzeile (zwei"
+          + " Mandanten, andere Version): Zyklus wird abgewiesen")
+  void refresh_flipping_effective_row_across_tenants_is_cycle_checked() {
+    final UUID firmX = UUID.randomUUID();
+    final UUID firmY = UUID.randomUUID();
+    final UUID firmZ = UUID.randomUUID();
+    final UUID shared = UUID.randomUUID();
+    final CorporateGroupEdgePayload sharedXy = edge(shared, firmX, firmY, 1, null, null);
+    final CorporateGroupEdgePayload sharedYz = edge(shared, firmY, firmZ, 2, null, null);
+    final CorporateGroupEdgePayload sharedXyV3 = edge(shared, firmX, firmY, 3, null, null);
+    final CorporateGroupEdgePayload yOverX = edge(UUID.randomUUID(), firmY, firmX, 1, null, null);
+    assertThat(applyA(firmX, found(firmX, 1, null, List.of(sharedXy), List.of()), T1))
+        .as("Mandant A: Kante X->Y in Version 1")
+        .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    assertThat(
+            apply(
+                TENANT_B_ID,
+                TENANT_B_UUID,
+                firmY,
+                found(firmY, 1, null, List.of(sharedYz), List.of()),
+                T1))
+        .as("Mandant B: dieselbe Kante Y->Z in Version 2, wirksam")
+        .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    assertThat(applyA(firmX, found(firmX, 2, null, List.of(sharedXy), List.of(yOverX)), T2))
+        .as("Gegenkante Y->X: mit der wirksamen Kante Y->Z kein Zyklus")
+        .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    assertThat(readService().topParents(firmX, DAY)).containsExactly(firmY);
+
+    final FirmRelationApplyOutcome outcome =
+        applyA(firmX, found(firmX, 3, null, List.of(sharedXyV3), List.of(yOverX)), T3);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.CYCLE_REJECTED);
+    final List<TaskGroupEdge> sharedRows = edgeRows(shared);
+    assertThat(sharedRows).hasSize(2);
+    assertThat(sharedRows)
+        .filteredOn(row -> row.getTenantId() == TENANT_A_ID)
+        .singleElement()
+        .satisfies(
+            row -> assertThat(row.getSourceVersion()).as("Zeile A unveraendert").isEqualTo(1));
+    assertThat(((Number) singleHead(firmX).get("QUELL_VERSION")).intValue())
+        .as("abgewiesener Stand schreibt keinen Kopf")
+        .isEqualTo(2);
+    assertThat(readService().topParents(firmX, DAY))
+        .as("kein Zyklus im Graphen")
+        .containsExactly(firmY);
+  }
+
   // ---- Hilfsmethoden --------------------------------------------------------------------------
 
   /** Lese-Dienst mit fester Uhr auf t3. */

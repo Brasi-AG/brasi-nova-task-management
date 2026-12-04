@@ -68,6 +68,17 @@ public final class CorporateGroupGraph {
   }
 
   /**
+   * Die global wirksame Zeile einer Kante: die neueste Zeile ueber alle Mandanten, unabhaengig von
+   * Status und Gueltigkeit.
+   *
+   * @param edgeRef UUID der Kante
+   * @return die wirksame Zeile, leer ohne Zeile der Kante
+   */
+  Optional<Edge> effectiveRow(final UUID edgeRef) {
+    return Optional.ofNullable(effective.get(Objects.requireNonNull(edgeRef, "edgeRef")));
+  }
+
+  /**
    * Oberste Muetter einer Firma am Stichtag: alle ueber wirksame Kanten erreichbaren Vorfahren ohne
    * eigene wirksame Mutter. Eine Firma ohne wirksame Mutter ist ihre eigene oberste Mutter. Zyklen
    * werden toleriert; liegt die Firma nur in einem Zyklus ohne Ausgang, gilt sie selbst.
@@ -285,6 +296,27 @@ public final class CorporateGroupGraph {
           row.getValidTo(),
           row.getSourceVersion() == null ? 0 : row.getSourceVersion(),
           row.getFetchedAt());
+    }
+
+    /**
+     * Ob zwei wirksame Zeilen einer Kante im Graphen dasselbe bewirken: beide nicht wirksam (auch
+     * fehlend), oder beide wirksam mit gleicher Mutter, Tochter und Gueltigkeit. Version und
+     * Abrufzeit zaehlen nicht.
+     *
+     * @param before wirksame Zeile vorher, {@code null} = keine
+     * @param after wirksame Zeile nachher, {@code null} = keine
+     * @return {@code true}, wenn der Graph an dieser Kante unveraendert bleibt
+     */
+    static boolean sameGraphEffect(final Edge before, final Edge after) {
+      final boolean beforeLive = before != null && before.isLive();
+      final boolean afterLive = after != null && after.isLive();
+      if (!beforeLive || !afterLive) {
+        return beforeLive == afterLive;
+      }
+      return before.parentRef().equals(after.parentRef())
+          && before.childRef().equals(after.childRef())
+          && Objects.equals(before.validFrom(), after.validFrom())
+          && Objects.equals(before.validTo(), after.validTo());
     }
 
     /** Aktive Zeile mit Status {@code ACTIVE}, ohne Blick auf die Gueltigkeit. */

@@ -77,12 +77,14 @@ public class FirmRelationProjectionService {
    *
    * <p>{@link Found}: Kanten mit neuerem Stand anlegen oder aktualisieren; ist der Kopf neuer,
    * zusaetzlich Kopf und Dienstleister schreiben und Kanten der Firma deaktivieren, die im Abruf
-   * fehlen und zuletzt vor dessen Start gesehen wurden. Aendert sich der fachliche Inhalt einer
-   * Kante (neu, oder Mutter, Tochter, Status oder Gueltigkeit anders als die gespeicherte Zeile),
-   * nimmt die Methode den Applock {@link CorporateGroupGraphLock} und prueft vor dem Schreiben im
-   * Speicher, ob die wirksamen Kanten danach einen Konzern-Zyklus bilden; dann bleibt alles
-   * unveraendert ({@link FirmRelationApplyOutcome#CYCLE_REJECTED}, WARN mit den Firmen-IDs). Eine
-   * reine Auffrischung (gleicher Inhalt, nur Abrufzeit oder Version) braucht weder Lock noch Graph.
+   * fehlen und zuletzt vor dessen Start gesehen wurden. Aendert sich der Graph an einer Kante
+   * (die global wirksame Zeile, also die neueste ueber alle Mandanten, unterscheidet sich vor und
+   * nach dem Schreiben in Wirksamkeit, Mutter, Tochter oder Gueltigkeit), nimmt die Methode den
+   * Applock {@link CorporateGroupGraphLock} und prueft vor dem Schreiben im Speicher, ob die
+   * wirksamen Kanten danach einen Konzern-Zyklus bilden; dann bleibt alles unveraendert ({@link
+   * FirmRelationApplyOutcome#CYCLE_REJECTED}, WARN mit den Firmen-IDs). Bleibt die wirksame Zeile
+   * inhaltlich gleich (reine Auffrischung ohne Wechsel der wirksamen Zeile), braucht es weder Lock
+   * noch Graph.
    *
    * <p>{@link FirmRelationFetchResult.NotFound}: Kopf deaktivieren (fuer eine nie gesehene Firma
    * einen Grabstein anlegen), Dienstleister leeren, laufenden Zeitraum schliessen und die aktiven
@@ -228,6 +230,8 @@ public class FirmRelationProjectionService {
       }
     }
     head.setEntityState(EntityState.DEACTIVE);
+    // Nach 404 gibt es keinen Firmenstatus mehr (siehe TaskFirmRelation.firmStatus).
+    head.setFirmStatus(null);
     head.setProviderRef(null);
     head.setFetchedAt(fetchStartedAt);
     firmRepository.save(head);
@@ -249,8 +253,13 @@ public class FirmRelationProjectionService {
     final Set<UUID> liveWrites = new TreeSet<>();
     final List<Edge> planned = new ArrayList<>();
     for (final EdgeWrite write : writes) {
-      if (!write.changesGraph()) {
-        // Reine Auffrischung: die gespeicherte Zeile traegt denselben Inhalt.
+      // Massgeblich ist die global wirksame Zeile der Kante (neueste ueber alle Mandanten), nicht
+      // die Zeile des Mandanten: eine Auffrischung kann die wirksame Zeile wechseln.
+      final List<TaskGroupEdge> rowsOfEdge =
+          TenantContextHolder.runAsSystem(
+              () -> edgeRepository.findAllByEdgeRef(write.payload().edgeId()));
+      if (!write.changesGraph(rowsOfEdge, fetchStartedAt)) {
+        // Der Graph bleibt an dieser Kante gleich: weder Lock noch Zykluspruefung noetig.
         continue;
       }
       final Edge edge = write.toGraphEdge(fetchStartedAt);
@@ -421,17 +430,26 @@ public class FirmRelationProjectionService {
   private record EdgeWrite(TaskGroupEdge stored, CorporateGroupEdgePayload payload) {
 
     /**
-     * Ob der Inhalt fuer den Graphen neu ist: Kante unbekannt, Zeile nicht aktiv oder Mutter,
-     * Tochter, Status oder Gueltigkeit anders als gespeichert.
+     * Ob das Schreiben den Graphen an dieser Kante veraendert: die global wirksame Zeile (neueste
+     * ueber alle Mandanten) vor und nach dem Schreiben unterscheidet sich in Wirksamkeit, Mutter,
+     * Tochter oder Gueltigkeit. Die Zeile des eigenen Mandanten allein genuegt nicht: eine
+     * Auffrischung mit lokal gleichem Inhalt kann die wirksame Zeile wechseln, wenn ihre Version
+     * die einer anderen Mandantenzeile uebersteigt.
+     *
+     * @param rowsOfEdge alle Zeilen der Kante in allen Mandanten, auch die gespeicherte des
+     *     Kontext-Mandanten
+     * @param fetchStartedAt Abrufstart der neuen Zeile
      */
-    boolean changesGraph() {
-      return stored == null
-          || stored.getEntityState() != EntityState.ACTIVE
-          || !Objects.equals(stored.getParentRef(), payload.parentFirmId())
-          || !Objects.equals(stored.getChildRef(), payload.childFirmId())
-          || !Objects.equals(stored.getEdgeStatus(), payload.status())
-          || !Objects.equals(stored.getValidFrom(), payload.validFrom())
-          || !Objects.equals(stored.getValidTo(), payload.validTo());
+    boolean changesGraph(final List<TaskGroupEdge> rowsOfEdge, final LocalDateTime fetchStartedAt) {
+      final List<Edge> rows = new ArrayList<>(rowsOfEdge.size() + 1);
+      for (final TaskGroupEdge row : rowsOfEdge) {
+        rows.add(Edge.from(row));
+      }
+      final Edge before = CorporateGroupGraph.of(rows).effectiveRow(payload.edgeId()).orElse(null);
+      // Die neue Zeile ist neuer als die gespeicherte des Mandanten und ersetzt sie.
+      rows.add(toGraphEdge(fetchStartedAt));
+      final Edge after = CorporateGroupGraph.of(rows).effectiveRow(payload.edgeId()).orElse(null);
+      return !Edge.sameGraphEffect(before, after);
     }
 
     Edge toGraphEdge(final LocalDateTime fetchStartedAt) {

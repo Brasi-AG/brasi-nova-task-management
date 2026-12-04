@@ -152,8 +152,8 @@ public class FirmRelationClient {
 
   /**
    * Weist eine Seiteninfo ab, auf die der Gesamtabruf nicht bauen kann: ein fehlendes oder
-   * negatives Feld, oder eine andere Seitennummer als angefragt. Sonst endete der Abruf still zu
-   * frueh und der Abgleich gaelte als Erfolg.
+   * negatives Feld, eine andere Seitennummer als angefragt oder keine Seite bei positiver
+   * Firmenzahl. Sonst endete der Abruf still zu frueh und der Abgleich gaelte als Erfolg.
    */
   private static void requireUsablePage(
       final FirmRelationsPagePayload info, final int requestedPage, final String context) {
@@ -164,6 +164,10 @@ public class FirmRelationClient {
     if (info.number() != requestedPage) {
       throw new FirmRelationFetchException(
           context + ": Antwort nennt Seite " + info.number() + " statt " + requestedPage + ".");
+    }
+    if (info.totalPages() == 0 && info.totalFirms() > 0) {
+      throw new FirmRelationFetchException(
+          context + ": Antwort nennt 0 Seiten bei " + info.totalFirms() + " Firmen.");
     }
   }
 
