@@ -267,8 +267,7 @@ class CorporateGroupGraphTest {
     final LocalDate base = LocalDate.of(2000, 1, 1);
     final LocalDate late = base.plusDays(width + 10L);
 
-    final CorporateGroupGraph withCycle =
-        CorporateGroupGraph.of(fanRows(width, base, late, null));
+    final CorporateGroupGraph withCycle = CorporateGroupGraph.of(fanRows(width, base, late, null));
     final CorporateGroupGraph withoutCycle =
         CorporateGroupGraph.of(fanRows(width, base, late, base.plusDays(width)));
 

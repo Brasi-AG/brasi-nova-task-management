@@ -205,13 +205,12 @@ public final class CorporateGroupGraph {
    *
    * <p>Komplexitaet je gepruefter Kante, mit {@code m} lebenden Kanten: Die an einer Firma
    * angenommenen Fenster haben streng steigenden Beginn und streng steigendes Ende, je Firma also
-   * hoechstens {@code min(F, T) + 1} Annahmen, mit {@code F} verschiedenen Gueltig-ab- und
-   * {@code T} verschiedenen Gueltig-bis-Werten. Jede Annahme liest die ausgehenden Kanten einmal,
-   * das ergibt hoechstens {@code O(m * min(F, T) * log(m))}. Im ueblichen Fall offener oder
-   * gleicher Enden wird jede Firma genau einmal angenommen: {@code O(m log m)}, unabhaengig von der
-   * Zahl verschiedener Gueltig-ab-Werte. Die fruehere Pruefung je Stichtag kostete
-   * {@code O(F * m)}, bei einer Kette oder einem Faecher mit vielen Gueltig-ab-Werten also
-   * quadratisch.
+   * hoechstens {@code min(F, T) + 1} Annahmen, mit {@code F} verschiedenen Gueltig-ab- und {@code
+   * T} verschiedenen Gueltig-bis-Werten. Jede Annahme liest die ausgehenden Kanten einmal, das
+   * ergibt hoechstens {@code O(m * min(F, T) * log(m))}. Im ueblichen Fall offener oder gleicher
+   * Enden wird jede Firma genau einmal angenommen: {@code O(m log m)}, unabhaengig von der Zahl
+   * verschiedener Gueltig-ab-Werte. Die fruehere Pruefung je Stichtag kostete {@code O(F * m)}, bei
+   * einer Kette oder einem Faecher mit vielen Gueltig-ab-Werten also quadratisch.
    *
    * @param edgeRefs Kanten, deren Wirkung geprueft wird
    * @return der Weg von der Tochter zur Mutter (Firmen-UUIDs; die Kante schliesst den Kreis), leer
