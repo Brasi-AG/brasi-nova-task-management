@@ -73,9 +73,10 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * <p>Bewusst KEINE Katalog-Visibility- und KEINE Status-/Gueltigkeitsfilterung auf {@code tag} -
    * die Autorisierung erfolgt auf Task-Ebene (TASK_READ + Tenant + aktive Aufgabe), nicht als
    * Katalog-Browsing. Nur die Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID = :tenantId});
-   * {@code tag.TENANT_ID = 0} ist der feste globale Dictionary-Scope. Genau EIN gebundener {@code
-   * :taskId}-Parameter (plus auto-{@code :tenantId}) -> kein SQL-Parameterlimit-Risiko bei vielen
-   * Zuordnungen.
+   * die Tag-Seite umfasst globale und Verbund-Tags (Intake #153, Thema 4). Unsichtbare Verbund-
+   * Zuordnungen filtert der Aufrufer ueber {@link #findGroupTagRowsByTaskIds}. Genau EIN
+   * gebundener {@code :taskId}-Parameter (plus auto-{@code :tenantId}) -> kein
+   * SQL-Parameterlimit-Risiko bei vielen Zuordnungen.
    *
    * @param taskId interne Aufgaben-ID
    * @return EXTERNALIDs (UUID-Strings) der aktiv zugeordneten Tags (beliebige Reihenfolge)
@@ -83,11 +84,11 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
   @NovaQuery(
       value =
           "SELECT tag.EXTERNALID FROM TASK_TAG_ASSIGNMENT a"
-              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId AND a.TASK_ID = :taskId",
       mssql =
           "SELECT tag.EXTERNALID FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
-              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId AND a.TASK_ID = :taskId")
   List<String> findActiveTagUuidsByTaskId(@Param("taskId") Long taskId);
 
@@ -101,7 +102,8 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * Status-/Gueltigkeitsfilter auf {@code tag}: jeder aktiv zugeordnete Tag erscheint, auch wenn
    * der Katalog-Tag inzwischen {@code DEACTIVE}/abgelaufen ist (kein stiller Verlust zugeordneter
    * Tags; BE-1-PLAN #1). Nur die Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID =
-   * :tenantId}); {@code tag.TENANT_ID = 0} ist der feste globale Dictionary-Scope. Die Paarung ist
+   * :tenantId}); die Tag-Seite umfasst globale und Verbund-Tags, unsichtbare Verbund-Zuordnungen
+   * filtert der Aufrufer ({@link #findGroupTagRowsByTaskIds}). Die Paarung ist
    * je Ergebniszeile gesichert (beide Spalten aus derselben Zeile, auf {@link TaskTagUuidRow}
    * gemappt), nie ueber Listenreihenfolge.
    *
@@ -115,12 +117,12 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
   @NovaQuery(
       value =
           "SELECT a.TASK_ID AS taskId, tag.EXTERNALID AS tagUuid FROM TASK_TAG_ASSIGNMENT a"
-              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId"
               + " AND a.TASK_ID IN (:taskIds)",
       mssql =
           "SELECT a.TASK_ID AS taskId, tag.EXTERNALID AS tagUuid FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
-              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId"
               + " AND a.TASK_ID IN (:taskIds)")
   List<TaskTagUuidRow> findActiveTagUuidsByTaskIds(@Param("taskIds") Collection<Long> taskIds);
@@ -135,8 +137,9 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * DEACTIVE}/abgelaufen ist (bewusst gelockerte Invariante, Intake #138-Leitgedanke: ein
    * deaktivierter-aber-zugeordneter Tag ist GEWOLLT). So rendert das Frontend auch retire-te Tags
    * korrekt, ohne dass sie im aktiven Katalog (GET /tags, snapshot.tags) wieder auftauchen. Nur die
-   * Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID = :tenantId}); {@code tag.TENANT_ID = 0}
-   * ist der feste globale Dictionary-Scope. Alle drei Spalten stammen je Ergebniszeile aus
+   * Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID = :tenantId}); die Tag-Seite umfasst
+   * globale und Verbund-Tags, unsichtbare Verbund-Zuordnungen filtert der Aufrufer ({@link
+   * #findGroupTagRowsByTaskIds}). Alle drei Spalten stammen je Ergebniszeile aus
    * derselben Zeile (auf {@link TaskTagRefRow} gemappt), nie ueber Listenreihenfolge. Genau EIN
    * gebundener {@code :taskId}-Parameter (plus auto-{@code :tenantId}) -&gt; kein
    * SQL-Parameterlimit-Risiko.
@@ -148,14 +151,47 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
       value =
           "SELECT tag.EXTERNALID AS uuid, tag.BEZEICHNUNG AS name, tag.COLOR AS color"
               + " FROM TASK_TAG_ASSIGNMENT a"
-              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId AND a.TASK_ID = :taskId",
       mssql =
           "SELECT tag.EXTERNALID AS uuid, tag.BEZEICHNUNG AS name, tag.COLOR AS color"
               + " FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
-              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId AND a.TASK_ID = :taskId")
   List<TaskTagRefRow> findActiveTagRefsByTaskId(@Param("taskId") Long taskId);
+
+  /**
+   * Liefert je aktiver Zuordnung eines Verbund-Tags ({@code tag.TENANT_ID <> 0}) der uebergebenen
+   * Aufgaben Eigentuemer und setzende Firma (Intake #153, Thema 4). Grundlage der
+   * Anzeige-Filterung: die Lesepfade ({@code TaskDetailService}, {@code InboxSnapshotService})
+   * blenden Zuordnungen aus, die fuer den aktiven Mandanten nicht sichtbar sind ({@code
+   * TagVisibilityPolicy}).
+   *
+   * <p>Bewusst OHNE Statusfilter auf {@code tag}: auch deaktivierte Verbund-Tags bleiben an der
+   * Aufgabe sichtbar, sofern die Zuordnung sichtbar ist. Die Assignment-Seite ist tenant-scoped
+   * ({@code a.TENANT_ID = :tenantId}, Mandant der Aufgabe); Fremd-Mandanten-Zuordnungen verlassen
+   * die Abfrage nie. {@code taskIds} darf NIE leer sein (MSSQL {@code IN ()}); der Aufrufer
+   * guardet.
+   *
+   * @param taskIds interne Aufgaben-IDs (nicht leer)
+   * @return Verbund-Tag-Zuordnungen dieser Aufgaben, globale Tags sind nicht enthalten
+   */
+  @NovaQuery(
+      value =
+          "SELECT a.TASK_ID AS taskId, a.TAG_ID AS tagId, tag.EXTERNALID AS tagUuid,"
+              + " tag.TENANT_ID AS ownerTenantId, a.SETZENDE_FIRMA_ID AS settingFirmId"
+              + " FROM TASK_TAG_ASSIGNMENT a"
+              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
+              + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId"
+              + " AND a.TASK_ID IN (:taskIds)",
+      mssql =
+          "SELECT a.TASK_ID AS taskId, a.TAG_ID AS tagId, tag.EXTERNALID AS tagUuid,"
+              + " tag.TENANT_ID AS ownerTenantId, a.SETZENDE_FIRMA_ID AS settingFirmId"
+              + " FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
+              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
+              + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId"
+              + " AND a.TASK_ID IN (:taskIds)")
+  List<GroupTagAssignmentRow> findGroupTagRowsByTaskIds(@Param("taskIds") Collection<Long> taskIds);
 
   /**
    * Zaehlt ALLE aktiven Assignments eines globalen Tags ueber ALLE Mandanten (Intake #138, Slice

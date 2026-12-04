@@ -21,8 +21,10 @@ import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskTagRefRow;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
+import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.TagRefModel;
 import de.brasi.nova.taskmanagement.task.model.TaskDetailModel;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
@@ -58,6 +60,7 @@ class TaskDetailServiceTest {
   private DictionaryCodeResolver resolver;
   private TaskMembershipGuard membershipGuard;
   private TaskSourceRegistry sourceRegistry;
+  private TagVisibilityPolicy tagVisibilityPolicy;
   private TaskDetailService service;
 
   @BeforeEach
@@ -71,6 +74,7 @@ class TaskDetailServiceTest {
     resolver = mock(DictionaryCodeResolver.class);
     membershipGuard = mock(TaskMembershipGuard.class);
     sourceRegistry = mock(TaskSourceRegistry.class);
+    tagVisibilityPolicy = mock(TagVisibilityPolicy.class);
 
     service =
         new TaskDetailService(
@@ -85,7 +89,8 @@ class TaskDetailServiceTest {
             new AuditTimeConverter("Europe/Berlin"),
             membershipGuard,
             sourceRegistry,
-            mock(AttachmentQueryService.class));
+            mock(AttachmentQueryService.class),
+            tagVisibilityPolicy);
 
     when(resolver.resolveTaskStatusCode(any())).thenReturn("OPEN");
     when(resolver.resolveTaskPriorityCode(any())).thenReturn("NORMAL");
@@ -202,6 +207,52 @@ class TaskDetailServiceTest {
         .containsExactly(
             new TagRefModel(tagLo, "Aktiv-Tag", "#F87171"),
             new TagRefModel(tagHi, "Retired-Tag", null));
+  }
+
+  @Test
+  @DisplayName("Verbund-Tags: sichtbare und deaktivierte bleiben, unsichtbare ausgeblendet")
+  void detail_blendet_unsichtbare_verbund_tags_aus() {
+    final long taskId = 1001L;
+    final long owner = 7L;
+    final long otherFirm = 99L;
+    final UUID taskUuid = UUID.randomUUID();
+    when(taskRepository.findByUuid(taskUuid.toString()))
+        .thenReturn(Optional.of(task(taskId, taskUuid)));
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId)).thenReturn(List.of());
+    final UUID global = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    final UUID visibleGroup = UUID.fromString("00000000-0000-0000-0000-000000000002");
+    final UUID deactivatedGroup = UUID.fromString("00000000-0000-0000-0000-000000000003");
+    final UUID hiddenGroup = UUID.fromString("00000000-0000-0000-0000-000000000004");
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                global.toString(),
+                visibleGroup.toString(),
+                deactivatedGroup.toString(),
+                hiddenGroup.toString()));
+    when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                new TaskTagRefRow(global, "Global", null),
+                new TaskTagRefRow(visibleGroup, "Verbund", "#F87171"),
+                new TaskTagRefRow(deactivatedGroup, "Verbund-alt", null),
+                new TaskTagRefRow(hiddenGroup, "Fremd", null)));
+    // Der Status des Tags kommt in der Zeile nicht vor: deaktiviert zaehlt wie aktiv.
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(
+                new GroupTagAssignmentRow(taskId, 2L, visibleGroup, owner, TENANT_ID),
+                new GroupTagAssignmentRow(taskId, 3L, deactivatedGroup, owner, TENANT_ID),
+                new GroupTagAssignmentRow(taskId, 4L, hiddenGroup, owner, otherFirm)));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID)).thenReturn(false);
+
+    final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+
+    assertThat(detail.tagIds()).containsExactly(global, visibleGroup, deactivatedGroup);
+    assertThat(detail.tags())
+        .extracting(TagRefModel::id)
+        .containsExactly(global, visibleGroup, deactivatedGroup);
   }
 
   @Test

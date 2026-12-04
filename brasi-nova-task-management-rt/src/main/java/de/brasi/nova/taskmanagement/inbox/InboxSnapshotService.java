@@ -26,15 +26,20 @@ import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskTagUuidRow;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
+import de.brasi.nova.taskmanagement.tag.GroupTagAssignmentVisibility;
 import de.brasi.nova.taskmanagement.tag.TagCatalogService;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.tag.model.TagModel;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -121,6 +126,7 @@ public class InboxSnapshotService {
   private final DictionaryCodeResolver resolver;
   private final AuditTimeConverter auditTimeConverter;
   private final InboxGenerationService inboxGenerationService;
+  private final TagVisibilityPolicy tagVisibilityPolicy;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public InboxSnapshotService(
@@ -135,7 +141,8 @@ public class InboxSnapshotService {
       final UserReadRepository userReadRepository,
       final DictionaryCodeResolver resolver,
       final AuditTimeConverter auditTimeConverter,
-      final InboxGenerationService inboxGenerationService) {
+      final InboxGenerationService inboxGenerationService,
+      final TagVisibilityPolicy tagVisibilityPolicy) {
     this.taskQueryRepository = taskQueryRepository;
     this.participantQueryRepository = participantQueryRepository;
     this.tagAssignmentQueryRepository = tagAssignmentQueryRepository;
@@ -148,6 +155,7 @@ public class InboxSnapshotService {
     this.resolver = resolver;
     this.auditTimeConverter = auditTimeConverter;
     this.inboxGenerationService = inboxGenerationService;
+    this.tagVisibilityPolicy = tagVisibilityPolicy;
   }
 
   /**
@@ -461,7 +469,7 @@ public class InboxSnapshotService {
     final List<TaskParticipant> participantRows =
         participantQueryRepository.findActiveByTaskIds(taskIds);
     final List<TaskTagUuidRow> tagRows =
-        tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(taskIds);
+        visibleTagRows(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(taskIds), taskIds);
     final List<TaskUserState> actorStateRows =
         userStateQueryRepository.findByTaskIdsAndUserRef(taskIds, userRef);
     // BE-7 (A6): Handover-Ziel-Batch INNERHALB des Generation-Brackets (Archiv, asOf-gebunden).
@@ -471,6 +479,27 @@ public class InboxSnapshotService {
         handoverQueryRepository.findVisibleHandoverTargets(taskIds, userRef, asOf);
     return enrichmentAssembler.assemble(
         taskIds, participantRows, tagRows, actorStateRows, handoverRows, userRef, asOf);
+  }
+
+  /**
+   * Blendet Verbund-Tag-Zuordnungen aus, die fuer den aktiven Mandanten unsichtbar sind (Intake
+   * #153, Thema 4). Globale und deaktivierte Tags bleiben wie bisher sichtbar. Ohne Verbund-Zeilen
+   * bleibt die Liste unveraendert; ohne Mandanten-Kontext werden alle Verbund-Zuordnungen
+   * ausgeblendet (fail-closed).
+   */
+  private List<TaskTagUuidRow> visibleTagRows(
+      final List<TaskTagUuidRow> tagRows, final List<Long> taskIds) {
+    final Map<Long, Set<UUID>> hidden =
+        GroupTagAssignmentVisibility.hiddenTagUuidsByTask(
+            tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(taskIds),
+            tagVisibilityPolicy,
+            TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+    if (hidden.isEmpty()) {
+      return tagRows;
+    }
+    return tagRows.stream()
+        .filter(row -> !hidden.getOrDefault(row.taskId(), Set.of()).contains(row.tagUuid()))
+        .toList();
   }
 
   /**

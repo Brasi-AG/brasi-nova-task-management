@@ -34,8 +34,12 @@ import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskTagUuidRow;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
+import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
 import de.brasi.nova.taskmanagement.tag.TagCatalogService;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -77,6 +81,7 @@ class InboxSnapshotServiceTest {
   private DictionaryCodeResolver resolver;
   private AuditTimeConverter auditTimeConverter;
   private InboxGenerationService inboxGenerationService;
+  private TagVisibilityPolicy tagVisibilityPolicy;
   private InboxSnapshotService service;
 
   @BeforeEach
@@ -94,6 +99,7 @@ class InboxSnapshotServiceTest {
     resolver = mock(DictionaryCodeResolver.class);
     auditTimeConverter = new AuditTimeConverter("Europe/Berlin");
     inboxGenerationService = mock(InboxGenerationService.class);
+    tagVisibilityPolicy = mock(TagVisibilityPolicy.class);
 
     service =
         new InboxSnapshotService(
@@ -108,7 +114,8 @@ class InboxSnapshotServiceTest {
             userReadRepository,
             resolver,
             auditTimeConverter,
-            inboxGenerationService);
+            inboxGenerationService,
+            tagVisibilityPolicy);
 
     when(resolver.resolveTaskStatusOpen()).thenReturn(OPEN_ID);
     when(resolver.resolveTaskStatusDone()).thenReturn(DONE_ID);
@@ -790,6 +797,45 @@ class InboxSnapshotServiceTest {
     assertThat(s.isMuted()).isTrue();
     assertThat(s.createdAt()).isNotNull();
     assertThat(s.exit()).isNull();
+  }
+
+  @Test
+  @DisplayName("Verbund-Tags: sichtbare und deaktivierte bleiben, unsichtbare ausgeblendet")
+  void loadActivePage_blendet_unsichtbare_verbund_tags_aus() {
+    final long taskId = 1000L; // buildTasks(1) -> id 1000
+    final long owner = 7L;
+    final long otherFirm = 99L;
+    final UUID global = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    final UUID visibleGroup = UUID.fromString("00000000-0000-0000-0000-000000000002");
+    final UUID deactivatedGroup = UUID.fromString("00000000-0000-0000-0000-000000000003");
+    final UUID hiddenGroup = UUID.fromString("00000000-0000-0000-0000-000000000004");
+
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+        .thenReturn(buildTasks(1));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(any()))
+        .thenReturn(
+            List.of(
+                new TaskTagUuidRow(taskId, global),
+                new TaskTagUuidRow(taskId, visibleGroup),
+                new TaskTagUuidRow(taskId, deactivatedGroup),
+                new TaskTagUuidRow(taskId, hiddenGroup)));
+    // Der Status des Tags kommt in der Zeile nicht vor: deaktiviert zaehlt wie aktiv.
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(any()))
+        .thenReturn(
+            List.of(
+                new GroupTagAssignmentRow(taskId, 2L, visibleGroup, owner, TENANT_ID),
+                new GroupTagAssignmentRow(taskId, 3L, deactivatedGroup, owner, TENANT_ID),
+                new GroupTagAssignmentRow(taskId, 4L, hiddenGroup, owner, otherFirm)));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID)).thenReturn(false);
+
+    final TaskSummaryModel s =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> items(service.loadActivePage(USER_REF, null, 10)).get(0));
+
+    assertThat(s.tagIds()).containsExactlyInAnyOrder(global, visibleGroup, deactivatedGroup);
   }
 
   /**

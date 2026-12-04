@@ -334,7 +334,8 @@ class InboxReadEnrichmentIT {
             null,
             resolver,
             new AuditTimeConverter("Europe/Berlin"),
-            generation);
+            generation,
+            null);
   }
 
   @AfterEach
