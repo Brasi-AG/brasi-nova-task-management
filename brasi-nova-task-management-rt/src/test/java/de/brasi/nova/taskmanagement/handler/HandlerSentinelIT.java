@@ -62,6 +62,7 @@ class HandlerSentinelIT {
           "de.brasi.nova.taskmanagement.notification.NotificationController",
           "de.brasi.nova.taskmanagement.dictionary.DictionaryCatalogController",
           "de.brasi.nova.taskmanagement.tag.TagController",
+          "de.brasi.nova.taskmanagement.tag.GroupTagController",
           "de.brasi.nova.taskmanagement.inbox.InboxSnapshotController",
           "de.brasi.nova.taskmanagement.push.WebSocketTicketController",
           "de.brasi.nova.taskmanagement.attachment.AttachmentController",

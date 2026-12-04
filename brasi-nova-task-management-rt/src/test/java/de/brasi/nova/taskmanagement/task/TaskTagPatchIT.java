@@ -386,7 +386,8 @@ class TaskTagPatchIT {
   @Test
   @DisplayName(
       "inaktive_tag_uuid_400_f_p1:"
-          + " PATCH mit inaktiver (ENTITY_STATUS=INACTIVE) Tag-UUID -> 400 (F-P1: findActiveByUuid)")
+          + " PATCH mit inaktiver (ENTITY_STATUS=DEACTIVE bzw. LOGICALDELETED) Tag-UUID -> 400"
+          + " (F-P1: findActiveByUuid)")
   void inaktive_tag_uuid_400_f_p1() throws Exception {
     final MockMvc mvc = buildMvc();
     final ObjectMapper om = new ObjectMapper();
@@ -401,23 +402,31 @@ class TaskTagPatchIT {
 
     final UUID taskUuid = createTask(mvc, om, token, "TagPatch-IT-4b");
 
-    // Inaktiven Tag direkt in DB seeden (ENTITY_STATUS=INACTIVE)
-    final UUID inactiveTagUuid = UUID.randomUUID();
-    jdbcTemplate.update(
-        "INSERT INTO [dbo].[TASK_TAG] "
-            + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, BEZEICHNUNG, ENTRY_TYPE,"
-            + " GUELTIG_VON, SEVERITY_ID) "
-            + "VALUES (9199, 'INACTIVE', ?, 1, 0, 'InactiverTag', 'SYSTEM_PUBLIC',"
-            + " CAST(GETDATE() AS DATE), 601)",
-        inactiveTagUuid);
+    // Inaktive Tags direkt in DB seeden. Lesbar sind nur Zustaende des EntityState-Enums
+    // (NovaRowMapper); der Wert INACTIVE gehoert nicht dazu und scheitert beim Lesen ueber alle
+    // Eigentuemer (findAnyByUuidAcrossOwners) mit 500.
+    final List<String> inactiveStates = List.of("DEACTIVE", "LOGICALDELETED");
+    for (int i = 0; i < inactiveStates.size(); i++) {
+      final String state = inactiveStates.get(i);
+      final UUID inactiveTagUuid = UUID.randomUUID();
+      jdbcTemplate.update(
+          "INSERT INTO [dbo].[TASK_TAG] "
+              + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, BEZEICHNUNG, ENTRY_TYPE,"
+              + " GUELTIG_VON, SEVERITY_ID) "
+              + "VALUES (?, ?, ?, 1, 0, ?, 'SYSTEM_PUBLIC', CAST(GETDATE() AS DATE), 601)",
+          9199L - i,
+          state,
+          inactiveTagUuid,
+          "InactiverTag-" + state);
 
-    // PATCH mit inaktiver Tag-UUID -> 400 (F-P1: findActiveByUuid liefert empty)
-    mvc.perform(
-            patch("/api/v1/tasks/" + taskUuid)
-                .header("Authorization", "Bearer " + token)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(om.writeValueAsString(Map.of("tagIds", List.of(inactiveTagUuid)))))
-        .andExpect(status().isBadRequest());
+      // PATCH mit inaktiver Tag-UUID -> 400 (F-P1: findActiveByUuid liefert empty)
+      mvc.perform(
+              patch("/api/v1/tasks/" + taskUuid)
+                  .header("Authorization", "Bearer " + token)
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(om.writeValueAsString(Map.of("tagIds", List.of(inactiveTagUuid)))))
+          .andExpect(status().isBadRequest());
+    }
 
     // Kein Assignment angelegt (keine Teil-Anwendung)
     final Integer assignmentCount =
