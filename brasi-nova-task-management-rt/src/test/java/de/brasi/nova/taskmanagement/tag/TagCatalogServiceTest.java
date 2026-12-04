@@ -716,7 +716,7 @@ class TagCatalogServiceTest {
   }
 
   @Test
-  @DisplayName("list_verbund_tag_sichtbar: aktiver Verbund-Tag im Verbund steht hinter den globalen")
+  @DisplayName("list_verbund_tag_sichtbar: sichtbarer Verbund-Tag steht hinter den globalen")
   void list_verbund_tag_sichtbar() {
     final TaskTag global = tagOf("Global", 0L, EntityState.ACTIVE);
     final TaskTag group = tagOf("Verbund", OWNER_ID, EntityState.ACTIVE);
