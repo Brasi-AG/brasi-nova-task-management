@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -57,6 +58,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * zurueck (Dead-Letter).
  */
 @Service
+@EnableConfigurationProperties(FirmRelationSyncProperties.class)
 public class FirmRelationSignalProcessor {
 
   private static final Logger log = LoggerFactory.getLogger(FirmRelationSignalProcessor.class);
@@ -82,8 +84,8 @@ public class FirmRelationSignalProcessor {
    * @param relations Firmenkoepfe der Projektion
    * @param edges Konzern-Kanten der Projektion
    * @param transactionManager Transaktionen fuer Quittung und Projektion
-   * @param maxDeliveryAttempts Zustellversuche bis zur {@code DEAD}-Quittung
-   * @param pageSize Seitengroesse des Gesamtabrufs
+   * @param properties Konfiguration des Abgleichs ({@code max-delivery-attempts}, {@code
+   *     resync.page-size})
    * @param persistenceZoneId {@code app.time.persistence-zone}
    */
   @Autowired
@@ -95,9 +97,7 @@ public class FirmRelationSignalProcessor {
       final TaskFirmRelationQueryRepository relations,
       final TaskGroupEdgeQueryRepository edges,
       final PlatformTransactionManager transactionManager,
-      @Value("${task-management.firm-relation-sync.max-delivery-attempts:5}")
-          final int maxDeliveryAttempts,
-      @Value("${task-management.firm-relation-sync.resync.page-size:500}") final int pageSize,
+      final FirmRelationSyncProperties properties,
       @Value("${app.time.persistence-zone:Europe/Berlin}") final String persistenceZoneId) {
     this(
         client,
@@ -107,8 +107,8 @@ public class FirmRelationSignalProcessor {
         relations,
         edges,
         transactionManager,
-        maxDeliveryAttempts,
-        pageSize,
+        properties.maxDeliveryAttempts(),
+        properties.resync() == null ? 500 : properties.resync().pageSize(),
         Clock.system(ZoneId.of(persistenceZoneId)));
   }
 
