@@ -1,6 +1,8 @@
 package de.brasi.nova.taskmanagement.tag;
 
+import de.brasi.nova.taskmanagement.inbox.model.ArchiveSearchPageSchema;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
+import de.brasi.nova.taskmanagement.tag.model.GroupTagSchema;
 import de.brasi.nova.taskmanagement.tag.model.TagCreateInput;
 import de.brasi.nova.taskmanagement.tag.model.TagModel;
 import de.brasi.nova.taskmanagement.tag.model.TagUpdateInput;
@@ -49,6 +51,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/group-tags")
 public class GroupTagController {
 
+  private static final String DESCRIPTION_401 = "Kein oder ungueltiges JWT.";
   private static final String DESCRIPTION_403 = "Fehlende GROUP_TAG_ADMIN-Berechtigung.";
   private static final String DESCRIPTION_404 =
       "Verbund-Tag nicht gefunden: unbekannt, global, geloescht oder ausserhalb des Verbunds"
@@ -82,9 +85,16 @@ public class GroupTagController {
         content =
             @Content(
                 mediaType = "application/json",
-                array = @ArraySchema(schema = @Schema(implementation = TagModel.class)),
+                array = @ArraySchema(schema = @Schema(implementation = GroupTagSchema.Item.class)),
                 examples = @ExampleObject(value = GroupTagApiExamples.LIST))),
-    @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
+    @ApiResponse(
+        responseCode = "401",
+        description = DESCRIPTION_401,
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
         description = DESCRIPTION_403,
@@ -131,7 +141,14 @@ public class GroupTagController {
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
                 examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_NAME))),
-    @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
+    @ApiResponse(
+        responseCode = "401",
+        description = DESCRIPTION_401,
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
         description = DESCRIPTION_403,
@@ -158,7 +175,17 @@ public class GroupTagController {
   })
   @PostMapping
   @RequiresPermission(TaskManagementPermissions.GROUP_TAG_ADMIN)
-  public ResponseEntity<Map<String, UUID>> createGroupTag(@RequestBody final TagCreateInput input) {
+  public ResponseEntity<Map<String, UUID>> createGroupTag(
+      @io.swagger.v3.oas.annotations.parameters.RequestBody(
+              description = "Daten des neuen Verbund-Tags.",
+              required = true,
+              content =
+                  @Content(
+                      mediaType = "application/json",
+                      schema = @Schema(implementation = TagCreateInput.class),
+                      examples = @ExampleObject(value = GroupTagApiExamples.CREATE_REQUEST)))
+          @RequestBody
+          final TagCreateInput input) {
     final UUID id = groupTagService.create(input);
     return ResponseEntity.created(URI.create("/api/v1/group-tags/" + id)).body(Map.of("id", id));
   }
@@ -189,7 +216,14 @@ public class GroupTagController {
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
                 examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_NAME))),
-    @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
+    @ApiResponse(
+        responseCode = "401",
+        description = DESCRIPTION_401,
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
         description = DESCRIPTION_403,
@@ -220,7 +254,16 @@ public class GroupTagController {
   public ResponseEntity<Void> updateGroupTag(
       @Parameter(description = "Externe UUID des Verbund-Tags.", required = true) @PathVariable
           final UUID id,
-      @RequestBody final TagUpdateInput input) {
+      @io.swagger.v3.oas.annotations.parameters.RequestBody(
+              description = "Zu aendernde Felder des Verbund-Tags (nicht genannte bleiben).",
+              required = true,
+              content =
+                  @Content(
+                      mediaType = "application/json",
+                      schema = @Schema(implementation = TagUpdateInput.class),
+                      examples = @ExampleObject(value = GroupTagApiExamples.UPDATE_REQUEST)))
+          @RequestBody
+          final TagUpdateInput input) {
     groupTagService.update(id, input);
     return ResponseEntity.noContent().build();
   }
@@ -239,7 +282,14 @@ public class GroupTagController {
               + " Erfordert GROUP_TAG_ADMIN-Berechtigung.")
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Verbund-Tag erfolgreich deaktiviert."),
-    @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
+    @ApiResponse(
+        responseCode = "401",
+        description = DESCRIPTION_401,
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
         description = DESCRIPTION_403,
@@ -287,7 +337,14 @@ public class GroupTagController {
               + " wieder auswaehlbar. Erfordert GROUP_TAG_ADMIN-Berechtigung.")
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Verbund-Tag erfolgreich aktiviert."),
-    @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
+    @ApiResponse(
+        responseCode = "401",
+        description = DESCRIPTION_401,
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
         description = DESCRIPTION_403,
@@ -337,7 +394,14 @@ public class GroupTagController {
               + " GROUP_TAG_ADMIN-Berechtigung.")
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Verbund-Tag erfolgreich geloescht."),
-    @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
+    @ApiResponse(
+        responseCode = "401",
+        description = DESCRIPTION_401,
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
         description = DESCRIPTION_403,

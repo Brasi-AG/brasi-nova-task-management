@@ -50,6 +50,18 @@ final class GroupTagApiExamples {
           + "\"color\":null,\"modelState\":{\"key\":\"DEACTIVE\",\"label\":\"Inaktiv\","
           + "\"color\":\"#71717a\",\"icon\":\"pause_circle\"}}]";
 
+  /** Anfrage zum Anlegen eines Verbund-Tags (Name, Schweregrad, Farbe). */
+  static final String CREATE_REQUEST =
+      "{\"name\":\"Verbund-Projekt\",\"severityCode\":\"PRIMARY\",\"color\":\"#60A5FA\"}";
+
+  /** Anfrage zum Aktualisieren eines Verbund-Tags (nur Name und Farbe, Rest bleibt). */
+  static final String UPDATE_REQUEST = "{\"name\":\"Verbund-Vorhaben\",\"color\":\"#F87171\"}";
+
+  /** 401: problem+json der Security-Filterkette (kein oder ungueltiges JWT). */
+  static final String UNAUTHORIZED =
+      "{\"type\":\"about:blank\",\"title\":\"Unauthorized\",\"status\":401,"
+          + "\"detail\":\"Authentifizierung erforderlich\"}";
+
   /** 201: neue externe UUID des angelegten Verbund-Tags. */
   static final String CREATED = "{\"id\":\"" + TAG_REF + "\"}";
 
