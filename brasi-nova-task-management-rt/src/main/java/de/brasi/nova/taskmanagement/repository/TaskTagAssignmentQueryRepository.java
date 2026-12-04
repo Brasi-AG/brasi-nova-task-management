@@ -74,9 +74,9 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * die Autorisierung erfolgt auf Task-Ebene (TASK_READ + Tenant + aktive Aufgabe), nicht als
    * Katalog-Browsing. Nur die Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID = :tenantId});
    * die Tag-Seite umfasst globale und Verbund-Tags (Intake #153, Thema 4). Unsichtbare Verbund-
-   * Zuordnungen filtert der Aufrufer ueber {@link #findGroupTagRowsByTaskIds}. Genau EIN
-   * gebundener {@code :taskId}-Parameter (plus auto-{@code :tenantId}) -> kein
-   * SQL-Parameterlimit-Risiko bei vielen Zuordnungen.
+   * Zuordnungen filtert der Aufrufer ueber {@link #findGroupTagRowsByTaskIds}. Genau EIN gebundener
+   * {@code :taskId}-Parameter (plus auto-{@code :tenantId}) -> kein SQL-Parameterlimit-Risiko bei
+   * vielen Zuordnungen.
    *
    * @param taskId interne Aufgaben-ID
    * @return EXTERNALIDs (UUID-Strings) der aktiv zugeordneten Tags (beliebige Reihenfolge)
@@ -103,9 +103,9 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * der Katalog-Tag inzwischen {@code DEACTIVE}/abgelaufen ist (kein stiller Verlust zugeordneter
    * Tags; BE-1-PLAN #1). Nur die Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID =
    * :tenantId}); die Tag-Seite umfasst globale und Verbund-Tags, unsichtbare Verbund-Zuordnungen
-   * filtert der Aufrufer ({@link #findGroupTagRowsByTaskIds}). Die Paarung ist
-   * je Ergebniszeile gesichert (beide Spalten aus derselben Zeile, auf {@link TaskTagUuidRow}
-   * gemappt), nie ueber Listenreihenfolge.
+   * filtert der Aufrufer ({@link #findGroupTagRowsByTaskIds}). Die Paarung ist je Ergebniszeile
+   * gesichert (beide Spalten aus derselben Zeile, auf {@link TaskTagUuidRow} gemappt), nie ueber
+   * Listenreihenfolge.
    *
    * <p>{@code taskIds} darf NIE leer sein (MSSQL {@code IN ()} -> Syntaxfehler); der Service
    * guardet die leere Seite. {@code :tenantId} wird automatisch vom KSF-NovaQueryTenantValidator
@@ -139,10 +139,9 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * korrekt, ohne dass sie im aktiven Katalog (GET /tags, snapshot.tags) wieder auftauchen. Nur die
    * Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID = :tenantId}); die Tag-Seite umfasst
    * globale und Verbund-Tags, unsichtbare Verbund-Zuordnungen filtert der Aufrufer ({@link
-   * #findGroupTagRowsByTaskIds}). Alle drei Spalten stammen je Ergebniszeile aus
-   * derselben Zeile (auf {@link TaskTagRefRow} gemappt), nie ueber Listenreihenfolge. Genau EIN
-   * gebundener {@code :taskId}-Parameter (plus auto-{@code :tenantId}) -&gt; kein
-   * SQL-Parameterlimit-Risiko.
+   * #findGroupTagRowsByTaskIds}). Alle drei Spalten stammen je Ergebniszeile aus derselben Zeile
+   * (auf {@link TaskTagRefRow} gemappt), nie ueber Listenreihenfolge. Genau EIN gebundener {@code
+   * :taskId}-Parameter (plus auto-{@code :tenantId}) -&gt; kein SQL-Parameterlimit-Risiko.
    *
    * @param taskId interne Aufgaben-ID
    * @return {@code (uuid, name, color)}-Tripel der aktiv zugeordneten Tags (beliebige Reihenfolge)

@@ -426,8 +426,8 @@ class GroupTagAssignmentIT {
   }
 
   /** {@code tagIds} aus GET /api/v1/tasks/{id}. */
-  private static List<String> detailTagIds(
-      final MockMvc mvc, final String token, final UUID taskId) throws Exception {
+  private static List<String> detailTagIds(final MockMvc mvc, final String token, final UUID taskId)
+      throws Exception {
     final String body =
         perform(mvc, get(TASKS + "/" + taskId), token, null)
             .andExpect(status().isOk())
@@ -440,8 +440,8 @@ class GroupTagAssignmentIT {
   }
 
   /** {@code tagIds} des Items der Aufgabe aus dem Inbox-Snapshot GET /api/v1/tasks. */
-  private static List<String> inboxTagIds(
-      final MockMvc mvc, final String token, final UUID taskId) throws Exception {
+  private static List<String> inboxTagIds(final MockMvc mvc, final String token, final UUID taskId)
+      throws Exception {
     final String body =
         perform(mvc, get(TASKS), token, null)
             .andExpect(status().isOk())

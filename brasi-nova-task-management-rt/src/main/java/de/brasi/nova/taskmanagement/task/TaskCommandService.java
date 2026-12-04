@@ -447,8 +447,8 @@ public class TaskCommandService {
    * unangetastet.
    *
    * <p>Fehlt {@code SETZENDE_FIRMA_ID} (Altbestand vor der Befuellung), gilt der Mandant der
-   * Aufgabe als setzende Firma. Den Eigentuemer liest die Methode nur fuer eigene Zuordnungen
-   * ueber alle Eigentuemer nach; ist der Tag nicht auffindbar, gilt er als global.
+   * Aufgabe als setzende Firma. Den Eigentuemer liest die Methode nur fuer eigene Zuordnungen ueber
+   * alle Eigentuemer nach; ist der Tag nicht auffindbar, gilt er als global.
    *
    * @param current bestehende aktive Zuordnung
    * @param tenantId aktiver Mandant (= Mandant der Aufgabe)

@@ -78,7 +78,9 @@ import org.springframework.web.bind.annotation.RestController;
           linkTo = TagHateoas.Targets.DEACTIVATE,
           title = TagHateoas.Titles.DEACTIVATE,
           conditions = {
-            TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_ACTIVE, TagHateoas.Specs.IS_GLOBAL
+            TagHateoas.Specs.TAG_ADMIN,
+            TagHateoas.Specs.IS_ACTIVE,
+            TagHateoas.Specs.IS_GLOBAL
           },
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(

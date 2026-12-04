@@ -3006,8 +3006,7 @@ class TaskCommandServiceTest {
     verify(tagAssignmentQueryRepository).deactivateAllByIds(List.of(4251L));
     verify(historyService)
         .record(eq(taskId), eq(TENANT_ID), any(), eq("Tag entfernt"), eq("Eigen"));
-    verify(historyService, times(1))
-        .record(anyLong(), anyLong(), any(), eq("Tag entfernt"), any());
+    verify(historyService, times(1)).record(anyLong(), anyLong(), any(), eq("Tag entfernt"), any());
   }
 
   @Test

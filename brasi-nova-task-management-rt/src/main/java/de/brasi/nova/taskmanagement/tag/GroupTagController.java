@@ -37,12 +37,12 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>Berechtigungen: Jeder Handler traegt {@link RequiresPermission} mit {@link
  * TaskManagementPermissions#GROUP_TAG_ADMIN} (Pflicht fuer Schreib-Endpunkte, arch-v2 §8 und
  * Sentinel AC4). Das Gate prueft nur das Recht im aktiven Mandanten; {@link GroupTagService} prueft
- * zusaetzlich die Verbund-Zugehoerigkeit des Tags ({@link GroupTagPermission}) und maskiert
- * fremde, globale oder geloeschte Tags als 404.
+ * zusaetzlich die Verbund-Zugehoerigkeit des Tags ({@link GroupTagPermission}) und maskiert fremde,
+ * globale oder geloeschte Tags als 404.
  *
  * <p>Bewusst KEIN {@code @EnableNovaHateoas}: Regel-Owner fuer {@code TaskTag} ist allein der
- * {@link TagController} (Sentinel AC7). Verbund-Tags tragen in diesem Thema keine Pflege-Links;
- * die Liste ist daher wie bei anderen Controllern ohne Regel-Owner ein schlichtes JSON-Array.
+ * {@link TagController} (Sentinel AC7). Verbund-Tags tragen in diesem Thema keine Pflege-Links; die
+ * Liste ist daher wie bei anderen Controllern ohne Regel-Owner ein schlichtes JSON-Array.
  */
 @RestController
 @TranslatesLockConflicts(message = TranslatesLockConflicts.TAG)

@@ -121,8 +121,7 @@ class TagLinkSpecificationsTest {
   @DisplayName("TagGlobalSpec: TENANT_ID=0 -> satisfied, Verbund-Tag und ohne Entity -> nicht")
   void tag_global_spec_nur_globaler_tag() {
     final LinkSpecification spec = new TagLinkSpecifications.TagGlobalSpec();
-    assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), tagEntity(0L), evaluator))
-        .isTrue();
+    assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), tagEntity(0L), evaluator)).isTrue();
     assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), tagEntity(1000000400L), evaluator))
         .isFalse();
     assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), Optional.empty(), evaluator))
