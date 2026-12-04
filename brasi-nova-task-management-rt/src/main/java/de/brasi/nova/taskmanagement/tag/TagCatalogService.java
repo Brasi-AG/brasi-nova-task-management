@@ -94,14 +94,27 @@ public class TagCatalogService {
       final long firmId = activeTenantId.get();
       final List<TaskTag> groupTags =
           TenantContextHolder.runAsSystem(tagRepository::findAllGroupTags);
+      final LocalDate today = LocalDate.now();
       for (final TaskTag groupTag : groupTags) {
         if (groupTag.getEntityState() == EntityState.ACTIVE
+            && isValidOn(groupTag, today)
             && visibilityPolicy.isSelectable(groupTag.getTenantId(), firmId)) {
           tags.add(groupTag);
         }
       }
     }
     return tags.stream().map(this::toModel).collect(Collectors.toList());
+  }
+
+  /**
+   * Gueltigkeitsfenster wie {@code TaskTagRepository#findAllValidAndActive}: {@code GUELTIG_VON <=
+   * heute} und {@code GUELTIG_BIS} leer oder {@code >= heute}. Ohne {@code GUELTIG_VON} gilt der
+   * Tag wie in der SQL-Abfrage als nicht gueltig.
+   */
+  private static boolean isValidOn(final TaskTag tag, final LocalDate day) {
+    return tag.getValidFrom() != null
+        && !tag.getValidFrom().isAfter(day)
+        && (tag.getValidTo() == null || !tag.getValidTo().isBefore(day));
   }
 
   /**

@@ -22,6 +22,7 @@ import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.service.model.PatchValue;
 import io.keel.framework.api.validation.EntityValidationException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -707,6 +708,7 @@ class TagCatalogServiceTest {
     tag.setEntryValue(name);
     tag.setTenantId(owner);
     tag.setEntityState(state);
+    tag.setValidFrom(LocalDate.now().minusDays(1));
     return tag;
   }
 
@@ -749,6 +751,25 @@ class TagCatalogServiceTest {
     when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(true);
 
     assertThat(listAsActiveFirm()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "list_verbund_tag_gueltigkeit: Verbund-Tag ausserhalb GUELTIG_VON/BIS fehlt wie beim"
+          + " globalen Katalog")
+  void list_verbund_tag_gueltigkeit() {
+    final TaskTag future = tagOf("Zukunft", OWNER_ID, EntityState.ACTIVE);
+    future.setValidFrom(LocalDate.now().plusDays(1));
+    final TaskTag expired = tagOf("Abgelaufen", OWNER_ID, EntityState.ACTIVE);
+    expired.setValidTo(LocalDate.now().minusDays(1));
+    final TaskTag endsToday = tagOf("Endet", OWNER_ID, EntityState.ACTIVE);
+    endsToday.setValidFrom(LocalDate.now());
+    endsToday.setValidTo(LocalDate.now());
+    when(tagRepository.findAllValidAndActive()).thenReturn(List.of());
+    when(tagRepository.findAllGroupTags()).thenReturn(List.of(future, expired, endsToday));
+    when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(true);
+
+    assertThat(listAsActiveFirm()).extracting(TagModel::id).containsExactly(endsToday.getUuid());
   }
 
   @Test
