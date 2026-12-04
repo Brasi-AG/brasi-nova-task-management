@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import io.keel.framework.api.security.PermissionEvaluator;
+import io.keel.framework.api.security.permission.PermissionDeniedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,14 +19,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.security.access.AccessDeniedException;
 
 /**
  * Unit-Tests fuer {@link GroupTagPermission} (gemockt).
  *
  * <p>Beweist: Pflege nur mit exakter Authority {@code task-management:GROUP_TAG_ADMIN} im aktiven
  * Mandanten UND gemeinsamer oberster Mutter mit dem Eigentuemer; sonst {@link
- * AccessDeniedException} (403).
+ * PermissionDeniedException} (403).
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -63,7 +63,7 @@ class GroupTagPermissionTest {
     when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_ID)).thenReturn(true);
 
     assertThatThrownBy(() -> permission.require(OWNER_ID, ACTIVE_ID))
-        .isInstanceOf(AccessDeniedException.class);
+        .isInstanceOf(PermissionDeniedException.class);
     verify(visibilityPolicy, never()).isSelectable(anyLong(), anyLong());
   }
 
@@ -75,7 +75,7 @@ class GroupTagPermissionTest {
     when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_ID)).thenReturn(false);
 
     assertThatThrownBy(() -> permission.require(OWNER_ID, ACTIVE_ID))
-        .isInstanceOf(AccessDeniedException.class);
+        .isInstanceOf(PermissionDeniedException.class);
   }
 
   @Test
@@ -86,6 +86,6 @@ class GroupTagPermissionTest {
     when(visibilityPolicy.isSelectable(anyLong(), anyLong())).thenReturn(true);
 
     assertThatThrownBy(() -> permission.require(TagVisibilityPolicy.GLOBAL_OWNER, ACTIVE_ID))
-        .isInstanceOf(AccessDeniedException.class);
+        .isInstanceOf(PermissionDeniedException.class);
   }
 }

@@ -2,7 +2,7 @@ package de.brasi.nova.taskmanagement.tag;
 
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import io.keel.framework.api.security.PermissionEvaluator;
-import org.springframework.security.access.AccessDeniedException;
+import io.keel.framework.api.security.permission.PermissionDeniedException;
 import org.springframework.stereotype.Component;
 
 /**
@@ -16,6 +16,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class GroupTagPermission {
+
+  /** Verlangte Rolle in der 403-Ausnahme. */
+  public static final String REQUIRED_ROLE = TaskManagementPermissions.GROUP_TAG_ADMIN;
 
   /** Meldung der 403-Ausnahme. */
   public static final String DENIED_MESSAGE =
@@ -56,11 +59,11 @@ public class GroupTagPermission {
    *
    * @param ownerTenantId Eigentuemer des Verbund-Tags ({@code TASK_TAG.TENANT_ID})
    * @param activeTenantId aktiver Mandant ({@code PROD_FIRMA.ID})
-   * @throws AccessDeniedException ohne Recht oder ausserhalb des Verbunds (403)
+   * @throws PermissionDeniedException ohne Recht oder ausserhalb des Verbunds (403)
    */
   public void require(final long ownerTenantId, final long activeTenantId) {
     if (!isGranted(ownerTenantId, activeTenantId)) {
-      throw new AccessDeniedException(DENIED_MESSAGE);
+      throw new PermissionDeniedException(REQUIRED_ROLE, DENIED_MESSAGE);
     }
   }
 }
