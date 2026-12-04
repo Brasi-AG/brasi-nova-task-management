@@ -84,6 +84,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * aeusseren Mandanten; Mandanten fuer den Nachtlauf und Aufbewahrung der Quittungen; Schreibschutz
  * ausserhalb des Sync-Scopes; Graph-Lock bei gegenlaeufigen Kanten zweier paralleler Transaktionen.
  *
+ * <p>Zwei-Thread-Faelle zum Graph-Lock (Fixrunde 3): Jede Kantenschreibung nimmt den Lock vor der
+ * Bewertung der wirksamen Zeile, in beiden Reihenfolgen zweier Mandanten (Mandant B haelt zuerst,
+ * Mandant A haelt zuerst mit lokal unveraendertem Stand), und bewertet danach neu.
+ *
  * <p>Jeder Aufruf von {@code apply} laeuft wie im Abgleich im {@link FirmRelationSyncScope}, in
  * einem eigenen {@link TransactionTemplate} und unter dem Mandantenkontext. Abrufstart-Zeiten sind
  * feste Werte (t1 &lt; t2 &lt; t3), die Uhr des Lese-Dienstes und des Processors steht auf t3.
@@ -603,7 +607,9 @@ class FirmRelationProjectionIT {
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
       final Future<FirmRelationApplyOutcome> first =
-          executor.submit(() -> applyAndHold(firmX, stateX, T1, t1Applied, release));
+          executor.submit(
+              () ->
+                  applyAndHold(TENANT_A_ID, TENANT_A_UUID, firmX, stateX, T1, t1Applied, release));
       awaitApplied(t1Applied, first);
 
       final Future<FirmRelationApplyOutcome> second =
@@ -711,7 +717,153 @@ class FirmRelationProjectionIT {
         .containsExactly(firmY);
   }
 
-  // ---- Hilfsmethoden --------------------------------------------------------------------------
+  /**
+   * Dieselbe Kante E (X ueber Y) liegt in Mandant A und B je in Version 1. Mandant B haelt die
+   * Transaktion zuerst: Er stellt E auf X ueber Z um und fuegt die Gegenkante F (Y ueber X) hinzu
+   * (t2). Mandant A frischt E danach mit Version 2 als X ueber Y auf (t3). Bei gleicher Version
+   * gewinnt der spaetere Abruf: die Zeile von A waere wirksam und bildete mit F einen Zyklus. Damit
+   * A ihn sieht, muss er am Graph-Lock auf B warten (Probe ohne Wartezeit = -1) und danach neu
+   * bewerten.
+   */
+  @Test
+  @DisplayName(
+      "Graph-Lock vor der Kantenbewertung, Mandant B haelt zuerst: Mandant A wartet am Lock,"
+          + " bewertet danach neu und weist den Zyklus ab")
+  void tenant_b_holds_lock_first_tenant_a_reevaluates_and_is_rejected() throws Exception {
+    final LockOrderScenario scenario = seedLockOrderScenario();
+    final UUID firmX = scenario.firmX();
+    final FirmRelationFetchResult stateB = scenario.stateB();
+    final FirmRelationFetchResult refreshA = scenario.refreshA();
+    final CountDownLatch held = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch waiterDone = new CountDownLatch(1);
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<FirmRelationApplyOutcome> holder =
+          executor.submit(
+              () -> applyAndHold(TENANT_B_ID, TENANT_B_UUID, firmX, stateB, T2, held, release));
+      awaitApplied(held, holder);
+
+      final Future<FirmRelationApplyOutcome> waiter =
+          executor.submit(
+              () -> {
+                final FirmRelationApplyOutcome outcome =
+                    apply(TENANT_A_ID, TENANT_A_UUID, firmX, refreshA, T3);
+                waiterDone.countDown();
+                return outcome;
+              });
+      assertStillWaiting(waiterDone, waiter, "Mandant A wartet auf Mandant B am Graph-Lock");
+      assertThat(probeGraphLock())
+          .as("Applock bei offener Transaktion von Mandant B vergeben")
+          .isEqualTo(-1);
+
+      release.countDown();
+      final FirmRelationApplyOutcome outcomeB = holder.get(30, TimeUnit.SECONDS);
+      final FirmRelationApplyOutcome outcomeA = waiter.get(30, TimeUnit.SECONDS);
+
+      assertThat(outcomeB)
+          .as("Mandant B hielt den Lock zuerst")
+          .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+      assertThat(outcomeA)
+          .as("Mandant A sah nach dem Warten die Umstellung und die Gegenkante von Mandant B")
+          .isEqualTo(FirmRelationApplyOutcome.CYCLE_REJECTED);
+      final List<TaskGroupEdge> rowsOfE = edgeRows(scenario.edgeE());
+      assertThat(rowsOfE).as("Kante E in beiden Mandanten").hasSize(2);
+      assertEdgeRow(rowsOfE, TENANT_A_ID, 1, firmX, scenario.firmY(), T1);
+      assertEdgeRow(rowsOfE, TENANT_B_ID, 2, firmX, scenario.firmZ(), T2);
+      assertThat(edgeRows(scenario.edgeF()))
+          .as("Gegenkante F nur von Mandant B")
+          .extracting(TaskGroupEdge::getTenantId)
+          .containsExactly(TENANT_B_ID);
+      assertThat(headVersion(firmX, TENANT_A_ID))
+          .as("abgewiesener Stand schreibt keinen Kopf")
+          .isEqualTo(1);
+      assertThat(headVersion(firmX, TENANT_B_ID)).as("Kopf von B aktualisiert").isEqualTo(2);
+      assertThat(readService().topParents(scenario.firmZ(), DAY))
+          .as("wirksamer Graph: Y ueber X ueber Z")
+          .containsExactly(scenario.firmY());
+      assertNoCycleThrough(scenario.edgeE(), scenario.edgeF());
+      assertThat(probeGraphLock()).as("Applock nach beiden Commits frei").isZero();
+    } finally {
+      release.countDown();
+      shutdown(executor);
+    }
+  }
+
+  /**
+   * Mandant A haelt zuerst: Seine Auffrischung von E laesst Mutter, Tochter und Gueltigkeit gleich,
+   * nur Version 2 und der Abruf t3 sind neu. Auch ohne neue Wirkung nimmt sie den Graph-Lock (Probe
+   * ohne Wartezeit = -1); das widerlegt das fruehere Verhalten, ohne Aenderung keinen Lock zu
+   * nehmen. Mandant B (E als X ueber Z, Gegenkante F, Abruf t2) wartet am Lock. Nach dem Commit von
+   * A gewinnt dessen Zeile (gleiche Version, spaeterer Abruf) und bildet mit F einen Zyklus: B wird
+   * abgewiesen.
+   */
+  @Test
+  @DisplayName(
+      "Graph-Lock auch ohne neue Wirkung, Mandant A haelt zuerst: Mandant B wartet, bewertet neu"
+          + " und wird als Zyklus abgewiesen")
+  void tenant_a_holds_lock_without_effect_change_tenant_b_is_rejected() throws Exception {
+    final LockOrderScenario scenario = seedLockOrderScenario();
+    final UUID firmX = scenario.firmX();
+    final FirmRelationFetchResult stateB = scenario.stateB();
+    final FirmRelationFetchResult refreshA = scenario.refreshA();
+    final CountDownLatch held = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch waiterDone = new CountDownLatch(1);
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<FirmRelationApplyOutcome> holder =
+          executor.submit(
+              () -> applyAndHold(TENANT_A_ID, TENANT_A_UUID, firmX, refreshA, T3, held, release));
+      awaitApplied(held, holder);
+      assertThat(probeGraphLock())
+          .as("Applock auch ohne Wirkungsaenderung vergeben (frueher: kein Lock ohne Aenderung)")
+          .isEqualTo(-1);
+
+      final Future<FirmRelationApplyOutcome> waiter =
+          executor.submit(
+              () -> {
+                final FirmRelationApplyOutcome outcome =
+                    apply(TENANT_B_ID, TENANT_B_UUID, firmX, stateB, T2);
+                waiterDone.countDown();
+                return outcome;
+              });
+      assertStillWaiting(waiterDone, waiter, "Mandant B wartet auf Mandant A am Graph-Lock");
+      assertThat(probeGraphLock())
+          .as("Applock bei offener Transaktion von Mandant A vergeben")
+          .isEqualTo(-1);
+
+      release.countDown();
+      final FirmRelationApplyOutcome outcomeA = holder.get(30, TimeUnit.SECONDS);
+      final FirmRelationApplyOutcome outcomeB = waiter.get(30, TimeUnit.SECONDS);
+
+      assertThat(outcomeA)
+          .as("Mandant A hielt den Lock zuerst")
+          .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+      assertThat(outcomeB)
+          .as("Mandant B sah nach dem Warten die wirksame Zeile von Mandant A")
+          .isEqualTo(FirmRelationApplyOutcome.CYCLE_REJECTED);
+      final List<TaskGroupEdge> rowsOfE = edgeRows(scenario.edgeE());
+      assertThat(rowsOfE).as("Kante E in beiden Mandanten").hasSize(2);
+      assertEdgeRow(rowsOfE, TENANT_A_ID, 2, firmX, scenario.firmY(), T3);
+      assertEdgeRow(rowsOfE, TENANT_B_ID, 1, firmX, scenario.firmY(), T1);
+      assertThat(edgeRows(scenario.edgeF()))
+          .as("abgewiesene Gegenkante F nicht gespeichert")
+          .isEmpty();
+      assertThat(headVersion(firmX, TENANT_A_ID)).as("Kopf von A aktualisiert").isEqualTo(2);
+      assertThat(headVersion(firmX, TENANT_B_ID)).as("Kopf von B unveraendert").isEqualTo(1);
+      assertThat(readService().topParents(scenario.firmY(), DAY))
+          .as("wirksamer Graph: X ueber Y")
+          .containsExactly(firmX);
+      assertNoCycleThrough(scenario.edgeE(), scenario.edgeF());
+      assertThat(probeGraphLock()).as("Applock nach beiden Commits frei").isZero();
+    } finally {
+      release.countDown();
+      shutdown(executor);
+    }
+  }
+
+  // ---- Hilfsmethoden--------------------------------------------------------------------------
 
   /** Lese-Dienst mit fester Uhr auf t3. */
   private FirmRelationReadService readService() {
@@ -742,6 +894,8 @@ class FirmRelationProjectionIT {
    * im aufrufenden Thread selbst gesetzt (beide sind thread-gebunden).
    */
   private FirmRelationApplyOutcome applyAndHold(
+      final long tenantId,
+      final UUID tenantUuid,
       final UUID firmRef,
       final FirmRelationFetchResult result,
       final LocalDateTime startedAt,
@@ -750,8 +904,8 @@ class FirmRelationProjectionIT {
     return FirmRelationSyncScope.call(
         () ->
             inTenantTx(
-                TENANT_A_ID,
-                TENANT_A_UUID,
+                tenantId,
+                tenantUuid,
                 () -> {
                   final FirmRelationApplyOutcome outcome =
                       projectionService.apply(firmRef, result, startedAt);
@@ -781,6 +935,116 @@ class FirmRelationProjectionIT {
       }
       assertThat(System.nanoTime() - deadline).as("Thread 1 hat apply nicht beendet").isNegative();
     }
+  }
+
+  /**
+   * Gemeinsame Ausgangslage der Zwei-Thread-Faelle zum Graph-Lock: Kante E (X ueber Y) liegt in
+   * Mandant A und B je in Version 1 zu t1 (Kopf der Firma X in beiden Mandanten). Der Stand von B
+   * (Abruf t2) stellt E in Version 2 auf X ueber Z um und bringt die Gegenkante F (Y ueber X). Der
+   * Stand von A (Abruf t3) frischt E in Version 2 auf, Mutter und Tochter bleiben X ueber Y. Nach
+   * {@code EFFECTIVE_ROW_ORDER} gewinnt bei gleicher Version der spaetere Abruf, also die Zeile von
+   * A; mit Version 1 gewaenne die Zeile von B nach Version, und es gaebe keinen Zyklus.
+   */
+  private record LockOrderScenario(
+      UUID firmX,
+      UUID firmY,
+      UUID firmZ,
+      UUID edgeE,
+      UUID edgeF,
+      FirmRelationFetchResult stateB,
+      FirmRelationFetchResult refreshA) {}
+
+  /** Legt Kante E in Mandant A und B in Version 1 an und liefert die Staende beider Mandanten. */
+  private LockOrderScenario seedLockOrderScenario() {
+    final UUID firmX = UUID.randomUUID();
+    final UUID firmY = UUID.randomUUID();
+    final UUID firmZ = UUID.randomUUID();
+    final UUID edgeE = UUID.randomUUID();
+    final UUID edgeF = UUID.randomUUID();
+    final FirmRelationFetchResult initial =
+        found(firmX, 1, null, List.of(edge(edgeE, firmX, firmY, 1, null, null)), List.of());
+    assertThat(applyA(firmX, initial, T1))
+        .as("Mandant A: E als X ueber Y in Version 1")
+        .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    assertThat(apply(TENANT_B_ID, TENANT_B_UUID, firmX, initial, T1))
+        .as("Mandant B: E als X ueber Y in Version 1")
+        .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    assertThat(edgeRows(edgeE))
+        .extracting(TaskGroupEdge::getTenantId)
+        .containsExactlyInAnyOrder(TENANT_A_ID, TENANT_B_ID);
+    final FirmRelationFetchResult stateB =
+        found(
+            firmX,
+            2,
+            null,
+            List.of(edge(edgeE, firmX, firmZ, 2, null, null)),
+            List.of(edge(edgeF, firmY, firmX, 1, null, null)));
+    final FirmRelationFetchResult refreshA =
+        found(firmX, 2, null, List.of(edge(edgeE, firmX, firmY, 2, null, null)), List.of());
+    return new LockOrderScenario(firmX, firmY, firmZ, edgeE, edgeF, stateB, refreshA);
+  }
+
+  /**
+   * Belegt, dass {@code thread} nach 1,5 Sekunden nicht fertig ist, weil er am Lock wartet. Endete
+   * er mit einer Ausnahme, wird sie weitergereicht statt als Wartezustand zu gelten.
+   */
+  private static void assertStillWaiting(
+      final CountDownLatch finished, final Future<?> thread, final String description)
+      throws Exception {
+    final boolean done = finished.await(1500, TimeUnit.MILLISECONDS);
+    if (!done && thread.isDone()) {
+      thread.get();
+    }
+    assertThat(done).as(description).isFalse();
+  }
+
+  private static void shutdown(final ExecutorService executor) throws InterruptedException {
+    executor.shutdown();
+    if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+      executor.shutdownNow();
+    }
+  }
+
+  /** Prueft die Zeile der Kante im Mandanten: Version, Mutter, Tochter und Abrufstart. */
+  private static void assertEdgeRow(
+      final List<TaskGroupEdge> rows,
+      final long tenantId,
+      final int version,
+      final UUID parent,
+      final UUID child,
+      final LocalDateTime fetchedAt) {
+    final List<TaskGroupEdge> own =
+        rows.stream().filter(row -> row.getTenantId() == tenantId).toList();
+    assertThat(own).as("genau eine Zeile in Mandant " + tenantId).hasSize(1);
+    final TaskGroupEdge stored = own.get(0);
+    assertThat(stored.getSourceVersion()).as("Version in Mandant " + tenantId).isEqualTo(version);
+    assertThat(stored.getParentRef()).as("Mutter in Mandant " + tenantId).isEqualTo(parent);
+    assertThat(stored.getChildRef()).as("Tochter in Mandant " + tenantId).isEqualTo(child);
+    assertThat(stored.getFetchedAt()).as("Abrufstart in Mandant " + tenantId).isEqualTo(fetchedAt);
+  }
+
+  /** {@code QUELL_VERSION} des Kopfs der Firma im angegebenen Mandanten. */
+  private int headVersion(final UUID firmRef, final long tenantId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT QUELL_VERSION FROM [dbo].[TASK_VERBUND_FIRMA]"
+            + " WHERE FIRMA_REF = ? AND TENANT_ID = ?",
+        Integer.class,
+        firmRef.toString(),
+        tenantId);
+  }
+
+  /**
+   * Prueft ueber alle gespeicherten Zeilen, dass die wirksamen Kanten durch die angegebenen Kanten
+   * keinen Zyklus bilden.
+   */
+  private void assertNoCycleThrough(final UUID... edgeRefs) {
+    final List<CorporateGroupGraph.Edge> rows =
+        TenantContextHolder.runAsSystem(edgeRepository::findAllForGraph).stream()
+            .map(CorporateGroupGraph.Edge::from)
+            .toList();
+    assertThat(CorporateGroupGraph.of(rows).findCycleThrough(Set.of(edgeRefs)))
+        .as("kein Zyklus im wirksamen Graph")
+        .isEmpty();
   }
 
   /**
