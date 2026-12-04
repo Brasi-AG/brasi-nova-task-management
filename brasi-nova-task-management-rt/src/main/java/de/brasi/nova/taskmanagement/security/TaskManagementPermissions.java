@@ -44,6 +44,9 @@ public final class TaskManagementPermissions {
   /** Barer Action-Key fuer Tag-Verwaltung (Admin). */
   public static final String TAG_ADMIN_ACTION = "TAG_ADMIN";
 
+  /** Barer Action-Key fuer die Pflege der Verbund-Tags (Ebene 2) im aktiven Mandanten. */
+  public static final String GROUP_TAG_ADMIN_ACTION = "GROUP_TAG_ADMIN";
+
   /**
    * Volle Authority fuer lesenden Zugriff auf Aufgaben (Enforcement/Token) - {@link
    * #MODULE_NAME}{@code :TASK_READ}.
@@ -65,6 +68,9 @@ public final class TaskManagementPermissions {
   /** Volle Authority fuer Tag-Verwaltung (Enforcement/Token). */
   public static final String TAG_ADMIN = MODULE_NAME + ":" + TAG_ADMIN_ACTION;
 
+  /** Volle Authority fuer die Pflege der Verbund-Tags (Enforcement/Token). */
+  public static final String GROUP_TAG_ADMIN = MODULE_NAME + ":" + GROUP_TAG_ADMIN_ACTION;
+
   /** Katalog aller BAREN Action-Keys (Registrierungs-Vertrag). */
   public static final List<String> ALL_ACTION_KEYS =
       List.of(
@@ -73,11 +79,19 @@ public final class TaskManagementPermissions {
           TASK_CREATE_ACTION,
           NOTIFICATION_READ_ACTION,
           NOTIFICATION_WRITE_ACTION,
-          TAG_ADMIN_ACTION);
+          TAG_ADMIN_ACTION,
+          GROUP_TAG_ADMIN_ACTION);
 
   /** Katalog aller VOLLEN (prefixed) Authorities (Enforcement-Quelle). */
   public static final List<String> ALL_AUTHORITIES =
-      List.of(TASK_READ, TASK_WRITE, TASK_CREATE, NOTIFICATION_READ, NOTIFICATION_WRITE, TAG_ADMIN);
+      List.of(
+          TASK_READ,
+          TASK_WRITE,
+          TASK_CREATE,
+          NOTIFICATION_READ,
+          NOTIFICATION_WRITE,
+          TAG_ADMIN,
+          GROUP_TAG_ADMIN);
 
   private TaskManagementPermissions() {}
 }

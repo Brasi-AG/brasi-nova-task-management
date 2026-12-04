@@ -44,6 +44,8 @@ class TaskManagementPermissionsTest {
         .isEqualTo(MODULE_NAME + ":" + TaskManagementPermissions.NOTIFICATION_WRITE_ACTION);
     assertThat(TaskManagementPermissions.TAG_ADMIN)
         .isEqualTo(MODULE_NAME + ":" + TaskManagementPermissions.TAG_ADMIN_ACTION);
+    assertThat(TaskManagementPermissions.GROUP_TAG_ADMIN)
+        .isEqualTo(MODULE_NAME + ":" + TaskManagementPermissions.GROUP_TAG_ADMIN_ACTION);
   }
 
   @Test
@@ -68,8 +70,8 @@ class TaskManagementPermissionsTest {
   }
 
   @Test
-  @DisplayName("Alle sechs erwarteten Authorities sind vorhanden")
-  void allSixExpectedAuthoritiesPresent() {
+  @DisplayName("Alle sieben erwarteten Authorities sind vorhanden")
+  void allSevenExpectedAuthoritiesPresent() {
     assertThat(TaskManagementPermissions.ALL_AUTHORITIES)
         .containsExactly(
             "task-management:TASK_READ",
@@ -77,6 +79,7 @@ class TaskManagementPermissionsTest {
             "task-management:TASK_CREATE",
             "task-management:NOTIFICATION_READ",
             "task-management:NOTIFICATION_WRITE",
-            "task-management:TAG_ADMIN");
+            "task-management:TAG_ADMIN",
+            "task-management:GROUP_TAG_ADMIN");
   }
 }
