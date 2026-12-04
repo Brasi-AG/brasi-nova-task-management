@@ -126,7 +126,9 @@ public class TaskDetailModel extends BaseModel<TaskDetailModel> {
   @Schema(
       description =
           "Aktuelle Tag-GUIDs (stabil sortiert); Read-before-edit fuer PATCH tagIds."
-              + " Enthaelt auch katalog-inaktive, aber noch zugeordnete Tags (faithful).")
+              + " Enthaelt auch katalog-inaktive, aber noch zugeordnete Tags (faithful);"
+              + " Zuordnungen zu Verbund-Tags, die fuer den aktiven Mandanten nicht sichtbar"
+              + " sind, fehlen.")
   private List<UUID> tagIds;
 
   @JsonProperty("tags")
@@ -137,9 +139,11 @@ public class TaskDetailModel extends BaseModel<TaskDetailModel> {
               description = "Anzeige-Projektion eines zugeordneten Tags (id, name, color)."))
   @Schema(
       description =
-          "Anzeige-Projektion ALLER zugeordneten Tags (id/name/color, stabil"
-              + " sortiert nach id). Enthaelt - wie tagIds - auch katalog-inaktive (retire-te), aber noch"
-              + " zugeordnete Tags (faithful, status-agnostischer globaler Katalog-Read), damit das"
+          "Anzeige-Projektion der zugeordneten Tags (id/name/color, stabil"
+              + " sortiert nach id); Zuordnungen zu Verbund-Tags, die fuer den aktiven Mandanten"
+              + " nicht sichtbar sind, fehlen. Enthaelt - wie tagIds - auch katalog-inaktive"
+              + " (retire-te), aber noch zugeordnete Tags (faithful, status-agnostischer"
+              + " Katalog-Read), damit das"
               + " Frontend auch deaktivierte zugeordnete Tags mit Name/Farbe rendern kann. Additiv zu"
               + " tagIds (Intake #138).")
   private List<TagRefModel> tags;

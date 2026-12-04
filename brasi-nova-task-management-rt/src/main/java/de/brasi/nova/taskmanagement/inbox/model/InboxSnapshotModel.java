@@ -66,7 +66,10 @@ public class InboxSnapshotModel extends InfoModel<InboxSnapshotModel> {
   private NotificationPage notifications;
 
   @JsonProperty("tags")
-  @Schema(description = "Globaler Tag-Katalog (alle aktiven Tags).")
+  @Schema(
+      description =
+          "Tag-Katalog: alle aktiven globalen Tags und die aktiven Verbund-Tags, die der aktive"
+              + " Mandant waehlen darf.")
   private List<TagModel> tags;
 
   @JsonProperty("participantSummaries")

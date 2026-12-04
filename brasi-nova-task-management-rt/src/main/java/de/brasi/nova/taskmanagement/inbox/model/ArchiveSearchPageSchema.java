@@ -165,7 +165,11 @@ public final class ArchiveSearchPageSchema {
           List<UUID> participantIds,
       @ArraySchema(
               arraySchema =
-                  @Schema(description = "UUIDs der zugeordneten Tags (auch katalog-inaktive)."),
+                  @Schema(
+                      description =
+                          "UUIDs der zugeordneten Tags (auch katalog-inaktive); Zuordnungen zu"
+                              + " Verbund-Tags, die fuer den aktiven Mandanten nicht sichtbar"
+                              + " sind, fehlen."),
               schema = @Schema(description = "UUID eines Tags."))
           List<UUID> tagIds,
       @JsonProperty("isPinned")

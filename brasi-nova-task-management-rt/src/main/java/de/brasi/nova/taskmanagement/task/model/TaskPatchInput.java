@@ -92,7 +92,11 @@ public record TaskPatchInput(
                     type = "string",
                     format = "uuid",
                     description = "UUID eines zugewiesenen Tags."))
-        @Schema(description = "Neue Tag-UUID-Menge (PUT-Set-Semantik; absent = unberuehrt).")
+        @Schema(
+            description =
+                "Neue Tag-UUID-Menge (PUT-Set-Semantik; absent = unberuehrt). Zulaessig sind"
+                    + " globale Tags und fuer den aktiven Mandanten waehlbare Verbund-Tags;"
+                    + " Zuordnungen zu nicht sichtbaren Verbund-Tags bleiben unberuehrt.")
         PatchValue<Set<UUID>> tagIds,
     @Schema(
             nullable = true,

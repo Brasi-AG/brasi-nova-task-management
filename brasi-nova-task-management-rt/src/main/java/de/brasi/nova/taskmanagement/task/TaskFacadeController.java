@@ -204,9 +204,11 @@ public class TaskFacadeController {
           "Legt eine manuelle Aufgabe ohne Quellkontext an. Direction wird serverseitig auf CUSTOMER_INTERNAL erzwungen."
               + " Der angemeldete Benutzer wird automatisch als Creator und erster Assignee eingetragen."
               + " Optional koennen initiale assignees (UUIDs aktiver Benutzer des Mandanten), tagIds (UUIDs"
-              + " aktiver globaler Katalog-Tags) sowie die persoenlichen Marker isPinned/isFlagged des"
+              + " aktiver globaler Katalog-Tags oder aktiver Verbund-Tags, die der aktive Mandant"
+              + " waehlen darf) sowie die persoenlichen Marker isPinned/isFlagged des"
               + " Erstellers mitgegeben werden. Die Anlage ist atomar (All-or-Nothing): ist ein assignee"
-              + " oder tag unbekannt/inaktiv, wird mit 400 abgelehnt und KEINE Aufgabe angelegt.")
+              + " oder tag unbekannt/inaktiv/nicht waehlbar, wird mit 400 abgelehnt und KEINE Aufgabe"
+              + " angelegt.")
   @ApiResponses({
     @ApiResponse(
         responseCode = "201",
@@ -484,7 +486,8 @@ public class TaskFacadeController {
       summary = "Inbox-Snapshot laden",
       description =
           "Liefert den vollstaendigen Bootstrap-Snapshot der Inbox:"
-              + " aktive Aufgaben (erste Seite mit self-Links), Benachrichtigungen, Tag-Katalog,"
+              + " aktive Aufgaben (erste Seite mit self-Links), Benachrichtigungen, Tag-Katalog"
+              + " (globale und waehlbare Verbund-Tags),"
               + " Teilnehmer-Zusammenfassungen und Archiv-Gesamtzahlen."
               + " Erzeugt ein asOf-Wasserzeichen fuer konsistente Keyset-Paginierung."
               + " Die Benachrichtigungs-Seite (notifications) wird NUR befuellt, wenn der Benutzer"

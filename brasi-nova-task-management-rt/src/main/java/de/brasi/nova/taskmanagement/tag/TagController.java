@@ -114,7 +114,8 @@ public class TagController {
   @Operation(
       summary = "Tags auflisten",
       description =
-          "Liefert alle aktiven Tags des globalen Katalogs (TENANT_ID=0) als HAL-CollectionModel."
+          "Liefert alle aktiven Tags des globalen Katalogs (TENANT_ID=0) und die aktiven"
+              + " Verbund-Tags, die der aktive Mandant waehlen darf, als HAL-CollectionModel."
               + " Die Tag-Items liegen unter _embedded.tags; jedes Item traegt eine optionale"
               + " UI-Farbe (color als Hex) und einen optionalen severityCode (null bei"
               + " color-only/neutralem Tag) sowie - permission-gegatet (TAG_ADMIN) - additive"
