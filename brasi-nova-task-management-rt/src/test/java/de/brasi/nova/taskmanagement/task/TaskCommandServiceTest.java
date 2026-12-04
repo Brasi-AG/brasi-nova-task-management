@@ -45,6 +45,7 @@ import de.brasi.nova.taskmanagement.task.model.TaskCreateInput;
 import de.brasi.nova.taskmanagement.task.model.TaskPatchInput;
 import de.brasi.nova.taskmanagement.task.model.TaskSourceInput;
 import io.keel.framework.api.exception.EntityNotFoundException;
+import io.keel.framework.api.model.EntityState;
 import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.security.user.AuthUser;
 import io.keel.framework.api.security.user.UserAccessor;
@@ -62,6 +63,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -2825,6 +2828,7 @@ class TaskCommandServiceTest {
     when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
         .thenReturn(Optional.of(groupTag(4101L, tagUuid, "Verbund", GROUP_OWNER)));
     when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+    stubLockedGroupTag(4101L, tagUuid, EntityState.ACTIVE);
 
     service.create(
         new TaskCreateInput("Titel", null, null, null, null, null, List.of(tagUuid), null, null));
@@ -2871,6 +2875,7 @@ class TaskCommandServiceTest {
     when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
         .thenReturn(Optional.of(groupTag(4201L, tagUuid, "Verbund", GROUP_OWNER)));
     when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+    stubLockedGroupTag(4201L, tagUuid, EntityState.ACTIVE);
 
     service.patch(task.getUuid(), tagPatch(Set.of(tagUuid)));
 
@@ -2954,6 +2959,8 @@ class TaskCommandServiceTest {
 
     verify(tagAssignmentQueryRepository, never()).save(any());
     verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    // Bestehende Zuordnung: nichts wird neu zugeordnet, also auch keine Tag-Sperre.
+    verify(tagRepository, never()).lockByIdAcrossOwners(any());
   }
 
   @Test
@@ -3046,6 +3053,195 @@ class TaskCommandServiceTest {
     verify(tagAssignmentQueryRepository, never()).save(any());
     verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
     verify(historyService, never()).record(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  // ---- Verbund-Tags: Sperre der Tag-Zeile vor der Zuordnung (Befund 2, UPDLOCK) ----------------
+
+  /** Stubt die Aufloesung eines waehlbaren, aktiven Verbund-Tags (globaler Katalog leer). */
+  private void stubSelectableGroupTag(final Long id, final UUID uuid) {
+    when(tagRepository.findActiveByUuid(uuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(uuid.toString()))
+        .thenReturn(Optional.of(groupTag(id, uuid, "Verbund " + id, GROUP_OWNER)));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+  }
+
+  /** Stubt die Tag-Sperre ({@code lockByIdAcrossOwners}) mit dem gesperrten Stand des Tags. */
+  private void stubLockedGroupTag(final Long id, final UUID uuid, final EntityState state) {
+    final de.brasi.nova.taskmanagement.entity.TaskTag locked =
+        groupTag(id, uuid, "Verbund " + id, GROUP_OWNER);
+    locked.setEntityState(state);
+    when(tagRepository.lockByIdAcrossOwners(id)).thenReturn(Optional.of(locked));
+  }
+
+  private static TaskCreateInput createWithTags(final List<UUID> tagUuids) {
+    return new TaskCreateInput("Titel", null, null, null, null, null, tagUuids, null, null);
+  }
+
+  @Test
+  @DisplayName(
+      "create_verbund_tag_sperrt_vor_task_save: Tag-Zeile gesperrt, dann Aufgabe und Zuordnung")
+  void create_verbund_tag_sperrt_vor_task_save() {
+    when(taskRepository.save(any(Task.class))).thenReturn(taskWithId(4110L, UUID.randomUUID()));
+    final UUID tagUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4111L, tagUuid);
+    stubLockedGroupTag(4111L, tagUuid, EntityState.ACTIVE);
+
+    service.create(createWithTags(List.of(tagUuid)));
+
+    final org.mockito.InOrder order =
+        inOrder(tagRepository, taskRepository, tagAssignmentQueryRepository);
+    order.verify(tagRepository).lockByIdAcrossOwners(4111L);
+    order.verify(taskRepository).save(any(Task.class));
+    order.verify(tagAssignmentQueryRepository).save(any(TaskTagAssignment.class));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = EntityState.class,
+      names = {"DEACTIVE", "LOGICALDELETED"})
+  @DisplayName(
+      "create_verbund_tag_gesperrt_nicht_aktiv_liefert_400: am gesperrten Stand deaktiviert oder"
+          + " geloescht -> 400, keine Anlage")
+  void create_verbund_tag_gesperrt_nicht_aktiv_liefert_400(final EntityState state) {
+    final UUID tagUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4121L, tagUuid);
+    stubLockedGroupTag(4121L, tagUuid, state);
+
+    assertThatThrownBy(() -> service.create(createWithTags(List.of(tagUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(taskRepository, never()).save(any(Task.class));
+    verify(tagAssignmentQueryRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("create_verbund_tag_sperre_leer_liefert_400: Zeile beim Sperren nicht mehr da -> 400")
+  void create_verbund_tag_sperre_leer_liefert_400() {
+    final UUID tagUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4125L, tagUuid);
+    when(tagRepository.lockByIdAcrossOwners(4125L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.create(createWithTags(List.of(tagUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @Test
+  @DisplayName("create_globaler_tag_wird_nicht_gesperrt: nur Verbund-Tags nehmen die Sperre")
+  void create_globaler_tag_wird_nicht_gesperrt() {
+    when(taskRepository.save(any(Task.class))).thenReturn(taskWithId(4130L, UUID.randomUUID()));
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagRepository.findActiveByUuid(tagUuid.toString()))
+        .thenReturn(Optional.of(tagWithId(4131L, tagUuid, "Global")));
+
+    service.create(createWithTags(List.of(tagUuid)));
+
+    verify(tagRepository, never()).lockByIdAcrossOwners(any());
+    verify(tagAssignmentQueryRepository).save(any(TaskTagAssignment.class));
+  }
+
+  @Test
+  @DisplayName(
+      "create_verbund_tags_sperren_aufsteigend_nach_id: Reihenfolge der Sperren unabhaengig von"
+          + " der Eingabe")
+  void create_verbund_tags_sperren_aufsteigend_nach_id() {
+    when(taskRepository.save(any(Task.class))).thenReturn(taskWithId(4140L, UUID.randomUUID()));
+    final UUID highUuid = UUID.randomUUID();
+    final UUID lowUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4152L, highUuid);
+    stubLockedGroupTag(4152L, highUuid, EntityState.ACTIVE);
+    stubSelectableGroupTag(4151L, lowUuid);
+    stubLockedGroupTag(4151L, lowUuid, EntityState.ACTIVE);
+
+    service.create(createWithTags(List.of(highUuid, lowUuid)));
+
+    final org.mockito.InOrder order = inOrder(tagRepository);
+    order.verify(tagRepository).lockByIdAcrossOwners(4151L);
+    order.verify(tagRepository).lockByIdAcrossOwners(4152L);
+  }
+
+  @Test
+  @DisplayName(
+      "patch_verbund_tag_sperrt_vor_der_zuordnung: Tag-Zeile gesperrt, dann Zuordnung geschrieben")
+  void patch_verbund_tag_sperrt_vor_der_zuordnung() {
+    final Long taskId = 4300L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    final UUID tagUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4301L, tagUuid);
+    stubLockedGroupTag(4301L, tagUuid, EntityState.ACTIVE);
+
+    service.patch(task.getUuid(), tagPatch(Set.of(tagUuid)));
+
+    final org.mockito.InOrder order = inOrder(tagRepository, tagAssignmentQueryRepository);
+    order.verify(tagRepository).lockByIdAcrossOwners(4301L);
+    order.verify(tagAssignmentQueryRepository).save(any(TaskTagAssignment.class));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = EntityState.class,
+      names = {"DEACTIVE", "LOGICALDELETED"})
+  @DisplayName(
+      "patch_verbund_tag_gesperrt_nicht_aktiv_liefert_400: am gesperrten Stand deaktiviert oder"
+          + " geloescht -> 400, keine Zuordnung")
+  void patch_verbund_tag_gesperrt_nicht_aktiv_liefert_400(final EntityState state) {
+    final Long taskId = 4310L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    final UUID tagUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4311L, tagUuid);
+    stubLockedGroupTag(4311L, tagUuid, state);
+
+    assertThatThrownBy(() -> service.patch(task.getUuid(), tagPatch(Set.of(tagUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+  }
+
+  @Test
+  @DisplayName("patch_verbund_tag_sperre_leer_liefert_400: Zeile beim Sperren nicht mehr da -> 400")
+  void patch_verbund_tag_sperre_leer_liefert_400() {
+    final Long taskId = 4320L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    final UUID tagUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4321L, tagUuid);
+    when(tagRepository.lockByIdAcrossOwners(4321L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.patch(task.getUuid(), tagPatch(Set.of(tagUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(tagAssignmentQueryRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_verbund_tags_sperren_aufsteigend_nach_id: Reihenfolge der Sperren unabhaengig von"
+          + " der Eingabe")
+  void patch_verbund_tags_sperren_aufsteigend_nach_id() {
+    final Long taskId = 4330L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    final UUID highUuid = UUID.randomUUID();
+    final UUID lowUuid = UUID.randomUUID();
+    stubSelectableGroupTag(4352L, highUuid);
+    stubLockedGroupTag(4352L, highUuid, EntityState.ACTIVE);
+    stubSelectableGroupTag(4351L, lowUuid);
+    stubLockedGroupTag(4351L, lowUuid, EntityState.ACTIVE);
+
+    service.patch(
+        task.getUuid(), tagPatch(new java.util.LinkedHashSet<>(List.of(highUuid, lowUuid))));
+
+    final org.mockito.InOrder order = inOrder(tagRepository);
+    order.verify(tagRepository).lockByIdAcrossOwners(4351L);
+    order.verify(tagRepository).lockByIdAcrossOwners(4352L);
   }
 
   /** Baut einen Patch, der nur die Tag-Wunschmenge setzt (PUT-Set). */

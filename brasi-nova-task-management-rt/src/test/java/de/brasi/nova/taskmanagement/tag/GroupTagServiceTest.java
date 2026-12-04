@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -109,6 +111,7 @@ class GroupTagServiceTest {
     tag.setEntityState(state);
     when(tagRepository.findAnyByUuidAcrossOwners(tag.getUuid().toString()))
         .thenReturn(Optional.of(tag));
+    when(tagRepository.lockByIdAcrossOwners(tag.getId())).thenReturn(Optional.of(tag));
     return tag;
   }
 
@@ -308,5 +311,83 @@ class GroupTagServiceTest {
 
     assertThat(tag.getEntityState()).isEqualTo(EntityState.LOGICALDELETED);
     verify(tagRepository).save(tag);
+  }
+
+  @Test
+  @DisplayName("delete_sperrt_vor_dem_zaehlen: Tag-Zeile gesperrt, dann Zuordnungen gezaehlt")
+  void delete_sperrt_vor_dem_zaehlen() {
+    final TaskTag tag = storedTag(OWNER_ID, EntityState.ACTIVE);
+    when(tagAssignmentQueryRepository.countActiveAssignmentsByTagIdAcrossTenants(tag.getId()))
+        .thenReturn(0L);
+
+    asActiveFirm(() -> service.delete(tag.getUuid()));
+
+    final InOrder order = inOrder(tagRepository, tagAssignmentQueryRepository);
+    order.verify(tagRepository).lockByIdAcrossOwners(tag.getId());
+    order
+        .verify(tagAssignmentQueryRepository)
+        .countActiveAssignmentsByTagIdAcrossTenants(tag.getId());
+    order.verify(tagRepository).save(tag);
+  }
+
+  @Test
+  @DisplayName("delete_409_sperrt_trotzdem: Sperre vor dem Zaehlen auch im 409-Fall")
+  void delete_409_sperrt_trotzdem() {
+    final TaskTag tag = storedTag(OWNER_ID, EntityState.ACTIVE);
+    when(tagAssignmentQueryRepository.countActiveAssignmentsByTagIdAcrossTenants(tag.getId()))
+        .thenReturn(1L);
+
+    assertThatThrownBy(() -> asActiveFirm(() -> service.delete(tag.getUuid())))
+        .isInstanceOf(BusinessRuleException.class);
+
+    final InOrder order = inOrder(tagRepository, tagAssignmentQueryRepository);
+    order.verify(tagRepository).lockByIdAcrossOwners(tag.getId());
+    order
+        .verify(tagAssignmentQueryRepository)
+        .countActiveAssignmentsByTagIdAcrossTenants(tag.getId());
+  }
+
+  @Test
+  @DisplayName("delete_gesperrter_stand_geloescht_404: parallel geloescht -> 404, kein save")
+  void delete_gesperrter_stand_geloescht_404() {
+    final TaskTag tag = storedTag(OWNER_ID, EntityState.ACTIVE);
+    final TaskTag lockedDeleted = new TaskTag();
+    lockedDeleted.setId(tag.getId());
+    lockedDeleted.setUuid(tag.getUuid());
+    lockedDeleted.setTenantId(OWNER_ID);
+    lockedDeleted.setEntityState(EntityState.LOGICALDELETED);
+    when(tagRepository.lockByIdAcrossOwners(tag.getId())).thenReturn(Optional.of(lockedDeleted));
+
+    assertThatThrownBy(() -> asActiveFirm(() -> service.delete(tag.getUuid())))
+        .isInstanceOf(EntityNotFoundException.class);
+    verify(tagAssignmentQueryRepository, never())
+        .countActiveAssignmentsByTagIdAcrossTenants(anyLong());
+    verify(tagRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("delete_gesperrter_stand_leer_404: Zeile beim Sperren nicht mehr da -> 404")
+  void delete_gesperrter_stand_leer_404() {
+    final TaskTag tag = storedTag(OWNER_ID, EntityState.ACTIVE);
+    when(tagRepository.lockByIdAcrossOwners(tag.getId())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> asActiveFirm(() -> service.delete(tag.getUuid())))
+        .isInstanceOf(EntityNotFoundException.class);
+    verify(tagAssignmentQueryRepository, never())
+        .countActiveAssignmentsByTagIdAcrossTenants(anyLong());
+    verify(tagRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("delete_ohne_recht_sperrt_nicht: 403 vor der Sperre")
+  void delete_ohne_recht_sperrt_nicht() {
+    final TaskTag tag = storedTag(OWNER_ID, EntityState.ACTIVE);
+    doThrow(new PermissionDeniedException("GROUP_TAG_ADMIN", "nein"))
+        .when(permission)
+        .require(OWNER_ID, ACTIVE_FIRM_ID);
+
+    assertThatThrownBy(() -> asActiveFirm(() -> service.delete(tag.getUuid())))
+        .isInstanceOf(PermissionDeniedException.class);
+    verify(tagRepository, never()).lockByIdAcrossOwners(anyLong());
   }
 }

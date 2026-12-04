@@ -34,11 +34,13 @@ import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.TaskCreateInput;
 import de.brasi.nova.taskmanagement.task.model.TaskPatchInput;
 import io.keel.framework.api.exception.EntityNotFoundException;
+import io.keel.framework.api.model.EntityState;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.security.user.UserAccessor;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,6 +48,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -391,12 +394,47 @@ public class TaskCommandService {
             });
     final TagVisibilityPolicy policy = tagVisibilityPolicy.scoped();
     final Map<UUID, Long> result = new java.util.HashMap<>();
+    final List<TaskTag> groupTags = new java.util.ArrayList<>();
     for (final Map.Entry<UUID, Optional<TaskTag>> hit : globalHits.entrySet()) {
       final TaskTag tag =
           hit.getValue().orElseGet(() -> resolveSelectableGroupTag(hit.getKey(), tenantId, policy));
+      if (hit.getValue().isEmpty() && ownerOf(tag) != TagVisibilityPolicy.GLOBAL_OWNER) {
+        groupTags.add(tag);
+      }
       result.put(hit.getKey(), tag.getId());
     }
+    // Erst nach der vollstaendigen Aufloesung (Fehlerreihenfolge bleibt) und vor jeder Mutation.
+    lockGroupTagsForAssignment(groupTags);
     return result;
+  }
+
+  /**
+   * Sperrt die Zeilen der neu zuzuordnenden Verbund-Tags und prueft ihren Status am gesperrten
+   * Stand erneut (Intake #153, Thema 4). Das Loeschen eines Verbund-Tags nimmt dieselbe Sperre
+   * ({@code GroupTagService#delete}); so kann ein Tag nicht geloescht werden, waehrend er aktiv
+   * zugeordnet wird, und ein bereits geloeschter oder deaktivierter Tag wird nicht mehr neu
+   * zugeordnet.
+   *
+   * <p>Die Zeilen werden aufsteigend nach Tag-ID gesperrt (feste Reihenfolge gegen Deadlocks) und
+   * vor jeder Schreibung der Zuordnung und der Aufgabe. Globale Tags (Eigentuemer 0) sperrt die
+   * Methode nicht; Aufrufer reichen nur Verbund-Tags herein.
+   *
+   * @param groupTags die neu zuzuordnenden Verbund-Tags (Eigentuemer ungleich 0)
+   * @throws EntityValidationException (400) wenn ein Tag am gesperrten Stand fehlt oder nicht
+   *     {@code ACTIVE} ist (dieselbe Meldung wie bei unbekannten Tags)
+   */
+  private void lockGroupTagsForAssignment(final Collection<TaskTag> groupTags) {
+    final Map<Long, TaskTag> byId = new TreeMap<>();
+    for (final TaskTag tag : groupTags) {
+      byId.put(tag.getId(), tag);
+    }
+    for (final Map.Entry<Long, TaskTag> entry : byId.entrySet()) {
+      final Optional<TaskTag> locked =
+          TenantContextHolder.runAsSystem(() -> tagRepository.lockByIdAcrossOwners(entry.getKey()));
+      if (locked.isEmpty() || locked.get().getEntityState() != EntityState.ACTIVE) {
+        throw unknownTag(entry.getValue().getUuid());
+      }
+    }
   }
 
   /**
@@ -852,6 +890,9 @@ public class TaskCommandService {
       // Verbund-Fallback nur fuer UUIDs ohne globalen Treffer. Unangetastete Zuordnungen (fremd
       // gesetzt oder unsichtbar) in der Wunschmenge sind ein No-op und fallen hier heraus.
       final Map<UUID, Long> tagUuidToId = new java.util.HashMap<>();
+      // Neu zuzuordnende Verbund-Tags (Fallback-Treffer, noch nicht gesetzt): werden vor der ersten
+      // Zuordnung gesperrt, damit das Loeschen eines Verbund-Tags nicht parallel durchgeht.
+      final List<TaskTag> newGroupTags = new java.util.ArrayList<>();
       for (final Map.Entry<UUID, Optional<TaskTag>> hit : globalHits.entrySet()) {
         final TaskTag found =
             hit.getValue().isPresent()
@@ -864,6 +905,11 @@ public class TaskCommandService {
                     scopedPolicy);
         if (untouchableTagIds.contains(found.getId())) {
           continue;
+        }
+        if (hit.getValue().isEmpty()
+            && !currentByTagId.containsKey(found.getId())
+            && ownerOf(found) != TagVisibilityPolicy.GLOBAL_OWNER) {
+          newGroupTags.add(found);
         }
         tagUuidToId.put(hit.getKey(), found.getId());
         tagNameById.put(found.getId(), found.getEntryValue());
@@ -891,6 +937,9 @@ public class TaskCommandService {
           currentByTagId.keySet().stream()
               .filter(tagId -> !desiredTagIds.contains(tagId))
               .collect(Collectors.toCollection(LinkedHashSet::new));
+
+      // Verbund-Tags sperren und Status erneut pruefen, bevor eine Zuordnung geschrieben wird.
+      lockGroupTagsForAssignment(newGroupTags);
 
       if (!toAdd.isEmpty() || !toRemoveIds.isEmpty()) {
         // Neue Assignments anlegen oder inaktive reaktivieren (UNIQUE-Guard: [TASK_ID, TAG_ID])

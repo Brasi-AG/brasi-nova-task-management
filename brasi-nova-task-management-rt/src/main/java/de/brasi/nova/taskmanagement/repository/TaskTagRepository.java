@@ -159,6 +159,33 @@ public interface TaskTagRepository extends BaseTaskTagRepository {
   Optional<TaskTag> findAnyByIdAcrossOwners(@Param("id") Long id);
 
   /**
+   * Liest die Zeile eines Tags per interner ID ueber alle Eigentuemer, in jedem Status, und sperrt
+   * sie bis zum Ende der umgebenden Transaktion (Intake #153, Thema 4). Auf MSSQL nimmt {@code
+   * UPDLOCK, ROWLOCK} eine Update-Sperre auf genau diese Zeile: sie wartet auf jede offene Sperre
+   * der Zeile und haelt jeden zweiten Sperrer bis zum Commit auf; der Hinweis wirkt auch unter
+   * {@code READ_COMMITTED_SNAPSHOT}, wo ein gewoehnlicher SELECT nicht wartet.
+   *
+   * <p>Serialisiert das Loeschen eines Verbund-Tags mit dem Anlegen einer Zuordnung: wer die Sperre
+   * zuerst haelt, laesst den anderen warten; dieser liest danach den festgeschriebenen Stand.
+   * Aufrufer pruefen den Status am gelieferten, gesperrten Stand erneut. Nur in einer
+   * {@code @Transactional}-Methode und nur unter {@code TenantContextHolder.runAsSystem(...)}
+   * aufrufen.
+   *
+   * @param id interne Tag-ID ({@code TASK_TAG.ID})
+   * @return Optional mit dem gesperrten Tag, leer wenn unbekannt
+   */
+  @NovaQuery(
+      value = "SELECT * FROM TASK_TAG WHERE ID = :id",
+      mssql = "SELECT * FROM [dbo].[TASK_TAG] WITH (UPDLOCK, ROWLOCK) WHERE ID = :id")
+  @GlobalQuery(
+      reason =
+          "Sperre auf einen Verbund-Tag, der einer obersten Mutter gehoert; Loeschen und Zuordnen"
+              + " serialisieren mandantenuebergreifend, die Sichtbarkeit prueft der Aufrufer.")
+  @DictionaryVisibilityExempt(
+      reason = "Sichtbarkeit nach Verbund prueft TagVisibilityPolicy, nicht der Mandanten-Marker.")
+  Optional<TaskTag> lockByIdAcrossOwners(@Param("id") Long id);
+
+  /**
    * Liefert alle Verbund-Tags ({@code TENANT_ID <> 0}) im Status {@code ACTIVE} oder {@code
    * DEACTIVE}, ueber alle Eigentuemer (Intake #153, Thema 4). Filter auf den Verbund des aktiven
    * Mandanten erfolgt im Aufrufer per {@code TagVisibilityPolicy}.

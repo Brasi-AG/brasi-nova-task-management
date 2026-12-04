@@ -172,6 +172,12 @@ public class GroupTagService {
    * Loescht einen Verbund-Tag logisch ({@code LOGICALDELETED}), aber nur ohne aktive Zuordnungen
    * (mandantenuebergreifend gezaehlt).
    *
+   * <p>Nach der Sicht- und Rechtepruefung sperrt die Methode die Tag-Zeile ({@link
+   * TaskTagRepository#lockByIdAcrossOwners}) und zaehlt erst danach. Die Zuordnung eines
+   * Verbund-Tags nimmt dieselbe Sperre, bevor sie schreibt; so kann kein Tag geloescht werden, der
+   * parallel aktiv zugeordnet wird. Alles Weitere gilt fuer den gesperrten Stand: ist der Tag dort
+   * inzwischen geloescht, antwortet die Methode mit 404.
+   *
    * @param tagExternalId externe UUID des Tags
    * @throws EntityNotFoundException unbekannt, global, geloescht oder unsichtbar (HTTP 404)
    * @throws PermissionDeniedException ohne Pflegerecht (HTTP 403)
@@ -179,7 +185,11 @@ public class GroupTagService {
    */
   @Transactional
   public void delete(final UUID tagExternalId) {
-    final TaskTag tag = loadMaintainable(tagExternalId);
+    final TaskTag loaded = loadMaintainable(tagExternalId);
+    final TaskTag tag =
+        TenantContextHolder.runAsSystem(() -> tagRepository.lockByIdAcrossOwners(loaded.getId()))
+            .filter(locked -> locked.getEntityState() != EntityState.LOGICALDELETED)
+            .orElseThrow(() -> new EntityNotFoundException(NOT_FOUND_MESSAGE));
     final long activeReferences =
         TenantContextHolder.runAsSystem(
             () ->
