@@ -158,6 +158,56 @@ class FirmRelationClientTest {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
+  @Test
+  @DisplayName("Gesamtabruf: fehlendes Feld der Seiteninfo ist ein Fehler, kein Ende")
+  void fetch_tenant_page_missing_page_field_is_failure() {
+    final String[] pages = {
+      "{\"size\":500,\"totalFirms\":1,\"totalPages\":1}",
+      "{\"number\":0,\"totalFirms\":1,\"totalPages\":1}",
+      "{\"number\":0,\"size\":500,\"totalPages\":1}",
+      "{\"number\":0,\"size\":500,\"totalFirms\":1}",
+    };
+    final String[] fields = {"page.number", "page.size", "page.totalFirms", "page.totalPages"};
+    for (int i = 0; i < pages.length; i++) {
+      final String field = fields[i];
+      server.reset();
+      respondPage(pages[i], 0);
+      assertThatThrownBy(() -> client.fetchTenantPage(TENANT, 0, 500))
+          .isInstanceOf(FirmRelationFetchException.class)
+          .hasMessageContaining(field);
+    }
+  }
+
+  @Test
+  @DisplayName("Gesamtabruf: negatives Feld oder falsche Seitennummer ist ein Fehler")
+  void fetch_tenant_page_negative_or_wrong_number_is_failure() {
+    respondPage("{\"number\":0,\"size\":500,\"totalFirms\":1,\"totalPages\":-1}", 0);
+    assertThatThrownBy(() -> client.fetchTenantPage(TENANT, 0, 500))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("negativ");
+
+    server.reset();
+    respondPage("{\"number\":0,\"size\":500,\"totalFirms\":600,\"totalPages\":2}", 1);
+    assertThatThrownBy(() -> client.fetchTenantPage(TENANT, 1, 500))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("Seite 0 statt 1");
+  }
+
+  private void respondPage(final String pageJson, final int page) {
+    server
+        .expect(once(), requestTo(BASE_URL + tenantPath() + "?page=" + page + "&size=500"))
+        .andRespond(
+            withSuccess(
+                "{\"tenantId\":\""
+                    + TENANT
+                    + "\",\"firms\":["
+                    + firmJson(FIRM)
+                    + "],\"page\":"
+                    + pageJson
+                    + "}",
+                MediaType.APPLICATION_JSON));
+  }
+
   private static String tenantPath() {
     return "/api/v1/application/" + TENANT + "/masterdata/firm-relations";
   }

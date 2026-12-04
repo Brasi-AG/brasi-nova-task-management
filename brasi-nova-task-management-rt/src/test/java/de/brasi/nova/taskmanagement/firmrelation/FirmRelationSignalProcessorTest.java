@@ -197,6 +197,44 @@ class FirmRelationSignalProcessorTest {
     verify(store).executeOnceForFirm(eq(TEN), eq(EVT), isNull(), any());
   }
 
+  @Test
+  @DisplayName("Gesamtabruf: leere Seite vor dem Ende scheitert, nichts gilt als abgeglichen")
+  void resync_empty_page_before_end_fails() {
+    when(edges.findAllByEdgeRef(EDGE)).thenReturn(List.of());
+    when(client.fetchTenantPage(TEN, 0, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(), new FirmRelationsPagePayload(0, 500, 600, 2), null));
+
+    assertThatThrownBy(() -> processor.resyncTenant(TENANT_ID, TEN))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("leer");
+
+    verify(relations, never()).findActiveHeads();
+    verify(projection, never()).apply(any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("Gesamtabruf: Seitenzahl oder Firmenzahl aendert sich zwischen Seiten, Fehler")
+  void resync_changing_totals_fails() {
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(FIRM_A, 1, "ACTIVE", null, List.of(), List.of());
+    when(client.fetchTenantPage(TEN, 0, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(state), new FirmRelationsPagePayload(0, 500, 600, 2), null));
+    when(client.fetchTenantPage(TEN, 1, 500))
+        .thenReturn(
+            new TenantFirmRelationsPayload(
+                TEN, List.of(state), new FirmRelationsPagePayload(1, 500, 600, 3), null));
+
+    assertThatThrownBy(() -> processor.resyncTenant(TENANT_ID, TEN))
+        .isInstanceOf(FirmRelationFetchException.class)
+        .hasMessageContaining("Seite 1");
+
+    verify(relations, never()).findActiveHeads();
+  }
+
   private static FirmRelationSignal providerSignal(final int attempt) {
     return new FirmRelationSignal(
         FirmRelationSignal.FIRM_PROVIDER_CHANGED,

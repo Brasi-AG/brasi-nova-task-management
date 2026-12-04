@@ -130,8 +130,9 @@ public final class CorporateGroupGraph {
   /**
    * Sucht einen Zyklus ueber eine der angegebenen Kanten. Geprueft wird an den Stichtagen {@link
    * LocalDate#MIN} und jedem Gueltig-ab-Datum einer wirksamen Kante: Nur dort kann eine neue
-   * Ueberschneidung von Gueltigkeiten beginnen. Ein Zyklus liegt vor, wenn die Tochter einer der
-   * Kanten am Stichtag ihre Mutter ueber wirksame Kanten erreicht.
+   * Ueberschneidung von Gueltigkeiten beginnen. Davon zaehlen nur Stichtage, an denen eine der
+   * geprueften Kanten wirkt. Ein Zyklus liegt vor, wenn die Tochter einer der Kanten am Stichtag
+   * ihre Mutter ueber wirksame Kanten erreicht.
    *
    * @param edgeRefs Kanten, deren Wirkung geprueft wird
    * @return der Weg von der Tochter zur Mutter (Firmen-UUIDs; die Kante schliesst den Kreis), leer
@@ -139,14 +140,21 @@ public final class CorporateGroupGraph {
    */
   public Optional<List<UUID>> findCycleThrough(final Set<UUID> edgeRefs) {
     Objects.requireNonNull(edgeRefs, "edgeRefs");
-    final Set<LocalDate> days = new TreeSet<>();
-    days.add(LocalDate.MIN);
-    for (final Edge edge : effective.values()) {
-      if (edge.isLive() && edge.validFrom() != null) {
-        days.add(edge.validFrom());
+    final List<UUID> checked = new ArrayList<>(new TreeSet<>(edgeRefs));
+    final List<Edge> checkedEdges = new ArrayList<>(checked.size());
+    for (final UUID edgeRef : checked) {
+      final Edge edge = effective.get(edgeRef);
+      if (edge != null && edge.isLive()) {
+        checkedEdges.add(edge);
       }
     }
-    final List<UUID> checked = new ArrayList<>(new TreeSet<>(edgeRefs));
+    final Set<LocalDate> days = new TreeSet<>();
+    addIfAnyEffective(days, LocalDate.MIN, checkedEdges);
+    for (final Edge edge : effective.values()) {
+      if (edge.isLive() && edge.validFrom() != null) {
+        addIfAnyEffective(days, edge.validFrom(), checkedEdges);
+      }
+    }
     for (final LocalDate day : days) {
       final List<Edge> live = effectiveAt(day);
       final Map<UUID, List<UUID>> childrenByParent = new LinkedHashMap<>();
@@ -168,6 +176,21 @@ public final class CorporateGroupGraph {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * Nimmt den Stichtag nur auf, wenn eine der geprueften Kanten an ihm wirkt: an allen anderen
+   * Tagen liefert die Pruefung ohnehin nichts. So bleiben nur die Gueltig-ab-Daten, die in das
+   * Gueltigkeitsfenster einer geprueften Kante fallen.
+   */
+  private static void addIfAnyEffective(
+      final Set<LocalDate> days, final LocalDate day, final List<Edge> checkedEdges) {
+    for (final Edge edge : checkedEdges) {
+      if (edge.isEffectiveAt(day)) {
+        days.add(day);
+        return;
+      }
+    }
   }
 
   /** Die neuere von zwei Zeilen derselben Kante; bei vollem Gleichstand die bisherige. */

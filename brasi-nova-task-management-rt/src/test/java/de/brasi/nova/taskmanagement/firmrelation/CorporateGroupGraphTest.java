@@ -121,6 +121,35 @@ class CorporateGroupGraphTest {
     assertThat(graph.topParents(GRANDCHILD, from)).as("Zyklus toleriert").isNotEmpty();
   }
 
+  @Test
+  @DisplayName("Zyklus ueber offene geprueft Kante beginnt am Gueltig-ab einer anderen Kante")
+  void cycle_starts_at_valid_from_of_other_edge_inside_window() {
+    final LocalDate from = LocalDate.of(2027, 1, 1);
+    final CorporateGroupGraph graph =
+        CorporateGroupGraph.of(
+            List.of(
+                edge(EDGE_1, GRAND, MOTHER, null, null),
+                edge(EDGE_2, MOTHER, GRANDCHILD, null, null),
+                edge(EDGE_3, GRANDCHILD, GRAND, from, null)));
+
+    assertThat(graph.findCycleThrough(Set.of(EDGE_1)))
+        .hasValueSatisfying(cycle -> assertThat(cycle).contains(GRAND, MOTHER, GRANDCHILD));
+  }
+
+  @Test
+  @DisplayName("Kein Zyklus, wenn die Fenster der Kanten sich nicht ueberschneiden")
+  void no_cycle_when_windows_do_not_overlap() {
+    final CorporateGroupGraph graph =
+        CorporateGroupGraph.of(
+            List.of(
+                edge(EDGE_1, GRAND, MOTHER, null, LocalDate.of(2026, 12, 31)),
+                edge(EDGE_2, MOTHER, GRANDCHILD, null, null),
+                edge(EDGE_3, GRANDCHILD, GRAND, LocalDate.of(2027, 1, 1), null)));
+
+    assertThat(graph.findCycleThrough(Set.of(EDGE_1, EDGE_3))).isEmpty();
+    assertThat(graph.findCycleThrough(Set.of(EDGE_3))).isEmpty();
+  }
+
   private static Edge edge(
       final UUID edgeRef,
       final UUID parent,

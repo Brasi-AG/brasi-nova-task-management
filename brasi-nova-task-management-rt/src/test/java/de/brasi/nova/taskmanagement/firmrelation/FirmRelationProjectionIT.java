@@ -720,7 +720,11 @@ class FirmRelationProjectionIT {
     KsfIntegrationAutoConfiguration.class,
     AopAutoConfiguration.class,
   })
-  @Import({FirmRelationProjectionService.class, TaskEventReceiptStore.class})
+  @Import({
+    FirmRelationProjectionService.class,
+    CorporateGroupGraphLock.class,
+    TaskEventReceiptStore.class
+  })
   static class ItConfig {
 
     @Bean

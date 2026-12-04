@@ -4,6 +4,7 @@ import de.brasi.nova.taskmanagement.division.TaskEventReceiptStore;
 import de.brasi.nova.taskmanagement.entity.TaskFirmRelation;
 import de.brasi.nova.taskmanagement.entity.TaskGroupEdge;
 import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.FirmRelationStatePayload;
+import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.FirmRelationsPagePayload;
 import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.TenantFirmRelationsPayload;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.repository.FirmTenantRow;
@@ -260,10 +261,16 @@ public class FirmRelationSignalProcessor {
     int applied = 0;
     int page = 0;
     boolean more = true;
+    FirmRelationsPagePayload firstInfo = null;
     while (more) {
       final LocalDateTime fetchStartedAt = LocalDateTime.now(clock);
       final TenantFirmRelationsPayload payload = client.fetchTenantPage(tenantUuid, page, pageSize);
       final List<FirmRelationStatePayload> firms = payload.firms();
+      final FirmRelationsPagePayload info = payload.page();
+      if (firstInfo == null) {
+        firstInfo = info;
+      }
+      requireConsistentPage(tenantUuid, page, firstInfo, info, firms.isEmpty());
       applyInSyncTransaction(
           () -> {
             for (final FirmRelationStatePayload state : firms) {
@@ -276,7 +283,7 @@ public class FirmRelationSignalProcessor {
       }
       applied += firms.size();
       page++;
-      more = !firms.isEmpty() && page < payload.page().totalPages();
+      more = page < info.totalPages();
     }
     for (final TaskFirmRelation head : relations.findActiveHeads()) {
       final UUID firmRef = head.getFirmRef();
@@ -293,6 +300,47 @@ public class FirmRelationSignalProcessor {
         tenantUuid,
         applied);
     return applied;
+  }
+
+  /**
+   * Prueft eine Seite des Gesamtabrufs gegen die erste: Seitenzahl und Firmenzahl duerfen sich
+   * nicht aendern, und eine leere Seite darf nicht vor der letzten Seite stehen. Sonst endete der
+   * Abruf still zu frueh, und die lokal aktiven Firmen ausserhalb der gelieferten Seiten gaelten
+   * als abgeglichen. Der Abgleich des Mandanten scheitert dann.
+   */
+  private static void requireConsistentPage(
+      final UUID tenantUuid,
+      final int page,
+      final FirmRelationsPagePayload first,
+      final FirmRelationsPagePayload info,
+      final boolean empty) {
+    if (!first.totalPages().equals(info.totalPages())
+        || !first.totalFirms().equals(info.totalFirms())) {
+      throw new FirmRelationFetchException(
+          "Gesamtabruf der Firmenbeziehungen von Mandant "
+              + tenantUuid
+              + ": Seite "
+              + page
+              + " nennt "
+              + info.totalPages()
+              + " Seiten und "
+              + info.totalFirms()
+              + " Firmen, die erste "
+              + first.totalPages()
+              + " und "
+              + first.totalFirms()
+              + ".");
+    }
+    if (empty && page + 1 < info.totalPages()) {
+      throw new FirmRelationFetchException(
+          "Gesamtabruf der Firmenbeziehungen von Mandant "
+              + tenantUuid
+              + ": Seite "
+              + page
+              + " ist leer, obwohl "
+              + info.totalPages()
+              + " Seiten angekuendigt sind.");
+    }
   }
 
   private void handle(

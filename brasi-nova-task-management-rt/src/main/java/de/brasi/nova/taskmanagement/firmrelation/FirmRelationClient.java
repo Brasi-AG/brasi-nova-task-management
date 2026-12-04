@@ -3,6 +3,7 @@ package de.brasi.nova.taskmanagement.firmrelation;
 import de.brasi.nova.taskmanagement.division.DivisionSyncProperties;
 import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.CorporateGroupEdgePayload;
 import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.FirmRelationStatePayload;
+import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.FirmRelationsPagePayload;
 import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.FirmRelationsPayload;
 import de.brasi.nova.taskmanagement.firmrelation.model.FirmRelationPayloads.TenantFirmRelationsPayload;
 import java.net.URI;
@@ -136,6 +137,7 @@ public class FirmRelationClient {
     if (payload.page() == null) {
       throw new FirmRelationFetchException(context + ": Antwort ohne page.");
     }
+    requireUsablePage(payload.page(), page, context);
     for (final FirmRelationStatePayload state : payload.firms()) {
       if (state == null) {
         throw new FirmRelationFetchException(context + ": Antwort mit leerem Eintrag in firms.");
@@ -146,6 +148,33 @@ public class FirmRelationClient {
       requireUsableState(state, context + ", Firma " + state.firmId());
     }
     return payload;
+  }
+
+  /**
+   * Weist eine Seiteninfo ab, auf die der Gesamtabruf nicht bauen kann: ein fehlendes oder
+   * negatives Feld, oder eine andere Seitennummer als angefragt. Sonst endete der Abruf still zu
+   * frueh und der Abgleich gaelte als Erfolg.
+   */
+  private static void requireUsablePage(
+      final FirmRelationsPagePayload info, final int requestedPage, final String context) {
+    requireNonNegative(info.number(), "page.number", context);
+    requireNonNegative(info.size(), "page.size", context);
+    requireNonNegative(info.totalPages(), "page.totalPages", context);
+    requireNonNegative(info.totalFirms(), "page.totalFirms", context);
+    if (info.number() != requestedPage) {
+      throw new FirmRelationFetchException(
+          context + ": Antwort nennt Seite " + info.number() + " statt " + requestedPage + ".");
+    }
+  }
+
+  private static void requireNonNegative(
+      final Integer value, final String field, final String context) {
+    if (value == null) {
+      throw new FirmRelationFetchException(context + ": Antwort ohne " + field + ".");
+    }
+    if (value < 0) {
+      throw new FirmRelationFetchException(context + ": Antwort mit negativem " + field + ".");
+    }
   }
 
   private UriComponentsBuilder baseUri() {

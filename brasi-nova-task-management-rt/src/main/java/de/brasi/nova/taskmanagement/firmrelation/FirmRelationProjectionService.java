@@ -51,6 +51,7 @@ public class FirmRelationProjectionService {
   private final TaskFirmRelationQueryRepository firmRepository;
   private final TaskGroupEdgeQueryRepository edgeRepository;
   private final TaskFirmProviderQueryRepository providerRepository;
+  private final CorporateGroupGraphLock graphLock;
 
   /**
    * Konstruktor-Injektion.
@@ -58,14 +59,17 @@ public class FirmRelationProjectionService {
    * @param firmRepository Repository der Firmenkoepfe
    * @param edgeRepository Repository der Konzern-Kanten
    * @param providerRepository Repository des Dienstleister-Verlaufs
+   * @param graphLock Applock, der die Zykluspruefung des Konzern-Graphen serialisiert
    */
   public FirmRelationProjectionService(
       final TaskFirmRelationQueryRepository firmRepository,
       final TaskGroupEdgeQueryRepository edgeRepository,
-      final TaskFirmProviderQueryRepository providerRepository) {
+      final TaskFirmProviderQueryRepository providerRepository,
+      final CorporateGroupGraphLock graphLock) {
     this.firmRepository = firmRepository;
     this.edgeRepository = edgeRepository;
     this.providerRepository = providerRepository;
+    this.graphLock = graphLock;
   }
 
   /**
@@ -73,9 +77,13 @@ public class FirmRelationProjectionService {
    *
    * <p>{@link Found}: Kanten mit neuerem Stand anlegen oder aktualisieren; ist der Kopf neuer,
    * zusaetzlich Kopf und Dienstleister schreiben und Kanten der Firma deaktivieren, die im Abruf
-   * fehlen und zuletzt vor dessen Start gesehen wurden. Vor jedem Schreiben prueft die Methode im
+   * fehlen und zuletzt vor dessen Start gesehen wurden. Aendert sich der fachliche Inhalt einer
+   * Kante (neu, oder Mutter, Tochter, Status oder Gueltigkeit anders als die gespeicherte Zeile),
+   * nimmt die Methode den Applock {@link CorporateGroupGraphLock} und prueft vor dem Schreiben im
    * Speicher, ob die wirksamen Kanten danach einen Konzern-Zyklus bilden; dann bleibt alles
-   * unveraendert ({@link FirmRelationApplyOutcome#CYCLE_REJECTED}, WARN mit den Firmen-IDs).
+   * unveraendert ({@link FirmRelationApplyOutcome#CYCLE_REJECTED}, WARN mit den Firmen-IDs). Eine
+   * reine Auffrischung (gleicher Inhalt, nur Abrufzeit oder Version) braucht weder Lock noch
+   * Graph.
    *
    * <p>{@link FirmRelationFetchResult.NotFound}: Kopf deaktivieren (fuer eine nie gesehene Firma
    * einen Grabstein anlegen), Dienstleister leeren, laufenden Zeitraum schliessen und die aktiven
@@ -92,6 +100,7 @@ public class FirmRelationProjectionService {
    * @throws IllegalStateException ausserhalb des Sync-Scopes oder ohne Mandanten-Kontext
    * @throws IllegalArgumentException bei einer Antwort fuer eine andere Firma oder einer Kante, die
    *     die Firma nicht beruehrt
+   * @throws IllegalStateException wenn der Applock der Zykluspruefung nicht erworben wurde
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public FirmRelationApplyOutcome apply(
@@ -241,6 +250,10 @@ public class FirmRelationProjectionService {
     final Set<UUID> liveWrites = new TreeSet<>();
     final List<Edge> planned = new ArrayList<>();
     for (final EdgeWrite write : writes) {
+      if (!write.changesGraph()) {
+        // Reine Auffrischung: die gespeicherte Zeile traegt denselben Inhalt.
+        continue;
+      }
       final Edge edge = write.toGraphEdge(fetchStartedAt);
       planned.add(edge);
       if (edge.isLive()) {
@@ -248,7 +261,7 @@ public class FirmRelationProjectionService {
       }
     }
     if (liveWrites.isEmpty()) {
-      // Deaktivieren kann keinen Zyklus erzeugen.
+      // Deaktivieren und Auffrischen kann keinen Zyklus erzeugen: kein Lock, kein Graph.
       return Optional.empty();
     }
     for (final TaskGroupEdge edge : missing) {
@@ -265,6 +278,8 @@ public class FirmRelationProjectionService {
               stored.sourceVersion(),
               fetchStartedAt));
     }
+    // Lock vor dem Lesen: die zweite Transaktion sieht danach den committeten Stand der ersten.
+    graphLock.acquireExclusive();
     final List<TaskGroupEdge> all =
         TenantContextHolder.runAsSystem(edgeRepository::findAllForGraph);
     final List<Edge> rows = new ArrayList<>(all.size() + planned.size());
@@ -405,6 +420,20 @@ public class FirmRelationProjectionService {
 
   /** Geplantes Schreiben einer Kante: vorhandene Zeile (oder leer) und neuer Stand. */
   private record EdgeWrite(TaskGroupEdge stored, CorporateGroupEdgePayload payload) {
+
+    /**
+     * Ob der Inhalt fuer den Graphen neu ist: Kante unbekannt, Zeile nicht aktiv oder Mutter,
+     * Tochter, Status oder Gueltigkeit anders als gespeichert.
+     */
+    boolean changesGraph() {
+      return stored == null
+          || stored.getEntityState() != EntityState.ACTIVE
+          || !Objects.equals(stored.getParentRef(), payload.parentFirmId())
+          || !Objects.equals(stored.getChildRef(), payload.childFirmId())
+          || !Objects.equals(stored.getEdgeStatus(), payload.status())
+          || !Objects.equals(stored.getValidFrom(), payload.validFrom())
+          || !Objects.equals(stored.getValidTo(), payload.validTo());
+    }
 
     Edge toGraphEdge(final LocalDateTime fetchStartedAt) {
       return new Edge(

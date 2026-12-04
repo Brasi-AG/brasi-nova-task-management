@@ -101,14 +101,17 @@ public final class FirmRelationPayloads {
       FirmRelationLinksPayload links) {}
 
   /**
-   * Seiteninfo des Gesamtabrufs.
+   * Seiteninfo des Gesamtabrufs. Die Felder sind {@code Integer}, damit ein fehlendes Feld als
+   * {@code null} erkennbar bleibt und der Client es abweisen kann (ein {@code int} wuerde still zu
+   * 0).
    *
    * @param number Seitennummer ab 0
    * @param size Seitengroesse
    * @param totalFirms Zahl aller Firmen des Mandanten
    * @param totalPages Zahl der Seiten (mindestens 1)
    */
-  public record FirmRelationsPagePayload(int number, int size, int totalFirms, int totalPages) {}
+  public record FirmRelationsPagePayload(
+      Integer number, Integer size, Integer totalFirms, Integer totalPages) {}
 
   /**
    * Links einer Antwort.

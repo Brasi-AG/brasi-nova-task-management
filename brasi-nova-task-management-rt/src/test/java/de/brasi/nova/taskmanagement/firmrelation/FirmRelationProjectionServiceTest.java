@@ -3,6 +3,8 @@ package de.brasi.nova.taskmanagement.firmrelation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,6 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -58,8 +61,9 @@ class FirmRelationProjectionServiceTest {
   private final TaskGroupEdgeQueryRepository edges = mock(TaskGroupEdgeQueryRepository.class);
   private final TaskFirmProviderQueryRepository providers =
       mock(TaskFirmProviderQueryRepository.class);
+  private final CorporateGroupGraphLock graphLock = mock(CorporateGroupGraphLock.class);
   private final FirmRelationProjectionService service =
-      new FirmRelationProjectionService(firms, edges, providers);
+      new FirmRelationProjectionService(firms, edges, providers, graphLock);
 
   @AfterEach
   void clearTenant() {
@@ -114,6 +118,88 @@ class FirmRelationProjectionServiceTest {
               assertThat(event.getFormattedMessage())
                   .contains(FIRM_A.toString(), FIRM_B.toString());
             });
+  }
+
+  @Test
+  @DisplayName("neue Kante: Graph-Lock wird vor dem Lesen des Graphen angefordert")
+  void new_edge_takes_lock_before_reading_graph() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.empty());
+    when(edges.findAllForGraph()).thenReturn(List.of());
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of());
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.empty());
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 1, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 1)), List.of());
+
+    final FirmRelationApplyOutcome outcome =
+        applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T1);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    final InOrder order = inOrder(graphLock, edges);
+    order.verify(graphLock).acquireExclusive();
+    order.verify(edges).findAllForGraph();
+    order.verify(edges).save(any());
+  }
+
+  @Test
+  @DisplayName("geaenderte Gueltigkeit einer bekannten Kante: Lock und Graph")
+  void changed_validity_takes_lock() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
+    final TaskGroupEdge stored = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
+    when(edges.findAllForGraph()).thenReturn(List.of(stored));
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(stored));
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(stored));
+    final CorporateGroupEdgePayload changed =
+        new CorporateGroupEdgePayload(
+            EDGE_AB, 2, "ACTIVE", FIRM_A, FIRM_B, null, T1.toLocalDate(), null);
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(FIRM_A, 3, "ACTIVE", null, List.of(changed), List.of());
+
+    applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
+
+    verify(graphLock).acquireExclusive();
+    verify(edges).findAllForGraph();
+  }
+
+  @Test
+  @DisplayName("unveraenderter Inhalt: Auffrischung ohne Lock und ohne Graph")
+  void unchanged_content_needs_neither_lock_nor_graph() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
+    final TaskGroupEdge stored = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(stored));
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(stored));
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 3, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 1)), List.of());
+
+    final FirmRelationApplyOutcome outcome =
+        applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    verifyNoInteractions(graphLock);
+    verify(edges, never()).findAllForGraph();
+    verify(edges).save(stored);
+    assertThat(stored.getFetchedAt()).as("Abrufzeit aufgefrischt").isEqualTo(T2);
+  }
+
+  @Test
+  @DisplayName("Lock nicht erworben: Fehler, nichts geschrieben")
+  void lock_failure_aborts_without_writing() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.empty());
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of());
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.empty());
+    doThrow(new IllegalStateException("Applock nicht erworben")).when(graphLock).acquireExclusive();
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 1, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 1)), List.of());
+
+    assertThatThrownBy(() -> applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T1))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Applock");
+
+    verify(edges, never()).findAllForGraph();
+    verify(edges, never()).save(any());
+    verify(firms, never()).save(any());
   }
 
   @Test
