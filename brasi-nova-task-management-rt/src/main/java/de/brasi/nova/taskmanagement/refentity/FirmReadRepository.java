@@ -33,4 +33,23 @@ public interface FirmReadRepository extends NovaRepository<Firm> {
           "SELECT ID FROM [dbo].[PROD_FIRMA] WHERE EXTERNALID = :uuid"
               + " AND ENTITY_STATUS = 'ACTIVE'")
   Optional<Long> findTenantIdByUuid(@Param("uuid") UUID uuid);
+
+  /**
+   * UUID ({@code PROD_FIRMA.EXTERNALID}) einer aktiven Firma zu ihrer internen ID; Rueckweg zu
+   * {@link #findTenantIdByUuid}. Nur unter {@code runAsSystem}: die Verbund-Regel der Tags (Intake
+   * #153, Thema 4) bildet Eigentuemer und Firmen fremder Mandanten auf die UUIDs der Projektion ab.
+   *
+   * @param firmId interne ID der Firma ({@code PROD_FIRMA.ID})
+   * @return die UUID, leer, wenn die Firma unbekannt oder nicht aktiv ist
+   */
+  @GlobalQuery(
+      reason =
+          "Verbund-Tags: bildet Eigentuemer und Firma auf die UUID der Verbund-Projektion ab;"
+              + " Firmen eines Verbunds liegen in fremden Mandanten; liefert nur die UUID.")
+  @NovaQuery(
+      value = "SELECT EXTERNALID FROM PROD_FIRMA WHERE ID = :firmId AND ENTITY_STATUS = 'ACTIVE'",
+      mssql =
+          "SELECT EXTERNALID FROM [dbo].[PROD_FIRMA] WHERE ID = :firmId"
+              + " AND ENTITY_STATUS = 'ACTIVE'")
+  Optional<UUID> findUuidByTenantId(@Param("firmId") Long firmId);
 }
