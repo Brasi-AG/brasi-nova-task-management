@@ -12,7 +12,8 @@ import org.springframework.data.repository.query.Param;
 /**
  * KSF-Repository der Firmenkoepfe der Verbund-Projektion ({@code TASK_VERBUND_FIRMA}, Intake #153,
  * Thema 2). Alle Queries sind ueber {@code :tenantId} an den Kontext-Mandanten gebunden, ausser
- * {@link #findTenantsOfFirms} ({@code @GlobalQuery}, nur unter {@code runAsSystem}).
+ * {@link #findTenantsOfFirms} und {@link #findTenantsForResync} ({@code @GlobalQuery}, nur unter
+ * {@code runAsSystem}).
  */
 public interface TaskFirmRelationQueryRepository extends BaseTaskFirmRelationRepository {
 
@@ -62,6 +63,53 @@ public interface TaskFirmRelationQueryRepository extends BaseTaskFirmRelationRep
               + " WHERE v.FIRMA_REF IN (:firmRefs)"
               + " ORDER BY tenantId, firmRef")
   List<FirmTenantRow> findTenantsOfFirms(@Param("firmRefs") Collection<UUID> firmRefs);
+
+  /**
+   * Alle Mandanten, deren Verbund-Projektion der Nachtlauf per Gesamtabruf abgleichen soll, mit der
+   * UUID des aktiven Mandanten. Nur unter {@code runAsSystem}; der Job arbeitet danach je Zeile
+   * unter {@code runWithTenant}.
+   *
+   * <p>Zwei Quellen, per {@code UNION} vereinigt (eine Zeile je Mandant): jeder Mandant mit
+   * mindestens einem Firmenkopf in {@code TASK_VERBUND_FIRMA} in jedem Status (auch Grabsteine) und
+   * jeder Mandant mit einer {@code DEAD}-Quittung des Firmenbeziehungs-Abgleichs in {@code
+   * TASK_EREIGNIS_QUITTUNG} ({@code FIRMA_REF} gesetzt oder {@code ABTEILUNG_REF} leer). So
+   * erreicht der Nachlauf auch einen Mandanten, dessen erste Signale alle bis zum Zustelllimit
+   * scheiterten und der deshalb noch keinen Firmenkopf hat. {@code DEAD}-Quittungen mit {@code
+   * ABTEILUNG_REF} gehoeren zum Abteilungs-Abgleich und zaehlen nicht; Quittungen ohne beide
+   * Bezuege (auch der SPI-Pfad) zaehlen mit, ein zusaetzlicher Gesamtabruf ist harmlos. Die {@code
+   * DEAD}-Spur gilt
+   * bis zur Aufbewahrung der Quittungen ({@code receipt-retention}).
+   *
+   * @return eine Zeile je Mandant, nach Mandant sortiert
+   */
+  @GlobalQuery(
+      reason =
+          "Resync-Job gleicht die Verbund-Projektion jedes bekannten Mandanten per Gesamtabruf ab"
+              + " (Firmenkopf oder DEAD-Quittung des Firmenbeziehungs-Abgleichs); liefert nur"
+              + " Mandanten-Schluessel, danach runWithTenant je Zeile.")
+  @NovaQuery(
+      value =
+          "SELECT v.TENANT_ID AS tenantId, f.EXTERNALID AS tenantUuid FROM TASK_VERBUND_FIRMA v"
+              + " JOIN PROD_FIRMA f ON f.ID = v.TENANT_ID AND f.ENTITY_STATUS = 'ACTIVE'"
+              + " UNION"
+              + " SELECT q.TENANT_ID AS tenantId, f.EXTERNALID AS tenantUuid"
+              + " FROM TASK_EREIGNIS_QUITTUNG q"
+              + " JOIN PROD_FIRMA f ON f.ID = q.TENANT_ID AND f.ENTITY_STATUS = 'ACTIVE'"
+              + " WHERE q.STATUS = 'DEAD'"
+              + " AND (q.FIRMA_REF IS NOT NULL OR q.ABTEILUNG_REF IS NULL)"
+              + " ORDER BY tenantId",
+      mssql =
+          "SELECT v.TENANT_ID AS tenantId, f.EXTERNALID AS tenantUuid"
+              + " FROM [dbo].[TASK_VERBUND_FIRMA] v"
+              + " JOIN [dbo].[PROD_FIRMA] f ON f.ID = v.TENANT_ID AND f.ENTITY_STATUS = 'ACTIVE'"
+              + " UNION"
+              + " SELECT q.TENANT_ID AS tenantId, f.EXTERNALID AS tenantUuid"
+              + " FROM [dbo].[TASK_EREIGNIS_QUITTUNG] q"
+              + " JOIN [dbo].[PROD_FIRMA] f ON f.ID = q.TENANT_ID AND f.ENTITY_STATUS = 'ACTIVE'"
+              + " WHERE q.STATUS = 'DEAD'"
+              + " AND (q.FIRMA_REF IS NOT NULL OR q.ABTEILUNG_REF IS NULL)"
+              + " ORDER BY tenantId")
+  List<FirmRelationResyncTenantRow> findTenantsForResync();
 
   /**
    * Aktive Firmenkoepfe des Kontext-Mandanten (zuletzt mit 200 abgerufen). Der Gesamtabruf

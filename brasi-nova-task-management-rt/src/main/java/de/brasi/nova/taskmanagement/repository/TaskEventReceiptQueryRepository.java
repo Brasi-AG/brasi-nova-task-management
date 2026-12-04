@@ -79,4 +79,29 @@ public interface TaskEventReceiptQueryRepository extends BaseTaskEventReceiptRep
       value = "DELETE FROM TASK_EREIGNIS_QUITTUNG WHERE ANGELEGT_AM < :cutoff",
       mssql = "DELETE FROM [dbo].[TASK_EREIGNIS_QUITTUNG] WHERE ANGELEGT_AM < :cutoff")
   int deleteOlderThan(@Param("cutoff") LocalDateTime cutoff);
+
+  /**
+   * Loescht Quittungen des Firmenbeziehungs-Abgleichs aller Mandanten, die vor dem Stichtag
+   * angelegt wurden (Aufbewahrung, Intake #153 Thema 2). Erfasst nur Zeilen mit {@code FIRMA_REF}
+   * oder ohne {@code ABTEILUNG_REF}; Quittungen des Abteilungs-Abgleichs ({@code ABTEILUNG_REF}
+   * gesetzt, {@code FIRMA_REF} leer) loescht diese Query nie, deren Aufbewahrung regelt {@link
+   * #deleteOlderThan}. Nur unter {@code runAsSystem}.
+   *
+   * @param cutoff Stichtag als Wanduhr der Persistenz-Zone ({@code ANGELEGT_AM})
+   * @return Zahl der geloeschten Zeilen
+   */
+  @GlobalQuery(
+      reason =
+          "Aufbewahrung: der Resync-Job des Firmenbeziehungs-Abgleichs loescht alte"
+              + " Ereignis-Quittungen aller Mandanten unter runAsSystem; betrifft nur die"
+              + " Inbox-Zeilen, keine fachlichen Daten.")
+  @NovaQuery(
+      modifying = true,
+      value =
+          "DELETE FROM TASK_EREIGNIS_QUITTUNG WHERE ANGELEGT_AM < :cutoff"
+              + " AND (FIRMA_REF IS NOT NULL OR ABTEILUNG_REF IS NULL)",
+      mssql =
+          "DELETE FROM [dbo].[TASK_EREIGNIS_QUITTUNG] WHERE ANGELEGT_AM < :cutoff"
+              + " AND (FIRMA_REF IS NOT NULL OR ABTEILUNG_REF IS NULL)")
+  int deleteFirmRelationReceiptsOlderThan(@Param("cutoff") LocalDateTime cutoff);
 }
