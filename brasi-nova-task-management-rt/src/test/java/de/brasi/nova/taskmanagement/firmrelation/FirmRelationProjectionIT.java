@@ -35,11 +35,17 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -76,7 +82,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Lesen; Abweisen eines Zyklus; Dienstleisterwechsel mit Zeitraeumen; Neuheitsregel und
  * Wiederholung ohne neue Zeilen; Kanten-Signal ueber zwei Mandanten mit Wiederherstellung des
  * aeusseren Mandanten; Mandanten fuer den Nachtlauf und Aufbewahrung der Quittungen; Schreibschutz
- * ausserhalb des Sync-Scopes.
+ * ausserhalb des Sync-Scopes; Graph-Lock bei gegenlaeufigen Kanten zweier paralleler
+ * Transaktionen.
  *
  * <p>Jeder Aufruf von {@code apply} laeuft wie im Abgleich im {@link FirmRelationSyncScope}, in
  * einem eigenen {@link TransactionTemplate} und unter dem Mandantenkontext. Abrufstart-Zeiten sind
@@ -568,6 +575,88 @@ class FirmRelationProjectionIT {
     assertThat(countRows("TASK_FIRMA_DIENSTLEISTER", "FIRMA_REF", firm)).isZero();
   }
 
+  /**
+   * Zwei Transaktionen in zwei Threads, jede mit der gegenlaeufigen Kante (X ueber Y, Y ueber X).
+   * Thread 1 haelt seine Transaktion nach {@code apply} offen: er besitzt den Graph-Applock und hat
+   * seine Kante geschrieben, aber nicht committet. Thread 2 darf waehrenddessen nicht fertig
+   * werden, sondern wartet am Lock; nach dem Commit von Thread 1 liest er dessen Kante und weist
+   * seine eigene als Zyklus ab.
+   *
+   * <p>Der enge Wettlauf (beide lesen den Graphen, bevor einer schreibt) laesst sich ohne Haken im
+   * Produktivcode nicht erzwingen. Der Test belegt deshalb den Lock-Rahmen: Der Applock ist bei
+   * offener Transaktion von Thread 1 vergeben (Probe ohne Wartezeit), Thread 2 haengt, und genau
+   * eine Kante bleibt gespeichert.
+   */
+  @Test
+  @DisplayName(
+      "gegenlaeufige Kanten in zwei parallelen Transaktionen: Graph-Lock serialisiert, genau eine"
+          + " Kante wird gespeichert, die andere ist CYCLE_REJECTED")
+  void opposing_edges_in_parallel_one_is_rejected() throws Exception {
+    final UUID firmX = UUID.randomUUID();
+    final UUID firmY = UUID.randomUUID();
+    final CorporateGroupEdgePayload xOverY = edge(UUID.randomUUID(), firmX, firmY, 1, null, null);
+    final CorporateGroupEdgePayload yOverX = edge(UUID.randomUUID(), firmY, firmX, 1, null, null);
+    final FirmRelationFetchResult stateX = found(firmX, 1, null, List.of(xOverY), List.of());
+    final FirmRelationFetchResult stateY = found(firmY, 1, null, List.of(yOverX), List.of());
+    final CountDownLatch t1Applied = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final CountDownLatch t2Applied = new CountDownLatch(1);
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<FirmRelationApplyOutcome> first =
+          executor.submit(() -> applyAndHold(firmX, stateX, T1, t1Applied, release));
+      awaitApplied(t1Applied, first);
+
+      final Future<FirmRelationApplyOutcome> second =
+          executor.submit(
+              () -> {
+                final FirmRelationApplyOutcome outcome =
+                    apply(TENANT_A_ID, TENANT_A_UUID, firmY, stateY, T1);
+                t2Applied.countDown();
+                return outcome;
+              });
+      final boolean t2Finished = t2Applied.await(1500, TimeUnit.MILLISECONDS);
+      if (!t2Finished && second.isDone()) {
+        // Thread 2 endete mit einer Ausnahme, nicht am Lock: Ursache weiterreichen.
+        second.get();
+      }
+      assertThat(t2Finished).as("Thread 2 wartet auf Thread 1 (Graph-Lock)").isFalse();
+      assertThat(probeGraphLock())
+          .as("Applock bei offener Transaktion von Thread 1 vergeben")
+          .isEqualTo(-1);
+
+      release.countDown();
+      final FirmRelationApplyOutcome outcome1 = first.get(30, TimeUnit.SECONDS);
+      final FirmRelationApplyOutcome outcome2 = second.get(30, TimeUnit.SECONDS);
+
+      assertThat(List.of(outcome1, outcome2))
+          .containsExactlyInAnyOrder(
+              FirmRelationApplyOutcome.UPDATED, FirmRelationApplyOutcome.CYCLE_REJECTED);
+      assertThat(outcome1)
+          .as("Thread 1 hielt den Lock zuerst")
+          .isEqualTo(FirmRelationApplyOutcome.UPDATED);
+      assertThat(outcome2)
+          .as("Thread 2 sah nach dem Warten die Kante von Thread 1")
+          .isEqualTo(FirmRelationApplyOutcome.CYCLE_REJECTED);
+      final List<TaskGroupEdge> rows = new ArrayList<>(edgeRows(xOverY.edgeId()));
+      rows.addAll(edgeRows(yOverX.edgeId()));
+      assertThat(rows).as("nur eine der beiden Kanten gespeichert").hasSize(1);
+      assertThat(rows.get(0).getEdgeRef()).isEqualTo(xOverY.edgeId());
+      assertThat(rows.get(0).getEntityState()).isEqualTo(EntityState.ACTIVE);
+      assertThat(countRows("TASK_VERBUND_FIRMA", "FIRMA_REF", firmX)).isEqualTo(1);
+      assertThat(countRows("TASK_VERBUND_FIRMA", "FIRMA_REF", firmY))
+          .as("abgewiesener Stand schreibt keinen Kopf")
+          .isZero();
+      assertThat(probeGraphLock()).as("Applock nach beiden Commits frei").isZero();
+    } finally {
+      release.countDown();
+      executor.shutdown();
+      if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+        executor.shutdownNow();
+      }
+    }
+  }
+
   // ---- Hilfsmethoden --------------------------------------------------------------------------
 
   /** Lese-Dienst mit fester Uhr auf t3. */
@@ -591,6 +680,66 @@ class FirmRelationProjectionIT {
         () ->
             inTenantTx(
                 tenantId, tenantUuid, () -> projectionService.apply(firmRef, result, startedAt)));
+  }
+
+  /**
+   * Wie {@link #apply}, haelt aber die Transaktion nach {@code apply} offen: zaehlt {@code applied}
+   * herunter und wartet vor dem Commit auf {@code release}. Sync-Scope und Mandantenkontext werden
+   * im aufrufenden Thread selbst gesetzt (beide sind thread-gebunden).
+   */
+  private FirmRelationApplyOutcome applyAndHold(
+      final UUID firmRef,
+      final FirmRelationFetchResult result,
+      final LocalDateTime startedAt,
+      final CountDownLatch applied,
+      final CountDownLatch release) {
+    return FirmRelationSyncScope.call(
+        () ->
+            inTenantTx(
+                TENANT_A_ID,
+                TENANT_A_UUID,
+                () -> {
+                  final FirmRelationApplyOutcome outcome =
+                      projectionService.apply(firmRef, result, startedAt);
+                  applied.countDown();
+                  try {
+                    if (!release.await(30, TimeUnit.SECONDS)) {
+                      throw new IllegalStateException("IT: Freigabe vor dem Commit blieb aus.");
+                    }
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("IT: Warten auf die Freigabe unterbrochen.", e);
+                  }
+                  return outcome;
+                }));
+  }
+
+  /**
+   * Wartet, bis {@code applied} heruntergezaehlt ist. Endet der Thread vorher, wird seine Ausnahme
+   * weitergereicht statt bis zum Timeout zu warten.
+   */
+  private static void awaitApplied(final CountDownLatch applied, final Future<?> thread)
+      throws Exception {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (!applied.await(100, TimeUnit.MILLISECONDS)) {
+      if (thread.isDone()) {
+        thread.get();
+      }
+      assertThat(System.nanoTime() - deadline).as("Thread 1 hat apply nicht beendet").isNegative();
+    }
+  }
+
+  /**
+   * Nimmt den Graph-Applock ohne Wartezeit in einer eigenen kurzen Transaktion: 0 = frei (und fuer
+   * die Dauer der Probe genommen), -1 = von einer anderen Transaktion gehalten. Dasselbe SQL wie
+   * der Produktivcode.
+   */
+  private Integer probeGraphLock() {
+    return new TransactionTemplate(transactionManager)
+        .execute(
+            status ->
+                jdbcTemplate.queryForObject(
+                    CorporateGroupGraphLock.APPLOCK_SQL, Integer.class, 0L));
   }
 
   private <T> T inTenantTx(final long tenantId, final UUID tenantUuid, final Supplier<T> body) {
