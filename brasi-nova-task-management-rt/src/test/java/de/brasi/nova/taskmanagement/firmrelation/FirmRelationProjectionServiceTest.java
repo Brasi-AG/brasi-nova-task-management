@@ -139,6 +139,7 @@ class FirmRelationProjectionServiceTest {
     assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
     final InOrder order = inOrder(graphLock, edges);
     order.verify(graphLock).acquireExclusive();
+    order.verify(edges).findAllByEdgeRef(EDGE_AB);
     order.verify(edges).findAllForGraph();
     order.verify(edges).save(any());
   }
@@ -164,8 +165,10 @@ class FirmRelationProjectionServiceTest {
   }
 
   @Test
-  @DisplayName("unveraenderter Inhalt: Auffrischung ohne Lock und ohne Graph")
-  void unchanged_content_needs_neither_lock_nor_graph() {
+  @DisplayName(
+      "unveraenderter Inhalt: Auffrischung nimmt den Lock vor dem Neulesen, liest aber keinen"
+          + " Graphen")
+  void unchanged_content_takes_lock_but_reads_no_graph() {
     when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
     final TaskGroupEdge stored = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
     when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(stored));
@@ -179,10 +182,65 @@ class FirmRelationProjectionServiceTest {
         applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
 
     assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
-    verifyNoInteractions(graphLock);
+    final InOrder order = inOrder(graphLock, edges);
+    order.verify(graphLock).acquireExclusive();
+    order.verify(edges).findAllByEdgeRef(EDGE_AB);
+    order.verify(edges).save(stored);
     verify(edges, never()).findAllForGraph();
-    verify(edges).save(stored);
     assertThat(stored.getFetchedAt()).as("Abrufzeit aufgefrischt").isEqualTo(T2);
+  }
+
+  @Test
+  @DisplayName(
+      "Gleichstand in Version und Abrufzeit mit fremder Zeile: der kleinere Mandant wird wirksam,"
+          + " gleich in welcher Reihenfolge gelesen; Zyklus wird abgewiesen")
+  void tie_with_foreign_row_lower_tenant_wins_and_cycle_is_rejected() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
+    final TaskGroupEdge own = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
+    final TaskGroupEdge other = storedEdge(EDGE_AB, FIRM_A, FIRM_C, 2, T2);
+    other.setTenantId(OTHER_TENANT_ID);
+    final TaskGroupEdge opposite = storedEdge(EDGE_BA, FIRM_B, FIRM_A, 1, T1);
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(own));
+    // Aenderungspruefung und Graph lesen in verschiedener Reihenfolge.
+    when(edges.findAllByEdgeRef(EDGE_AB)).thenReturn(List.of(other, own));
+    when(edges.findAllForGraph()).thenReturn(List.of(opposite, own, other));
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(own));
+    // Version 2 vom Abruf T2: Gleichstand mit Mandant 562, Mandant 561 gewinnt -> A->B wirksam.
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 3, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 2)), List.of());
+
+    final FirmRelationApplyOutcome outcome =
+        applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.CYCLE_REJECTED);
+    verify(edges).findAllForGraph();
+    verify(edges, never()).save(any());
+  }
+
+  @Test
+  @DisplayName(
+      "Gleichstand in Version und Abrufzeit mit fremder Zeile eines kleineren Mandanten: die"
+          + " fremde Zeile bleibt wirksam, kein Graph")
+  void tie_with_foreign_row_of_lower_tenant_keeps_foreign_row() {
+    when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
+    final TaskGroupEdge own = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
+    final TaskGroupEdge other = storedEdge(EDGE_AB, FIRM_A, FIRM_C, 2, T2);
+    other.setTenantId(TENANT_ID - 1);
+    when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(own));
+    when(edges.findAllByEdgeRef(EDGE_AB)).thenReturn(List.of(own, other));
+    when(edges.findTouchingFirm(FIRM_A)).thenReturn(List.of(own));
+    final FirmRelationStatePayload state =
+        new FirmRelationStatePayload(
+            FIRM_A, 3, "ACTIVE", null, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 2)), List.of());
+
+    final FirmRelationApplyOutcome outcome =
+        applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
+
+    assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
+    verify(graphLock).acquireExclusive();
+    verify(edges, never()).findAllForGraph();
+    verify(edges).save(own);
   }
 
   @Test
@@ -220,8 +278,8 @@ class FirmRelationProjectionServiceTest {
   @Test
   @DisplayName(
       "Auffrischung, die nicht die wirksame Zeile wird (andere Mandantenzeile hat hoehere"
-          + " Version): weder Lock noch Graph")
-  void refresh_behind_newer_foreign_row_needs_no_lock() {
+          + " Version): Lock, aber kein Graph")
+  void refresh_behind_newer_foreign_row_takes_lock_without_graph() {
     when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
     final TaskGroupEdge own = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
     final TaskGroupEdge other = storedEdge(EDGE_AB, FIRM_A, FIRM_C, 5, T1);
@@ -237,7 +295,7 @@ class FirmRelationProjectionServiceTest {
         applyInScope(FIRM_A, new FirmRelationFetchResult.Found(state), T2);
 
     assertThat(outcome).isEqualTo(FirmRelationApplyOutcome.UPDATED);
-    verifyNoInteractions(graphLock);
+    verify(graphLock).acquireExclusive();
     verify(edges, never()).findAllForGraph();
     verify(edges).save(own);
   }
@@ -257,6 +315,7 @@ class FirmRelationProjectionServiceTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Applock");
 
+    verify(edges, never()).findAllByEdgeRef(any());
     verify(edges, never()).findAllForGraph();
     verify(edges, never()).save(any());
     verify(firms, never()).save(any());
@@ -346,7 +405,9 @@ class FirmRelationProjectionServiceTest {
     assertThat(head.getFetchedAt()).isEqualTo(T2);
     assertThat(open.getEndsAt()).isEqualTo(T2);
     assertThat(stored.getEntityState()).isEqualTo(EntityState.DEACTIVE);
-    verify(edges).save(stored);
+    final InOrder order = inOrder(graphLock, edges);
+    order.verify(graphLock).acquireExclusive();
+    order.verify(edges).save(stored);
     verify(firms).save(head);
   }
 
