@@ -6,10 +6,10 @@ import java.util.UUID;
 
 /**
  * Antwort-Records der S2S-Abrufe der Firmenbeziehungen bei application (Intake #153, Thema 2).
- * Feldnamen nach application (Merge {@code 520551ed9f08}, Paket {@code
- * core.firm.relation.model}): {@code FirmRelationsResponse}, {@code TenantFirmRelationsResponse},
- * {@code FirmRelationState}, {@code CorporateGroupEdge}, {@code FirmRelationsPage}, {@code
- * FirmRelationLinks}. Zahlen als Wrapper, damit der Client fehlende Pflichtfelder erkennt.
+ * Feldnamen nach application (Merge {@code 520551ed9f08}, Paket {@code core.firm.relation.model}):
+ * {@code FirmRelationsResponse}, {@code TenantFirmRelationsResponse}, {@code FirmRelationState},
+ * {@code CorporateGroupEdge}, {@code FirmRelationsPage}, {@code FirmRelationLinks}. Zahlen als
+ * Wrapper, damit der Client fehlende Pflichtfelder erkennt.
  */
 public final class FirmRelationPayloads {
 

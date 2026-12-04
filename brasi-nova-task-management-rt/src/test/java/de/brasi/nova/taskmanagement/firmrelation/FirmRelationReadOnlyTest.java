@@ -37,7 +37,8 @@ class FirmRelationReadOnlyTest {
       List.of("TaskFirmRelation", "TaskGroupEdge", "TaskFirmProvider");
 
   private static final List<String> FORBIDDEN_PATH_PARTS =
-      List.of("firm-relation", "group-edge", "firm-provider", "verbund", "konzern", "dienstleister");
+      List.of(
+          "firm-relation", "group-edge", "firm-provider", "verbund", "konzern", "dienstleister");
 
   private static final List<RequestMethod> WRITE_METHODS =
       List.of(RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE);
@@ -75,8 +76,7 @@ class FirmRelationReadOnlyTest {
           continue;
         }
         final String signature = method.toGenericString();
-        final String paths =
-            (paths(classMapping) + " " + paths(mapping)).toLowerCase(Locale.ROOT);
+        final String paths = (paths(classMapping) + " " + paths(mapping)).toLowerCase(Locale.ROOT);
         if (FORBIDDEN_TYPE_NAMES.stream().anyMatch(signature::contains)
             || FORBIDDEN_PATH_PARTS.stream().anyMatch(paths::contains)) {
           violations.add(type.getSimpleName() + "#" + method.getName() + " " + paths);

@@ -4,8 +4,8 @@ import java.util.UUID;
 
 /**
  * Gepruefte Eingabe eines Firmenbeziehungs-Signals (Intake #153, Thema 2), allein aus den
- * JMS-Properties gewonnen; den Body liest niemand. Namen und Aggregattypen nach application
- * ({@code FirmRelationEvents}, {@code FirmRelationEventWriter}, Merge {@code 520551ed9f08}).
+ * JMS-Properties gewonnen; den Body liest niemand. Namen und Aggregattypen nach application ({@code
+ * FirmRelationEvents}, {@code FirmRelationEventWriter}, Merge {@code 520551ed9f08}).
  *
  * @param eventName {@code FirmProviderChanged} oder {@code CorporateGroupEdgeChanged}
  * @param eventId novaEventId (Idempotenzschluessel je Mandant)

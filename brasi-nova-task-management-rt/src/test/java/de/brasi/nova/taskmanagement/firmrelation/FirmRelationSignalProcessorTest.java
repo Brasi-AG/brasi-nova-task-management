@@ -42,8 +42,8 @@ import org.springframework.transaction.support.DefaultTransactionStatus;
 /**
  * Prueft {@link FirmRelationSignalProcessor} (Intake #153, Thema 2) mit Mockito und einer echten
  * {@code TransactionTemplate} ueber einen aufzeichnenden Fake-Transaktionsmanager: Duplikat,
- * unbekannter Mandant, Retry unter dem Limit, DEAD am Limit und das Kanten-Signal mit bekannter
- * und unbekannter Kante (Entscheid 1).
+ * unbekannter Mandant, Retry unter dem Limit, DEAD am Limit und das Kanten-Signal mit bekannter und
+ * unbekannter Kante (Entscheid 1).
  */
 class FirmRelationSignalProcessorTest {
 

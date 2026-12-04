@@ -58,7 +58,9 @@ class FirmRelationClientTest {
     final var state = ((FirmRelationFetchResult.Found) result).state();
     assertThat(state.firmId()).isEqualTo(FIRM);
     assertThat(state.version()).isEqualTo(3);
-    assertThat(state.asChild()).singleElement().satisfies(e -> assertThat(e.edgeId()).isEqualTo(EDGE));
+    assertThat(state.asChild())
+        .singleElement()
+        .satisfies(e -> assertThat(e.edgeId()).isEqualTo(EDGE));
     server.verify();
   }
 
@@ -67,8 +69,7 @@ class FirmRelationClientTest {
   void fetch_firm_404_is_not_found() {
     server.expect(once(), requestTo(firmUrl())).andRespond(withStatus(HttpStatus.NOT_FOUND));
 
-    assertThat(client.fetchFirm(TENANT, FIRM))
-        .isInstanceOf(FirmRelationFetchResult.NotFound.class);
+    assertThat(client.fetchFirm(TENANT, FIRM)).isInstanceOf(FirmRelationFetchResult.NotFound.class);
     server.verify();
   }
 

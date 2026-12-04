@@ -37,7 +37,9 @@ class CorporateGroupGraphTest {
   void three_levels_grandchild_has_top_parent() {
     final CorporateGroupGraph graph =
         CorporateGroupGraph.of(
-            List.of(edge(EDGE_1, GRAND, MOTHER, null, null), edge(EDGE_2, MOTHER, GRANDCHILD, null, null)));
+            List.of(
+                edge(EDGE_1, GRAND, MOTHER, null, null),
+                edge(EDGE_2, MOTHER, GRANDCHILD, null, null)));
 
     assertThat(graph.topParents(GRANDCHILD, DAY)).containsExactly(GRAND);
     assertThat(graph.topParents(MOTHER, DAY)).containsExactly(GRAND);
@@ -93,7 +95,8 @@ class CorporateGroupGraphTest {
 
     final CorporateGroupGraph graph =
         CorporateGroupGraph.of(
-            List.of(oldActive, newerDeactivated, sameVersionEarlierActive, sameVersionLaterMissing));
+            List.of(
+                oldActive, newerDeactivated, sameVersionEarlierActive, sameVersionLaterMissing));
 
     assertThat(graph.topParents(GRANDCHILD, DAY)).containsExactly(GRANDCHILD);
     assertThat(graph.topParents(MOTHER, DAY)).containsExactly(MOTHER);
@@ -112,7 +115,9 @@ class CorporateGroupGraphTest {
 
     assertThat(graph.findCycleThrough(Set.of(EDGE_3)))
         .hasValueSatisfying(cycle -> assertThat(cycle).contains(GRAND, MOTHER, GRANDCHILD));
-    assertThat(graph.topParents(GRANDCHILD, DAY)).as("vor dem Stichtag kein Zyklus").containsExactly(GRAND);
+    assertThat(graph.topParents(GRANDCHILD, DAY))
+        .as("vor dem Stichtag kein Zyklus")
+        .containsExactly(GRAND);
     assertThat(graph.topParents(GRANDCHILD, from)).as("Zyklus toleriert").isNotEmpty();
   }
 

@@ -69,8 +69,7 @@ class FirmRelationProjectionServiceTest {
   @Test
   @DisplayName("apply ausserhalb des Sync-Scopes wird abgelehnt")
   void apply_outside_scope_rejected() {
-    assertThatThrownBy(
-            () -> service.apply(FIRM_A, new FirmRelationFetchResult.NotFound(), T1))
+    assertThatThrownBy(() -> service.apply(FIRM_A, new FirmRelationFetchResult.NotFound(), T1))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Sync-Scope");
     verifyNoInteractions(firms, edges, providers);
@@ -161,7 +160,12 @@ class FirmRelationProjectionServiceTest {
     when(edges.findByEdgeRef(EDGE_AB)).thenReturn(Optional.of(stored));
     final FirmRelationStatePayload older =
         new FirmRelationStatePayload(
-            FIRM_A, 4, "ACTIVE", PROV_2, List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 3)), List.of());
+            FIRM_A,
+            4,
+            "ACTIVE",
+            PROV_2,
+            List.of(edgePayload(EDGE_AB, FIRM_A, FIRM_B, 3)),
+            List.of());
 
     final FirmRelationApplyOutcome outcome =
         applyInScope(FIRM_A, new FirmRelationFetchResult.Found(older), T3);
@@ -200,7 +204,9 @@ class FirmRelationProjectionServiceTest {
   }
 
   private FirmRelationApplyOutcome applyInScope(
-      final UUID firmRef, final FirmRelationFetchResult result, final LocalDateTime fetchStartedAt) {
+      final UUID firmRef,
+      final FirmRelationFetchResult result,
+      final LocalDateTime fetchStartedAt) {
     return TenantContextHolder.runWithTenant(
         new TenantInfo(TEN, TENANT_ID),
         () -> FirmRelationSyncScope.call(() -> service.apply(firmRef, result, fetchStartedAt)));
@@ -239,6 +245,7 @@ class FirmRelationProjectionServiceTest {
 
   private static CorporateGroupEdgePayload edgePayload(
       final UUID edgeRef, final UUID parent, final UUID child, final int version) {
-    return new CorporateGroupEdgePayload(edgeRef, version, "ACTIVE", parent, child, null, null, null);
+    return new CorporateGroupEdgePayload(
+        edgeRef, version, "ACTIVE", parent, child, null, null, null);
   }
 }

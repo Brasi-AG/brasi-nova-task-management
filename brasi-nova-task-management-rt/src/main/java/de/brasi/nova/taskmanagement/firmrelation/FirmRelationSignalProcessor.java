@@ -45,8 +45,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>{@code CorporateGroupEdgeChanged} (Entscheid 1, Endpunkte nicht in den Headern): Endpunkte
  *       der Kante lokal in {@code TASK_KONZERN_KANTE} suchen, deren Mandanten in {@code
  *       TASK_VERBUND_FIRMA}; alle HTTP-Abrufe vor der Transaktion, dann eine Transaktion mit
- *       Quittung ({@code FIRMA_REF} leer) und der Projektion je Endpunkt unter dessen Mandanten. Ist
- *       die Kante lokal unbekannt, folgt erst der Gesamtabruf des Kanten-Mandanten ({@link
+ *       Quittung ({@code FIRMA_REF} leer) und der Projektion je Endpunkt unter dessen Mandanten.
+ *       Ist die Kante lokal unbekannt, folgt erst der Gesamtabruf des Kanten-Mandanten ({@link
  *       #resyncTenant}), dann die Quittung. Was dabei fehlt, holt der Nachtlauf.
  * </ol>
  *

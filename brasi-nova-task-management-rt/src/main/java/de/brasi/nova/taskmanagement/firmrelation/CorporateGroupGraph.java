@@ -68,9 +68,9 @@ public final class CorporateGroupGraph {
   }
 
   /**
-   * Oberste Muetter einer Firma am Stichtag: alle ueber wirksame Kanten erreichbaren Vorfahren
-   * ohne eigene wirksame Mutter. Eine Firma ohne wirksame Mutter ist ihre eigene oberste Mutter.
-   * Zyklen werden toleriert; liegt die Firma nur in einem Zyklus ohne Ausgang, gilt sie selbst.
+   * Oberste Muetter einer Firma am Stichtag: alle ueber wirksame Kanten erreichbaren Vorfahren ohne
+   * eigene wirksame Mutter. Eine Firma ohne wirksame Mutter ist ihre eigene oberste Mutter. Zyklen
+   * werden toleriert; liegt die Firma nur in einem Zyklus ohne Ausgang, gilt sie selbst.
    *
    * @param firmRef UUID der Firma
    * @param day Stichtag
