@@ -71,19 +71,21 @@ import org.springframework.web.bind.annotation.RestController;
           rel = TagHateoas.Rels.UPDATE,
           linkTo = TagHateoas.Targets.UPDATE,
           title = TagHateoas.Titles.UPDATE,
-          conditions = {TagHateoas.Specs.TAG_ADMIN},
+          conditions = {TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_GLOBAL},
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TagHateoas.Rels.DEACTIVATE,
           linkTo = TagHateoas.Targets.DEACTIVATE,
           title = TagHateoas.Titles.DEACTIVATE,
-          conditions = {TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_ACTIVE},
+          conditions = {
+            TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_ACTIVE, TagHateoas.Specs.IS_GLOBAL
+          },
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TagHateoas.Rels.DELETE,
           linkTo = TagHateoas.Targets.DELETE,
           title = TagHateoas.Titles.DELETE,
-          conditions = {TagHateoas.Specs.TAG_ADMIN},
+          conditions = {TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_GLOBAL},
           params = {@LinkParam(name = "id", source = "#dto.id")})
     },
     collectionRules = {
