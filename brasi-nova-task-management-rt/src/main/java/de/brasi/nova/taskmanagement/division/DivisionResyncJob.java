@@ -20,8 +20,9 @@ import org.springframework.stereotype.Component;
 /**
  * Selbstheilung des Abteilungs-Abgleichs (Intake #190), nur bei {@code
  * task-management.division-sync.enabled=true}: laedt nach {@code resync.cron} den aktuellen Stand
- * jeder bekannten Abteilung aller Mandanten nach (auch deaktivierte) und loescht Quittungen, die
- * aelter als {@code receipt-retention} sind.
+ * jeder bekannten Abteilung aller Mandanten nach (auch deaktivierte) und loescht Quittungen des
+ * Abteilungs-Abgleichs, die aelter als {@code receipt-retention} sind; Quittungen des
+ * Firmenbeziehungs-Abgleichs loescht dieser Job nie.
  *
  * <p>Erfasst werden Abteilungen mit Kopfzeile in {@code TASK_ABTEILUNG} (aktiver Stand oder
  * Grabstein nach 404) und Abteilungen, deren Abrufe seit dem ersten Signal alle scheiterten und die
@@ -133,7 +134,9 @@ public class DivisionResyncJob {
   }
 
   /**
-   * Loescht Quittungen aller Mandanten, die aelter als {@code receipt-retention} sind.
+   * Loescht Quittungen des Abteilungs-Abgleichs aller Mandanten, die aelter als {@code
+   * receipt-retention} sind. Quittungen des Firmenbeziehungs-Abgleichs bleiben stehen: sie loescht
+   * {@code FirmRelationResyncJob#purgeReceipts} nach dessen eigener Frist.
    *
    * <p>Ohne umgebende Transaktion: das einzelne {@code DELETE} laeuft im Autocommit, ein
    * modifizierendes {@code @NovaQuery} verlangt in KSF keine Transaktion. Belegt durch {@code

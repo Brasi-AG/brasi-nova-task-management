@@ -40,6 +40,10 @@ public class TaskEventReceipt extends NovaEntity<TaskEventReceipt> {
   @NovaColumn(name = "ABTEILUNG_REF", nullable = true)
   private UUID divisionRef;
 
+  /** Betroffene Firma; nur vom Firmenbeziehungs-Consumer bei FirmProviderChanged gesetzt. */
+  @NovaColumn(name = "FIRMA_REF", nullable = true)
+  private UUID firmRef;
+
   /** Ergebnis der Verarbeitung (PROCESSED | DEAD). Von KSF nativ als String persistiert. */
   @NovaColumn(name = "STATUS", nullable = false)
   private EventReceiptStatus status;

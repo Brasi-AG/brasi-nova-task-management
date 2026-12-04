@@ -69,7 +69,7 @@ public class TaskEventReceiptStore implements NovaEventIdempotencyStore {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public boolean executeOnce(final UUID scope, final UUID eventId, final Runnable handler) {
-    return claimAndRun(scope, eventId, null, handler);
+    return claimAndRun(scope, eventId, null, null, handler);
   }
 
   /**
@@ -82,7 +82,7 @@ public class TaskEventReceiptStore implements NovaEventIdempotencyStore {
   @Transactional(propagation = Propagation.MANDATORY)
   public boolean executeOnce(final DivisionSignal signal, final Runnable handler) {
     Objects.requireNonNull(signal, "signal");
-    return claimAndRun(signal.tenantUuid(), signal.eventId(), signal.divisionRef(), handler);
+    return claimAndRun(signal.tenantUuid(), signal.eventId(), signal.divisionRef(), null, handler);
   }
 
   /**
@@ -109,29 +109,82 @@ public class TaskEventReceiptStore implements NovaEventIdempotencyStore {
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void markDead(final DivisionSignal signal, final String reason) {
     Objects.requireNonNull(signal, "signal");
-    final TenantInfo tenant = requireScope(signal.tenantUuid());
-    final Optional<TaskEventReceipt> existing =
-        repository.findByEvent(signal.tenantUuid(), signal.eventId());
+    markDeadInScope(signal.tenantUuid(), signal.eventId(), signal.divisionRef(), null, reason);
+  }
+
+  /**
+   * Quittiert ein Firmenbeziehungs-Signal (Intake #153, Thema 2) und fuehrt danach den Handler aus;
+   * Vertrag wie {@link #executeOnce(DivisionSignal, Runnable)}.
+   *
+   * @param tenantUuid Mandanten-UUID des Signals; muss dem Kontext-Mandanten gleichen
+   * @param eventId ID des Ereignisses
+   * @param firmRef Firma bei {@code FirmProviderChanged}, sonst {@code null} ({@code FIRMA_REF})
+   * @param handler fachliche Verarbeitung
+   * @return {@code true}, wenn der Handler lief; {@code false} bei Duplikat
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean executeOnceForFirm(
+      final UUID tenantUuid, final UUID eventId, final UUID firmRef, final Runnable handler) {
+    return claimAndRun(tenantUuid, eventId, null, firmRef, handler);
+  }
+
+  /**
+   * Ob das Ereignis im Kontext-Mandanten schon quittiert ist ({@code PROCESSED} oder {@code DEAD}).
+   *
+   * @param tenantUuid Mandanten-UUID des Ereignisses
+   * @param eventId ID des Ereignisses
+   * @return {@code true}, wenn eine Quittung besteht
+   */
+  public boolean isProcessed(final UUID tenantUuid, final UUID eventId) {
+    return repository.existsByEvent(tenantUuid, eventId);
+  }
+
+  /**
+   * Verwirft ein Firmenbeziehungs-Signal endgueltig; Vertrag wie {@link #markDead(DivisionSignal,
+   * String)}: eigene Transaktion, unter dem Kontext-Mandanten, {@code PROCESSED} bleibt.
+   *
+   * @param tenantUuid Mandanten-UUID des Signals
+   * @param eventId ID des Ereignisses
+   * @param firmRef Firma bei {@code FirmProviderChanged}, sonst {@code null} ({@code FIRMA_REF})
+   * @param reason Grund ohne Token oder Secret
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void markDeadForFirm(
+      final UUID tenantUuid, final UUID eventId, final UUID firmRef, final String reason) {
+    markDeadInScope(tenantUuid, eventId, null, firmRef, reason);
+  }
+
+  private void markDeadInScope(
+      final UUID tenantUuid,
+      final UUID eventId,
+      final UUID divisionRef,
+      final UUID firmRef,
+      final String reason) {
+    final TenantInfo tenant = requireScope(tenantUuid);
+    Objects.requireNonNull(eventId, "eventId");
+    final Optional<TaskEventReceipt> existing = repository.findByEvent(tenantUuid, eventId);
     if (existing.isPresent() && existing.get().getStatus() == EventReceiptStatus.PROCESSED) {
       log.info(
           "Ereignis {} (Mandant {}): bereits PROCESSED quittiert, Quittung bleibt unveraendert.",
-          signal.eventId(),
-          signal.tenantUuid());
+          eventId,
+          tenantUuid);
       return;
     }
     final TaskEventReceipt receipt =
         existing.orElseGet(
-            () ->
-                newReceipt(
-                    tenant.id(), signal.tenantUuid(), signal.eventId(), signal.divisionRef()));
+            () -> newReceipt(tenant.id(), tenantUuid, eventId, divisionRef, firmRef));
     receipt.setStatus(EventReceiptStatus.DEAD);
     receipt.setErrorMessage(truncate(reason));
     repository.save(receipt);
-    log.debug("Ereignis {} (Mandant {}): Quittung DEAD.", signal.eventId(), signal.tenantUuid());
+    log.debug("Ereignis {} (Mandant {}): Quittung DEAD.", eventId, tenantUuid);
   }
 
   private boolean claimAndRun(
-      final UUID tenantUuid, final UUID eventId, final UUID divisionRef, final Runnable handler) {
+      final UUID tenantUuid,
+      final UUID eventId,
+      final UUID divisionRef,
+      final UUID firmRef,
+      final Runnable handler) {
     Objects.requireNonNull(eventId, "eventId");
     Objects.requireNonNull(handler, "handler");
     final TenantInfo tenant = requireScope(tenantUuid);
@@ -139,7 +192,8 @@ public class TaskEventReceiptStore implements NovaEventIdempotencyStore {
       log.debug("Ereignis {} (Mandant {}): bereits quittiert.", eventId, tenantUuid);
       return false;
     }
-    final TaskEventReceipt receipt = newReceipt(tenant.id(), tenantUuid, eventId, divisionRef);
+    final TaskEventReceipt receipt =
+        newReceipt(tenant.id(), tenantUuid, eventId, divisionRef, firmRef);
     receipt.setStatus(EventReceiptStatus.PROCESSED);
     try {
       repository.save(receipt);
@@ -168,12 +222,17 @@ public class TaskEventReceiptStore implements NovaEventIdempotencyStore {
   }
 
   private static TaskEventReceipt newReceipt(
-      final long tenantId, final UUID tenantUuid, final UUID eventId, final UUID divisionRef) {
+      final long tenantId,
+      final UUID tenantUuid,
+      final UUID eventId,
+      final UUID divisionRef,
+      final UUID firmRef) {
     final TaskEventReceipt receipt = new TaskEventReceipt();
     receipt.setTenantId(tenantId);
     receipt.setTenantUuid(tenantUuid);
     receipt.setEventId(eventId);
     receipt.setDivisionRef(divisionRef);
+    receipt.setFirmRef(firmRef);
     return receipt;
   }
 
