@@ -77,11 +77,11 @@ public class FirmRelationProjectionService {
    *
    * <p>{@link Found}: Kanten mit neuerem Stand anlegen oder aktualisieren; ist der Kopf neuer,
    * zusaetzlich Kopf und Dienstleister schreiben und Kanten der Firma deaktivieren, die im Abruf
-   * fehlen und zuletzt vor dessen Start gesehen wurden. Aendert sich der Graph an einer Kante
-   * (die global wirksame Zeile, also die neueste ueber alle Mandanten, unterscheidet sich vor und
-   * nach dem Schreiben in Wirksamkeit, Mutter, Tochter oder Gueltigkeit), nimmt die Methode den
-   * Applock {@link CorporateGroupGraphLock} und prueft vor dem Schreiben im Speicher, ob die
-   * wirksamen Kanten danach einen Konzern-Zyklus bilden; dann bleibt alles unveraendert ({@link
+   * fehlen und zuletzt vor dessen Start gesehen wurden. Aendert sich der Graph an einer Kante (die
+   * global wirksame Zeile, also die neueste ueber alle Mandanten, unterscheidet sich vor und nach
+   * dem Schreiben in Wirksamkeit, Mutter, Tochter oder Gueltigkeit), nimmt die Methode den Applock
+   * {@link CorporateGroupGraphLock} und prueft vor dem Schreiben im Speicher, ob die wirksamen
+   * Kanten danach einen Konzern-Zyklus bilden; dann bleibt alles unveraendert ({@link
    * FirmRelationApplyOutcome#CYCLE_REJECTED}, WARN mit den Firmen-IDs). Bleibt die wirksame Zeile
    * inhaltlich gleich (reine Auffrischung ohne Wechsel der wirksamen Zeile), braucht es weder Lock
    * noch Graph.

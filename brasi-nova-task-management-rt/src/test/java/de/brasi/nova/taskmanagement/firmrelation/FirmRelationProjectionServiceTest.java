@@ -191,7 +191,8 @@ class FirmRelationProjectionServiceTest {
           + " Version): Lock, Graph und Zyklus-Abweisung")
   void refresh_that_flips_effective_row_takes_lock_and_rejects_cycle() {
     when(firms.findByRefForUpdate(FIRM_A)).thenReturn(Optional.of(head(FIRM_A, 3, null, T1)));
-    // Mandant 561: Kante A->B in Version 1; Mandant 562: dieselbe Kante A->C in Version 2 (wirksam).
+    // Mandant 561: Kante A->B in Version 1; Mandant 562: dieselbe Kante A->C in Version 2
+    // (wirksam).
     final TaskGroupEdge own = storedEdge(EDGE_AB, FIRM_A, FIRM_B, 1, T1);
     final TaskGroupEdge other = storedEdge(EDGE_AB, FIRM_A, FIRM_C, 2, T1);
     other.setTenantId(OTHER_TENANT_ID);
