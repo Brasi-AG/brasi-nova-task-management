@@ -51,6 +51,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/group-tags")
 public class GroupTagController {
 
+  private static final String DESCRIPTION_400_ID =
+      "Ungueltige Anfrage: keine gueltige UUID als Verbund-Tag-Id im Pfad.";
   private static final String DESCRIPTION_401 = "Kein oder ungueltiges JWT.";
   private static final String DESCRIPTION_403 = "Fehlende GROUP_TAG_ADMIN-Berechtigung.";
   private static final String DESCRIPTION_404 =
@@ -102,7 +104,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN)))
+                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN_LIST)))
   })
   @GetMapping
   @RequiresPermission(TaskManagementPermissions.GROUP_TAG_ADMIN)
@@ -140,7 +142,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_NAME))),
+                examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_NAME_CREATE))),
     @ApiResponse(
         responseCode = "401",
         description = DESCRIPTION_401,
@@ -156,7 +158,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN))),
+                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN_CREATE))),
     @ApiResponse(
         responseCode = "409",
         description =
@@ -170,7 +172,9 @@ public class GroupTagController {
                   @ExampleObject(
                       name = "kein-eigentuemer",
                       value = GroupTagApiExamples.CONFLICT_NO_OWNER),
-                  @ExampleObject(name = "sperrkonflikt", value = GroupTagApiExamples.CONFLICT_LOCK)
+                  @ExampleObject(
+                      name = "sperrkonflikt",
+                      value = GroupTagApiExamples.CONFLICT_LOCK_CREATE)
                 }))
   })
   @PostMapping
@@ -210,12 +214,19 @@ public class GroupTagController {
         description =
             "Ungueltige Eingabe: leerer/zu langer Name, ungueltiger Hex-color, unbekannter bzw."
                 + " nicht-kanonischer severityCode, oder widerspruechliche color-Loeschung +"
-                + " severityCode-Setzen.",
+                + " severityCode-Setzen, oder keine gueltige UUID als Verbund-Tag-Id im Pfad.",
         content =
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_NAME))),
+                examples = {
+                  @ExampleObject(
+                      name = "leerer-name",
+                      value = GroupTagApiExamples.BAD_REQUEST_NAME_UPDATE),
+                  @ExampleObject(
+                      name = "keine-uuid",
+                      value = GroupTagApiExamples.BAD_REQUEST_ID_UPDATE)
+                })),
     @ApiResponse(
         responseCode = "401",
         description = DESCRIPTION_401,
@@ -231,7 +242,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN))),
+                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN_UPDATE))),
     @ApiResponse(
         responseCode = "404",
         description = DESCRIPTION_404,
@@ -239,7 +250,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND))),
+                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND_UPDATE))),
     @ApiResponse(
         responseCode = "409",
         description = DESCRIPTION_LOCK,
@@ -247,7 +258,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.CONFLICT_LOCK)))
+                examples = @ExampleObject(value = GroupTagApiExamples.CONFLICT_LOCK_UPDATE)))
   })
   @PutMapping("/{id}")
   @RequiresPermission(TaskManagementPermissions.GROUP_TAG_ADMIN)
@@ -283,6 +294,14 @@ public class GroupTagController {
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Verbund-Tag erfolgreich deaktiviert."),
     @ApiResponse(
+        responseCode = "400",
+        description = DESCRIPTION_400_ID,
+        content =
+            @Content(
+                mediaType = "application/json",
+                schema = @Schema(implementation = ApiError.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_ID_DEACTIVATE))),
+    @ApiResponse(
         responseCode = "401",
         description = DESCRIPTION_401,
         content =
@@ -297,7 +316,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN))),
+                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN_DEACTIVATE))),
     @ApiResponse(
         responseCode = "404",
         description = DESCRIPTION_404,
@@ -305,7 +324,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND))),
+                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND_DEACTIVATE))),
     @ApiResponse(
         responseCode = "409",
         description = DESCRIPTION_LOCK,
@@ -313,7 +332,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.CONFLICT_LOCK)))
+                examples = @ExampleObject(value = GroupTagApiExamples.CONFLICT_LOCK_DEACTIVATE)))
   })
   @PostMapping("/{id}/deactivate")
   @RequiresPermission(TaskManagementPermissions.GROUP_TAG_ADMIN)
@@ -338,6 +357,14 @@ public class GroupTagController {
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Verbund-Tag erfolgreich aktiviert."),
     @ApiResponse(
+        responseCode = "400",
+        description = DESCRIPTION_400_ID,
+        content =
+            @Content(
+                mediaType = "application/json",
+                schema = @Schema(implementation = ApiError.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_ID_ACTIVATE))),
+    @ApiResponse(
         responseCode = "401",
         description = DESCRIPTION_401,
         content =
@@ -352,7 +379,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN))),
+                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN_ACTIVATE))),
     @ApiResponse(
         responseCode = "404",
         description = DESCRIPTION_404,
@@ -360,7 +387,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND))),
+                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND_ACTIVATE))),
     @ApiResponse(
         responseCode = "409",
         description = DESCRIPTION_LOCK,
@@ -368,7 +395,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.CONFLICT_LOCK)))
+                examples = @ExampleObject(value = GroupTagApiExamples.CONFLICT_LOCK_ACTIVATE)))
   })
   @PostMapping("/{id}/activate")
   @RequiresPermission(TaskManagementPermissions.GROUP_TAG_ADMIN)
@@ -395,6 +422,14 @@ public class GroupTagController {
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Verbund-Tag erfolgreich geloescht."),
     @ApiResponse(
+        responseCode = "400",
+        description = DESCRIPTION_400_ID,
+        content =
+            @Content(
+                mediaType = "application/json",
+                schema = @Schema(implementation = ApiError.class),
+                examples = @ExampleObject(value = GroupTagApiExamples.BAD_REQUEST_ID_DELETE))),
+    @ApiResponse(
         responseCode = "401",
         description = DESCRIPTION_401,
         content =
@@ -409,7 +444,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN))),
+                examples = @ExampleObject(value = GroupTagApiExamples.FORBIDDEN_DELETE))),
     @ApiResponse(
         responseCode = "404",
         description = DESCRIPTION_404,
@@ -417,7 +452,7 @@ public class GroupTagController {
             @Content(
                 mediaType = "application/json",
                 schema = @Schema(implementation = ApiError.class),
-                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND))),
+                examples = @ExampleObject(value = GroupTagApiExamples.NOT_FOUND_DELETE))),
     @ApiResponse(
         responseCode = "409",
         description =
@@ -431,7 +466,9 @@ public class GroupTagController {
                   @ExampleObject(
                       name = "noch-referenziert",
                       value = GroupTagApiExamples.CONFLICT_REFERENCED),
-                  @ExampleObject(name = "sperrkonflikt", value = GroupTagApiExamples.CONFLICT_LOCK)
+                  @ExampleObject(
+                      name = "sperrkonflikt",
+                      value = GroupTagApiExamples.CONFLICT_LOCK_DELETE)
                 }))
   })
   @DeleteMapping("/{id}")
