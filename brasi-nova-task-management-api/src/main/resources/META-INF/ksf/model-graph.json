@@ -677,6 +677,17 @@
           "dtoProjections": []
         },
         {
+          "name": "firmRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "FIRMA_REF",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
           "name": "status",
           "javaType": "de.brasi.nova.taskmanagement.entity.enums.EventReceiptStatus",
           "source": "PERSISTED",
@@ -715,6 +726,303 @@
         {
           "schema": "INFO",
           "dtoName": "TaskEventReceiptInfoModel"
+        }
+      ]
+    },
+    {
+      "id": "de.brasi.nova.taskmanagement.entity.TaskFirmProvider",
+      "kind": "ENTITY",
+      "name": "TaskFirmProvider",
+      "packageName": "de.brasi.nova.taskmanagement.entity",
+      "domain": null,
+      "label": null,
+      "category": null,
+      "table": { "schema": "", "name": "TASK_FIRMA_DIENSTLEISTER" },
+      "tenantCapable": true,
+      "scaffoldEligible": true,
+      "associationCandidate": false,
+      "properties": [
+        {
+          "name": "firmRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "FIRMA_REF",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "providerRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "DIENSTLEISTER_REF",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "startsAt",
+          "javaType": "java.time.LocalDateTime",
+          "source": "PERSISTED",
+          "columnName": "BEGINN",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "endsAt",
+          "javaType": "java.time.LocalDateTime",
+          "source": "PERSISTED",
+          "columnName": "ENDE",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        }
+      ],
+      "dtoSchemas": [
+        {
+          "schema": "CREATE",
+          "dtoName": "TaskFirmProviderCreateModel"
+        },
+        {
+          "schema": "UPDATE",
+          "dtoName": "TaskFirmProviderUpdateModel"
+        },
+        {
+          "schema": "MODEL",
+          "dtoName": "TaskFirmProviderModel"
+        },
+        {
+          "schema": "INFO",
+          "dtoName": "TaskFirmProviderInfoModel"
+        }
+      ]
+    },
+    {
+      "id": "de.brasi.nova.taskmanagement.entity.TaskFirmRelation",
+      "kind": "ENTITY",
+      "name": "TaskFirmRelation",
+      "packageName": "de.brasi.nova.taskmanagement.entity",
+      "domain": null,
+      "label": null,
+      "category": null,
+      "table": { "schema": "", "name": "TASK_VERBUND_FIRMA" },
+      "tenantCapable": true,
+      "scaffoldEligible": true,
+      "associationCandidate": false,
+      "properties": [
+        {
+          "name": "firmRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "FIRMA_REF",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "sourceVersion",
+          "javaType": "java.lang.Integer",
+          "source": "PERSISTED",
+          "columnName": "QUELL_VERSION",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "firmStatus",
+          "javaType": "java.lang.String",
+          "source": "PERSISTED",
+          "columnName": "FIRMA_STATUS",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "providerRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "DIENSTLEISTER_REF",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "fetchedAt",
+          "javaType": "java.time.LocalDateTime",
+          "source": "PERSISTED",
+          "columnName": "ABGERUFEN_AM",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        }
+      ],
+      "dtoSchemas": [
+        {
+          "schema": "CREATE",
+          "dtoName": "TaskFirmRelationCreateModel"
+        },
+        {
+          "schema": "UPDATE",
+          "dtoName": "TaskFirmRelationUpdateModel"
+        },
+        {
+          "schema": "MODEL",
+          "dtoName": "TaskFirmRelationModel"
+        },
+        {
+          "schema": "INFO",
+          "dtoName": "TaskFirmRelationInfoModel"
+        }
+      ]
+    },
+    {
+      "id": "de.brasi.nova.taskmanagement.entity.TaskGroupEdge",
+      "kind": "ENTITY",
+      "name": "TaskGroupEdge",
+      "packageName": "de.brasi.nova.taskmanagement.entity",
+      "domain": null,
+      "label": null,
+      "category": null,
+      "table": { "schema": "", "name": "TASK_KONZERN_KANTE" },
+      "tenantCapable": true,
+      "scaffoldEligible": true,
+      "associationCandidate": false,
+      "properties": [
+        {
+          "name": "edgeRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "KANTE_REF",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "parentRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "MUTTER_REF",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "childRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "TOCHTER_REF",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "associationTypeRef",
+          "javaType": "java.util.UUID",
+          "source": "PERSISTED",
+          "columnName": "VERBUNDART_REF",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "edgeStatus",
+          "javaType": "java.lang.String",
+          "source": "PERSISTED",
+          "columnName": "KANTEN_STATUS",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "validFrom",
+          "javaType": "java.time.LocalDate",
+          "source": "PERSISTED",
+          "columnName": "GUELTIG_AB",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "validTo",
+          "javaType": "java.time.LocalDate",
+          "source": "PERSISTED",
+          "columnName": "GUELTIG_BIS",
+          "nullable": true,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "sourceVersion",
+          "javaType": "java.lang.Integer",
+          "source": "PERSISTED",
+          "columnName": "QUELL_VERSION",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
+          "name": "fetchedAt",
+          "javaType": "java.time.LocalDateTime",
+          "source": "PERSISTED",
+          "columnName": "ABGERUFEN_AM",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        }
+      ],
+      "dtoSchemas": [
+        {
+          "schema": "CREATE",
+          "dtoName": "TaskGroupEdgeCreateModel"
+        },
+        {
+          "schema": "UPDATE",
+          "dtoName": "TaskGroupEdgeUpdateModel"
+        },
+        {
+          "schema": "MODEL",
+          "dtoName": "TaskGroupEdgeModel"
+        },
+        {
+          "schema": "INFO",
+          "dtoName": "TaskGroupEdgeInfoModel"
         }
       ]
     },

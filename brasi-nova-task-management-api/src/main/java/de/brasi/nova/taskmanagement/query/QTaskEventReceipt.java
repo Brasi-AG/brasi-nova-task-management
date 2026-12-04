@@ -23,6 +23,7 @@ public final class QTaskEventReceipt extends QNovaEntity {
     public final UUIDProperty eventId = NovaPropertyFactory.createUUID("eventId");
     public final UUIDProperty divisionRef = NovaPropertyFactory.createUUID("divisionRef");
     public final StringProperty errorMessage = NovaPropertyFactory.createString("errorMessage");
+    public final UUIDProperty firmRef = NovaPropertyFactory.createUUID("firmRef");
     public final EnumProperty<EventReceiptStatus> status = NovaPropertyFactory.createEnum("status");
 
 
