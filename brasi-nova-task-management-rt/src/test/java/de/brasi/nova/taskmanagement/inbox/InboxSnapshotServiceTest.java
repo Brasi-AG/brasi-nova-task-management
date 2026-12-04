@@ -100,6 +100,7 @@ class InboxSnapshotServiceTest {
     auditTimeConverter = new AuditTimeConverter("Europe/Berlin");
     inboxGenerationService = mock(InboxGenerationService.class);
     tagVisibilityPolicy = mock(TagVisibilityPolicy.class);
+    when(tagVisibilityPolicy.scoped()).thenReturn(tagVisibilityPolicy);
 
     service =
         new InboxSnapshotService(

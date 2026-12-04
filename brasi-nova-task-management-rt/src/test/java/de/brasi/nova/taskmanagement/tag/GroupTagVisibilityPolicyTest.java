@@ -3,15 +3,19 @@ package de.brasi.nova.taskmanagement.tag;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import de.brasi.nova.taskmanagement.firmrelation.CorporateGroupGraph;
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -50,6 +54,12 @@ class GroupTagVisibilityPolicyTest {
   private static final UUID VIEWER_UUID = UUID.fromString("00000000-0000-0000-0000-000000000030");
   private static final UUID TOP_A = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
   private static final UUID TOP_B = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
+  private static final long FOREIGN_ID = 50L;
+  private static final UUID FOREIGN_UUID = UUID.fromString("00000000-0000-0000-0000-000000000050");
+  private static final UUID EDGE_OWNER_FIRM =
+      UUID.fromString("00000000-0000-0000-0000-0000000000e1");
+  private static final UUID EDGE_OWNER_VIEWER =
+      UUID.fromString("00000000-0000-0000-0000-0000000000e2");
 
   @Mock private FirmRelationReadService readService;
   @Mock private FirmReadRepository firms;
@@ -165,5 +175,117 @@ class GroupTagVisibilityPolicyTest {
     assertThat(policy.ownerFor(FIRM_ID)).isEmpty();
     assertThat(policy.isSelectable(TagVisibilityPolicy.GLOBAL_OWNER, FIRM_ID)).isTrue();
     verifyNoInteractions(readService);
+  }
+
+  @Test
+  @DisplayName("scoped(): Graph und Firmen-UUIDs je Aufruf nur einmal gelesen, Ergebnis wie sonst")
+  void scopedReadsGraphAndFirmRefsOnce() {
+    when(readService.graph()).thenReturn(CorporateGroupGraph.of(ownerGraph()));
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    final TagVisibilityPolicy scoped = policy.scoped();
+
+    assertThat(scoped.isSelectable(OWNER_ID, FIRM_ID)).isTrue();
+    assertThat(scoped.isSelectable(OWNER_ID, FIRM_ID)).isTrue();
+    assertThat(scoped.isSelectable(OWNER_ID, VIEWER_ID)).isTrue();
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, FIRM_ID)).isTrue();
+    assertThat(scoped.isSelectable(FOREIGN_ID, FIRM_ID)).isFalse();
+    assertThat(scoped.isAssignmentVisible(FOREIGN_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+
+    verify(readService, times(1)).graph();
+    verify(readService, never()).shareTopParent(any(), any(), any());
+    verify(firms, times(1)).findUuidByTenantId(OWNER_ID);
+    verify(firms, times(1)).findUuidByTenantId(FIRM_ID);
+    verify(firms, times(1)).findUuidByTenantId(VIEWER_ID);
+    verify(firms, times(1)).findUuidByTenantId(FOREIGN_ID);
+  }
+
+  @Test
+  @DisplayName("scoped(): kein Cache ueber den Aufruf hinaus, jede Regel liest den Graphen neu")
+  void scopedInstancesDoNotShareTheGraph() {
+    when(readService.graph()).thenReturn(CorporateGroupGraph.of(ownerGraph()));
+
+    assertThat(policy.scoped().isSelectable(OWNER_ID, FIRM_ID)).isTrue();
+    assertThat(policy.scoped().isSelectable(OWNER_ID, FIRM_ID)).isTrue();
+
+    verify(readService, times(2)).graph();
+  }
+
+  @Test
+  @DisplayName("scoped(): globale Eigentuemer ohne Abfrage, der Graph wird nicht gelesen")
+  void scopedGlobalOwnerWithoutLookup() {
+    final TagVisibilityPolicy scoped = policy.scoped();
+    final long global = TagVisibilityPolicy.GLOBAL_OWNER;
+
+    assertThat(scoped.isSelectable(global, FIRM_ID)).isTrue();
+    assertThat(scoped.isAssignmentVisible(global, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    verifyNoInteractions(readService, firms, readServiceProvider);
+  }
+
+  @Test
+  @DisplayName("scoped(): unbekannte Firma nicht waehlbar, ohne Graph, Suche nur einmal")
+  void scopedUnknownFirmReadsNoGraph() {
+    when(firms.findUuidByTenantId(99L)).thenReturn(Optional.empty());
+    final TagVisibilityPolicy scoped = policy.scoped();
+
+    assertThat(scoped.isSelectable(OWNER_ID, 99L)).isFalse();
+    assertThat(scoped.isSelectable(OWNER_ID, 99L)).isFalse();
+
+    verify(readService, never()).graph();
+    verify(firms, times(1)).findUuidByTenantId(99L);
+  }
+
+  @Test
+  @DisplayName("scoped(): ohne Projektions-Bean fail-closed, ohne Lesen")
+  void scopedMissingReadServiceIsFailClosed() {
+    when(readServiceProvider.getIfAvailable()).thenReturn(null);
+    final TagVisibilityPolicy scoped = policy.scoped();
+
+    assertThat(scoped.isSelectable(OWNER_ID, FIRM_ID)).isFalse();
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+    assertThat(scoped.isSelectable(TagVisibilityPolicy.GLOBAL_OWNER, FIRM_ID)).isTrue();
+    verifyNoInteractions(readService);
+  }
+
+  @Test
+  @DisplayName("scoped(): ownerFor wie die Regel selbst, scoped() der Regel liefert sie selbst")
+  void scopedDelegatesOwnerFor() {
+    when(readService.topParents(FIRM_UUID, TODAY)).thenReturn(Set.of(TOP_A, TOP_B));
+    when(firms.findTenantIdByUuid(TOP_A)).thenReturn(Optional.of(42L));
+    when(firms.findTenantIdByUuid(TOP_B)).thenReturn(Optional.of(7L));
+    final TagVisibilityPolicy scoped = policy.scoped();
+
+    assertThat(scoped.ownerFor(FIRM_ID)).contains(7L);
+    assertThat(scoped.scoped()).isSameAs(scoped);
+  }
+
+  /** Eigentuemer ist oberste Mutter von FIRM und VIEWER; FOREIGN steht ausserhalb. */
+  private static List<CorporateGroupGraph.Edge> ownerGraph() {
+    final LocalDateTime fetchedAt = LocalDateTime.of(2026, 12, 1, 0, 0);
+    return List.of(
+        new CorporateGroupGraph.Edge(
+            EDGE_OWNER_FIRM,
+            OWNER_UUID,
+            FIRM_UUID,
+            true,
+            "ACTIVE",
+            null,
+            null,
+            1,
+            fetchedAt,
+            1L,
+            11L),
+        new CorporateGroupGraph.Edge(
+            EDGE_OWNER_VIEWER,
+            OWNER_UUID,
+            VIEWER_UUID,
+            true,
+            "ACTIVE",
+            null,
+            null,
+            1,
+            fetchedAt,
+            1L,
+            12L));
   }
 }

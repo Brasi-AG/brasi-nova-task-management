@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +26,12 @@ class GroupTagAssignmentVisibilityTest {
   private static final UUID TAG_B = UUID.fromString("00000000-0000-0000-0000-00000000000b");
 
   private final TagVisibilityPolicy policy = mock(TagVisibilityPolicy.class);
+
+  @BeforeEach
+  void setUp() {
+    // Die Methode holt die Regel fuer den Aufruf; der Mock liefert sich selbst (default-Methode).
+    when(policy.scoped()).thenReturn(policy);
+  }
 
   @Test
   @DisplayName("Leere Zeilen: nichts ausgeblendet, Policy nicht gefragt")

@@ -95,10 +95,11 @@ public class TagCatalogService {
       final List<TaskTag> groupTags =
           TenantContextHolder.runAsSystem(tagRepository::findAllGroupTags);
       final LocalDate today = LocalDate.now();
+      final TagVisibilityPolicy policy = visibilityPolicy.scoped();
       for (final TaskTag groupTag : groupTags) {
         if (groupTag.getEntityState() == EntityState.ACTIVE
             && isValidOn(groupTag, today)
-            && visibilityPolicy.isSelectable(groupTag.getTenantId(), firmId)) {
+            && policy.isSelectable(groupTag.getTenantId(), firmId)) {
           tags.add(groupTag);
         }
       }

@@ -71,6 +71,7 @@ class TagCatalogServiceTest {
         new TagCatalogService(
             tagRepository, tagAssignmentQueryRepository, resolver, visibilityPolicy);
 
+    when(visibilityPolicy.scoped()).thenReturn(visibilityPolicy);
     // Mindest-Stubs fuer den Resolver
     when(resolver.resolveTagSeverity(SEVERITY_CODE_PRIMARY)).thenReturn(SEVERITY_ID_PRIMARY);
     when(resolver.resolveTagSeverity(SEVERITY_CODE_DANGER)).thenReturn(SEVERITY_ID_DANGER);

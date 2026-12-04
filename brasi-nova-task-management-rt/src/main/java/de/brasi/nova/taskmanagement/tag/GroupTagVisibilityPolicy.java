@@ -1,11 +1,14 @@
 package de.brasi.nova.taskmanagement.tag;
 
+import de.brasi.nova.taskmanagement.firmrelation.CorporateGroupGraph;
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -113,6 +116,62 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
       }
     }
     return Optional.ofNullable(owner);
+  }
+
+  @Override
+  public TagVisibilityPolicy scoped() {
+    return new ScopedPolicy();
+  }
+
+  /**
+   * Regel fuer einen Aufruf: liest den Graphen der Projektion hoechstens einmal (bei der ersten
+   * Verbund-Pruefung) und die UUID je Firma hoechstens einmal, statt je Tag oder Zuordnung neu zu
+   * lesen. Kein Cache ueber den Aufruf hinaus, nicht thread-sicher.
+   */
+  private final class ScopedPolicy implements TagVisibilityPolicy {
+
+    private final Map<Long, Optional<UUID>> refs = new HashMap<>();
+    private CorporateGroupGraph graph;
+
+    @Override
+    public boolean isSelectable(final long ownerTenantId, final long firmId) {
+      if (ownerTenantId == GLOBAL_OWNER) {
+        return true;
+      }
+      final FirmRelationReadService readService = readServiceProvider.getIfAvailable();
+      if (readService == null) {
+        return false;
+      }
+      final Optional<UUID> ownerRef = refOf(ownerTenantId);
+      final Optional<UUID> firmRef = refOf(firmId);
+      if (ownerRef.isEmpty() || firmRef.isEmpty()) {
+        return false;
+      }
+      if (graph == null) {
+        graph = readService.graph();
+      }
+      return graph.shareTopParent(ownerRef.get(), firmRef.get(), today());
+    }
+
+    @Override
+    public boolean isAssignmentVisible(
+        final long ownerTenantId, final long settingFirmId, final long viewerFirmId) {
+      return isSelectable(ownerTenantId, viewerFirmId);
+    }
+
+    @Override
+    public Optional<Long> ownerFor(final long creatingFirmId) {
+      return GroupTagVisibilityPolicy.this.ownerFor(creatingFirmId);
+    }
+
+    @Override
+    public TagVisibilityPolicy scoped() {
+      return this;
+    }
+
+    private Optional<UUID> refOf(final long firmId) {
+      return refs.computeIfAbsent(firmId, GroupTagVisibilityPolicy.this::uuidOf);
+    }
   }
 
   private Optional<UUID> uuidOf(final long firmId) {

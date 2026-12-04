@@ -87,8 +87,9 @@ public class GroupTagService {
     final long activeTenantId = requireActiveTenantId();
     final List<TaskTag> groupTags =
         TenantContextHolder.runAsSystem(tagRepository::findAllGroupTags);
+    final TagVisibilityPolicy policy = visibilityPolicy.scoped();
     return groupTags.stream()
-        .filter(tag -> visibilityPolicy.isSelectable(tag.getTenantId(), activeTenantId))
+        .filter(tag -> policy.isSelectable(tag.getTenantId(), activeTenantId))
         .map(catalogService::toModel)
         .toList();
   }

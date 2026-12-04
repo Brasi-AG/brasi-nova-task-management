@@ -75,6 +75,7 @@ class TaskDetailServiceTest {
     membershipGuard = mock(TaskMembershipGuard.class);
     sourceRegistry = mock(TaskSourceRegistry.class);
     tagVisibilityPolicy = mock(TagVisibilityPolicy.class);
+    when(tagVisibilityPolicy.scoped()).thenReturn(tagVisibilityPolicy);
 
     service =
         new TaskDetailService(

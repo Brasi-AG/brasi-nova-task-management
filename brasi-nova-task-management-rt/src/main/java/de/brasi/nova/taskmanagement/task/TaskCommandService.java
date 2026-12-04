@@ -389,10 +389,11 @@ public class TaskCommandService {
               }
               return hits;
             });
+    final TagVisibilityPolicy policy = tagVisibilityPolicy.scoped();
     final Map<UUID, Long> result = new java.util.HashMap<>();
     for (final Map.Entry<UUID, Optional<TaskTag>> hit : globalHits.entrySet()) {
       final TaskTag tag =
-          hit.getValue().orElseGet(() -> resolveSelectableGroupTag(hit.getKey(), tenantId));
+          hit.getValue().orElseGet(() -> resolveSelectableGroupTag(hit.getKey(), tenantId, policy));
       result.put(hit.getKey(), tag.getId());
     }
     return result;
@@ -405,15 +406,17 @@ public class TaskCommandService {
    *
    * @param tagUuid angeforderte Tag-UUID
    * @param tenantId aktiver Mandant
+   * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
    * @return der waehlbare Tag
    * @throws EntityValidationException (400) bei unbekanntem, inaktivem oder nicht waehlbarem Tag
    *     (bewusst dieselbe Meldung, damit fremde Verbund-Tags nicht erkennbar werden)
    */
-  private TaskTag resolveSelectableGroupTag(final UUID tagUuid, final long tenantId) {
+  private TaskTag resolveSelectableGroupTag(
+      final UUID tagUuid, final long tenantId, final TagVisibilityPolicy policy) {
     final Optional<TaskTag> found =
         TenantContextHolder.runAsSystem(
             () -> tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()));
-    if (found.isEmpty() || !tagVisibilityPolicy.isSelectable(ownerOf(found.get()), tenantId)) {
+    if (found.isEmpty() || !policy.isSelectable(ownerOf(found.get()), tenantId)) {
       throw unknownTag(tagUuid);
     }
     return found.get();
@@ -453,10 +456,14 @@ public class TaskCommandService {
    * @param current bestehende aktive Zuordnung
    * @param tenantId aktiver Mandant (= Mandant der Aufgabe)
    * @param tagById Ablage der nachgelesenen Tags je Tag-ID (fuer die Verlaufsnamen)
+   * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
    * @return {@code true}, wenn die Zuordnung zur aenderbaren Ist-Menge gehoert
    */
   private boolean isChangeableByTenant(
-      final TaskTagAssignment current, final long tenantId, final Map<Long, TaskTag> tagById) {
+      final TaskTagAssignment current,
+      final long tenantId,
+      final Map<Long, TaskTag> tagById,
+      final TagVisibilityPolicy policy) {
     final Long settingFirm = current.getSettingFirmId();
     final long settingFirmId = settingFirm != null ? settingFirm : tenantId;
     if (settingFirmId != tenantId) {
@@ -468,7 +475,7 @@ public class TaskCommandService {
     tag.ifPresent(t -> tagById.put(current.getTagId(), t));
     final long owner =
         tag.map(TaskCommandService::ownerOf).orElse(TagVisibilityPolicy.GLOBAL_OWNER);
-    return tagVisibilityPolicy.isAssignmentVisible(owner, settingFirmId, tenantId);
+    return policy.isAssignmentVisible(owner, settingFirmId, tenantId);
   }
 
   /**
@@ -485,6 +492,7 @@ public class TaskCommandService {
    * @param tenantId aktiver Mandant
    * @param changeableTagIds Tag-IDs der aenderbaren Zuordnungen
    * @param untouchableTagIds Tag-IDs der unangetasteten Zuordnungen
+   * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
    * @return der aufgeloeste Tag
    * @throws EntityValidationException (400) bei unbekanntem, inaktivem neuem oder nicht waehlbarem
    *     Tag
@@ -493,7 +501,8 @@ public class TaskCommandService {
       final UUID tagUuid,
       final long tenantId,
       final Set<Long> changeableTagIds,
-      final Set<Long> untouchableTagIds) {
+      final Set<Long> untouchableTagIds,
+      final TagVisibilityPolicy policy) {
     final Optional<TaskTag> active =
         TenantContextHolder.runAsSystem(
             () -> tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()));
@@ -509,7 +518,7 @@ public class TaskCommandService {
     if (changeableTagIds.contains(tagId) || untouchableTagIds.contains(tagId)) {
       return found.get();
     }
-    if (active.isEmpty() || !tagVisibilityPolicy.isSelectable(ownerOf(found.get()), tenantId)) {
+    if (active.isEmpty() || !policy.isSelectable(ownerOf(found.get()), tenantId)) {
       throw unknownTag(tagUuid);
     }
     return found.get();
@@ -793,8 +802,10 @@ public class TaskCommandService {
       final Map<Long, TaskTag> currentTagById = new java.util.HashMap<>();
       final Set<Long> untouchableTagIds = new HashSet<>();
       final Map<Long, TaskTagAssignment> currentByTagId = new java.util.HashMap<>();
+      // Verbund-Graph je Anfrage hoechstens einmal lesen, nicht je Pruefung.
+      final TagVisibilityPolicy scopedPolicy = tagVisibilityPolicy.scoped();
       for (final TaskTagAssignment current : currentAssignments) {
-        if (isChangeableByTenant(current, tenantId, currentTagById)) {
+        if (isChangeableByTenant(current, tenantId, currentTagById, scopedPolicy)) {
           currentByTagId.put(current.getTagId(), current);
         } else {
           untouchableTagIds.add(current.getTagId());
@@ -846,7 +857,11 @@ public class TaskCommandService {
             hit.getValue().isPresent()
                 ? hit.getValue().get()
                 : resolveDesiredGroupTag(
-                    hit.getKey(), tenantId, currentByTagId.keySet(), untouchableTagIds);
+                    hit.getKey(),
+                    tenantId,
+                    currentByTagId.keySet(),
+                    untouchableTagIds,
+                    scopedPolicy);
         if (untouchableTagIds.contains(found.getId())) {
           continue;
         }

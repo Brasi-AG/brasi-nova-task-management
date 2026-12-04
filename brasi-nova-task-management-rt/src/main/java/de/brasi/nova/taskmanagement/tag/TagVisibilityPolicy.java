@@ -49,4 +49,17 @@ public interface TagVisibilityPolicy {
    *     Verbund-Projektion nicht verfuegbar ist
    */
   Optional<Long> ownerFor(long creatingFirmId);
+
+  /**
+   * Sichtbarkeitsregel fuer EINEN Aufruf (Liste, Anfrage): sie darf die Verbund-Projektion
+   * hoechstens einmal lesen und fuer alle Pruefungen des Aufrufs wiederverwenden. Kein Cache ueber
+   * den Aufruf hinaus; die Instanz ist nicht thread-sicher und wird nicht aufbewahrt.
+   *
+   * <p>Die Standardumsetzung liefert die Regel selbst (ohne Wiederverwendung).
+   *
+   * @return Regel mit gleicher Bedeutung, begrenzt auf den laufenden Aufruf
+   */
+  default TagVisibilityPolicy scoped() {
+    return this;
+  }
 }

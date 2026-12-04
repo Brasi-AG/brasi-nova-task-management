@@ -37,9 +37,10 @@ public final class GroupTagAssignmentVisibility {
     if (rows == null || rows.isEmpty()) {
       return Map.of();
     }
+    final TagVisibilityPolicy scoped = policy.scoped();
     final Map<Long, Set<UUID>> hidden = new HashMap<>();
     for (final GroupTagAssignmentRow row : rows) {
-      if (!isVisible(row, policy, viewerFirmId)) {
+      if (!isVisible(row, scoped, viewerFirmId)) {
         hidden.computeIfAbsent(row.taskId(), id -> new HashSet<>()).add(row.tagUuid());
       }
     }

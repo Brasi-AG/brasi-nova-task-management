@@ -144,6 +144,7 @@ class TaskCommandServiceTest {
             mentionRecipientService,
             tagVisibilityPolicy);
 
+    when(tagVisibilityPolicy.scoped()).thenReturn(tagVisibilityPolicy);
     // Verbund-Tags (Intake #153, Thema 4): globale Tags sind wie in der echten Policy immer
     // waehlbar und sichtbar; Verbund-Eigentuemer stubbt der jeweilige Test.
     when(tagVisibilityPolicy.isSelectable(eq(TagVisibilityPolicy.GLOBAL_OWNER), anyLong()))

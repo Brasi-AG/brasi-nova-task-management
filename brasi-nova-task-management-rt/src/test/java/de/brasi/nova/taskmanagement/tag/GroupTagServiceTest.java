@@ -79,6 +79,7 @@ class GroupTagServiceTest {
             permission,
             firmRepository);
 
+    when(visibilityPolicy.scoped()).thenReturn(visibilityPolicy);
     when(visibilityPolicy.ownerFor(ACTIVE_FIRM_ID)).thenReturn(Optional.of(OWNER_ID));
     when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(true);
     when(visibilityPolicy.isSelectable(FOREIGN_OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(false);
