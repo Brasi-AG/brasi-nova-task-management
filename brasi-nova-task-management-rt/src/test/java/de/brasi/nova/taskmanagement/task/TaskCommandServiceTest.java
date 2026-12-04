@@ -40,6 +40,7 @@ import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.resolver.DictionaryResolverException;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.TaskCreateInput;
 import de.brasi.nova.taskmanagement.task.model.TaskPatchInput;
 import de.brasi.nova.taskmanagement.task.model.TaskSourceInput;
@@ -115,6 +116,7 @@ class TaskCommandServiceTest {
   @Mock private TaskMembershipGuard membershipGuard;
   @Mock private TaskSourceRegistry sourceRegistry;
   @Mock private MentionRecipientService mentionRecipientService;
+  @Mock private TagVisibilityPolicy tagVisibilityPolicy;
 
   private TaskCommandService service;
 
@@ -139,7 +141,16 @@ class TaskCommandServiceTest {
             membershipGuard,
             sourceRegistry,
             new NotificationMuteFilter(userStateQueryRepository),
-            mentionRecipientService);
+            mentionRecipientService,
+            tagVisibilityPolicy);
+
+    // Verbund-Tags (Intake #153, Thema 4): globale Tags sind wie in der echten Policy immer
+    // waehlbar und sichtbar; Verbund-Eigentuemer stubbt der jeweilige Test.
+    when(tagVisibilityPolicy.isSelectable(eq(TagVisibilityPolicy.GLOBAL_OWNER), anyLong()))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            eq(TagVisibilityPolicy.GLOBAL_OWNER), anyLong(), anyLong()))
+        .thenReturn(true);
 
     // CurrentActor: Mandant + Benutzer
     final TenantInfo tenant = new TenantInfo(TENANT_UUID, TENANT_ID);
@@ -2791,6 +2802,280 @@ class TaskCommandServiceTest {
             List.of(
                 participantRow(UUID.randomUUID(), true, false, true, null),
                 participantRow(USER_REF, false, true, true, null)));
+  }
+
+  // ---- Verbund-Tags: Zuordnung (Intake #153, Thema 4, Bauabschnitt B1) -------------------------
+
+  /** Eigentuemer der Verbund-Tags in den folgenden Tests (oberste Mutter, PROD_FIRMA.ID). */
+  private static final long GROUP_OWNER = 77L;
+
+  /** Fremde setzende Firma (nicht der aktive Mandant). */
+  private static final long OTHER_FIRM = 999L;
+
+  @Test
+  @DisplayName(
+      "create_verbund_tag_sichtbar_wird_zugeordnet: globale Aufloesung leer, Verbund-Fallback"
+          + " waehlbar -> Zuordnung mit SETZENDE_FIRMA_ID = aktiver Mandant")
+  void create_verbund_tag_sichtbar_wird_zugeordnet() {
+    final Long taskId = 4100L;
+    when(taskRepository.save(any(Task.class))).thenReturn(taskWithId(taskId, UUID.randomUUID()));
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.of(groupTag(4101L, tagUuid, "Verbund", GROUP_OWNER)));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+
+    service.create(
+        new TaskCreateInput("Titel", null, null, null, null, null, List.of(tagUuid), null, null));
+
+    final ArgumentCaptor<TaskTagAssignment> captor =
+        ArgumentCaptor.forClass(TaskTagAssignment.class);
+    verify(tagAssignmentQueryRepository).save(captor.capture());
+    assertThat(captor.getValue().getTagId()).isEqualTo(4101L);
+    assertThat(captor.getValue().getSettingFirmId()).isEqualTo(TENANT_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "create_verbund_tag_unsichtbar_liefert_400: Verbund-Tag nicht waehlbar -> wie unbekannte"
+          + " UUID (400), keine Anlage")
+  void create_verbund_tag_unsichtbar_liefert_400() {
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.of(groupTag(4102L, tagUuid, "Fremd", GROUP_OWNER)));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(false);
+
+    assertThatThrownBy(
+            () ->
+                service.create(
+                    new TaskCreateInput(
+                        "Titel", null, null, null, null, null, List.of(tagUuid), null, null)))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @Test
+  @DisplayName(
+      "patch_verbund_tag_sichtbar_wird_neu_zugeordnet: Verbund-Fallback waehlbar -> neue"
+          + " Zuordnung mit SETZENDE_FIRMA_ID = aktiver Mandant")
+  void patch_verbund_tag_sichtbar_wird_neu_zugeordnet() {
+    final Long taskId = 4200L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.of(groupTag(4201L, tagUuid, "Verbund", GROUP_OWNER)));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+
+    service.patch(task.getUuid(), tagPatch(Set.of(tagUuid)));
+
+    final ArgumentCaptor<TaskTagAssignment> captor =
+        ArgumentCaptor.forClass(TaskTagAssignment.class);
+    verify(tagAssignmentQueryRepository).save(captor.capture());
+    assertThat(captor.getValue().getTagId()).isEqualTo(4201L);
+    assertThat(captor.getValue().getSettingFirmId()).isEqualTo(TENANT_ID);
+    verify(historyService)
+        .record(eq(taskId), eq(TENANT_ID), any(), eq("Tag hinzugefuegt"), eq("Verbund"));
+  }
+
+  @Test
+  @DisplayName(
+      "patch_verbund_tag_unsichtbar_liefert_400: nicht waehlbarer Verbund-Tag -> gleicher Fehler"
+          + " wie unbekannte UUID, keine Mutation")
+  void patch_verbund_tag_unsichtbar_liefert_400() {
+    final Long taskId = 4210L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.of(groupTag(4211L, tagUuid, "Fremd", GROUP_OWNER)));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(false);
+
+    assertThatThrownBy(() -> service.patch(task.getUuid(), tagPatch(Set.of(tagUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_deaktivierter_verbund_tag_neu_liefert_400: Verbund-Tag nicht aktiv und noch nicht"
+          + " zugeordnet -> 400")
+  void patch_deaktivierter_verbund_tag_neu_liefert_400() {
+    final Long taskId = 4220L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.empty());
+    when(tagRepository.findAnyByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.of(groupTag(4221L, tagUuid, "Alt", GROUP_OWNER)));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+
+    assertThatThrownBy(() -> service.patch(task.getUuid(), tagPatch(Set.of(tagUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(tagUuid.toString());
+    verify(tagAssignmentQueryRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_deaktivierter_verbund_tag_bestehend_bleibt: bereits eigene, sichtbare Zuordnung eines"
+          + " inzwischen deaktivierten Verbund-Tags erneut senden -> kein 400, keine Aenderung")
+  void patch_deaktivierter_verbund_tag_bestehend_bleibt() {
+    final Long taskId = 4230L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID tagUuid = UUID.randomUUID();
+    final long tagId = 4231L;
+    final de.brasi.nova.taskmanagement.entity.TaskTag tag =
+        groupTag(tagId, tagUuid, "Alt", GROUP_OWNER);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(List.of(assignment(4232L, taskId, tagId, TENANT_ID)));
+    when(tagRepository.findAnyByIdAcrossOwners(tagId)).thenReturn(Optional.of(tag));
+    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, TENANT_ID, TENANT_ID))
+        .thenReturn(true);
+    when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
+        .thenReturn(Optional.empty());
+    when(tagRepository.findAnyByUuidAcrossOwners(tagUuid.toString())).thenReturn(Optional.of(tag));
+
+    service.patch(task.getUuid(), tagPatch(Set.of(tagUuid)));
+
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_reaktivierung_setzt_setzende_firma: inaktive Zuordnung einer anderen Firma wird"
+          + " reaktiviert -> SETZENDE_FIRMA_ID = aktiver Mandant")
+  void patch_reaktivierung_setzt_setzende_firma() {
+    final Long taskId = 4240L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID tagUuid = UUID.randomUUID();
+    final long tagId = 4241L;
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(tagUuid.toString()))
+        .thenReturn(Optional.of(tagWithId(tagId, tagUuid, "Global")));
+    final TaskTagAssignment inactive = assignment(4242L, taskId, tagId, OTHER_FIRM);
+    inactive.setEntityState(io.keel.framework.api.model.EntityState.DEACTIVE);
+    when(tagAssignmentQueryRepository.findByTaskIdAndTagId(taskId, tagId))
+        .thenReturn(Optional.of(inactive));
+
+    service.patch(task.getUuid(), tagPatch(Set.of(tagUuid)));
+
+    verify(tagAssignmentQueryRepository).save(inactive);
+    assertThat(inactive.getEntityState()).isEqualTo(io.keel.framework.api.model.EntityState.ACTIVE);
+    assertThat(inactive.getSettingFirmId()).isEqualTo(TENANT_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "patch_put_set_entfernt_nur_eigene_zuordnungen: fremd gesetzte und unsichtbare Zuordnungen"
+          + " bleiben stehen, nur die eigene sichtbare wird entfernt")
+  void patch_put_set_entfernt_nur_eigene_zuordnungen() {
+    final Long taskId = 4250L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final TaskTagAssignment own = assignment(4251L, taskId, 4261L, TENANT_ID);
+    final TaskTagAssignment foreign = assignment(4252L, taskId, 4262L, OTHER_FIRM);
+    final TaskTagAssignment invisible = assignment(4253L, taskId, 4263L, TENANT_ID);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(List.of(own, foreign, invisible));
+    when(tagRepository.findAnyByIdAcrossOwners(4261L))
+        .thenReturn(Optional.of(groupTag(4261L, UUID.randomUUID(), "Eigen", GROUP_OWNER)));
+    when(tagRepository.findAnyByIdAcrossOwners(4263L))
+        .thenReturn(Optional.of(groupTag(4263L, UUID.randomUUID(), "Unsichtbar", 88L)));
+    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, TENANT_ID, TENANT_ID))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+
+    service.patch(task.getUuid(), tagPatch(Set.of()));
+
+    verify(tagAssignmentQueryRepository).deactivateAllByIds(List.of(4251L));
+    verify(historyService)
+        .record(eq(taskId), eq(TENANT_ID), any(), eq("Tag entfernt"), eq("Eigen"));
+    verify(historyService, times(1))
+        .record(anyLong(), anyLong(), any(), eq("Tag entfernt"), any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_put_set_fremde_und_unsichtbare_uuid_ist_noop: UUIDs fremd gesetzter bzw."
+          + " unsichtbarer Zuordnungen in der Wunschmenge -> kein 400, keine Aenderung")
+  void patch_put_set_fremde_und_unsichtbare_uuid_ist_noop() {
+    final Long taskId = 4270L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID foreignUuid = UUID.randomUUID();
+    final UUID invisibleUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.entity.TaskTag foreignTag =
+        tagWithId(4281L, foreignUuid, "Fremd gesetzt");
+    final de.brasi.nova.taskmanagement.entity.TaskTag invisibleTag =
+        groupTag(4282L, invisibleUuid, "Unsichtbar", 88L);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                assignment(4271L, taskId, 4281L, OTHER_FIRM),
+                assignment(4272L, taskId, 4282L, TENANT_ID)));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
+        .thenReturn(List.of(foreignUuid.toString()));
+    when(tagRepository.findByUuid(foreignUuid.toString())).thenReturn(Optional.of(foreignTag));
+    when(tagRepository.findAnyByIdAcrossOwners(4282L)).thenReturn(Optional.of(invisibleTag));
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+    when(tagRepository.findActiveByUuid(invisibleUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(invisibleUuid.toString()))
+        .thenReturn(Optional.of(invisibleTag));
+    when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
+    when(tagRepository.findAnyByUuidAcrossOwners(invisibleUuid.toString()))
+        .thenReturn(Optional.of(invisibleTag));
+
+    service.patch(task.getUuid(), tagPatch(Set.of(foreignUuid, invisibleUuid)));
+
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  /** Baut einen Patch, der nur die Tag-Wunschmenge setzt (PUT-Set). */
+  private static TaskPatchInput tagPatch(final Set<UUID> tagUuids) {
+    return new TaskPatchInput(
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.of(tagUuids),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        List.of(),
+        List.of());
+  }
+
+  /** Baut einen Verbund-Tag mit Eigentuemer ({@code TENANT_ID} des Tags). */
+  private static de.brasi.nova.taskmanagement.entity.TaskTag groupTag(
+      final Long id, final UUID uuid, final String entryValue, final long owner) {
+    final de.brasi.nova.taskmanagement.entity.TaskTag tag = tagWithId(id, uuid, entryValue);
+    tag.setTenantId(owner);
+    return tag;
+  }
+
+  /** Baut ein aktives TaskTagAssignment mit setzender Firma. */
+  private static TaskTagAssignment assignment(
+      final Long id, final Long taskId, final Long tagId, final long settingFirmId) {
+    final TaskTagAssignment a = assignment(id, taskId, tagId);
+    a.setSettingFirmId(settingFirmId);
+    return a;
   }
 
   /** Baut einen TaskTag mit interner Id, UUID und Bezeichnung ({@code entryValue}). */

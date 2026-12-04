@@ -30,6 +30,7 @@ import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.resolver.DictionaryResolverException;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.TaskCreateInput;
 import de.brasi.nova.taskmanagement.task.model.TaskPatchInput;
 import io.keel.framework.api.exception.EntityNotFoundException;
@@ -90,6 +91,7 @@ public class TaskCommandService {
   private final TaskSourceRegistry sourceRegistry;
   private final NotificationMuteFilter muteFilter;
   private final MentionRecipientService mentionRecipientService;
+  private final TagVisibilityPolicy tagVisibilityPolicy;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public TaskCommandService(
@@ -110,7 +112,8 @@ public class TaskCommandService {
       final TaskMembershipGuard membershipGuard,
       final TaskSourceRegistry sourceRegistry,
       final NotificationMuteFilter muteFilter,
-      final MentionRecipientService mentionRecipientService) {
+      final MentionRecipientService mentionRecipientService,
+      final TagVisibilityPolicy tagVisibilityPolicy) {
     this.taskRepository = taskRepository;
     this.participantRepository = participantRepository;
     this.participantQueryRepository = participantQueryRepository;
@@ -129,6 +132,7 @@ public class TaskCommandService {
     this.sourceRegistry = sourceRegistry;
     this.muteFilter = muteFilter;
     this.mentionRecipientService = mentionRecipientService;
+    this.tagVisibilityPolicy = tagVisibilityPolicy;
   }
 
   /**
@@ -214,7 +218,7 @@ public class TaskCommandService {
     // dem Task-Insert -> ein ungueltiger Tag (auch zusammen mit gueltigen Assignees) verhindert
     // jede
     // Anlage (fail-fast; die Transaktion wuerde sonst ohnehin zurueckrollen).
-    final Map<UUID, Long> tagUuidToId = resolveInitialTags(input.tagIds());
+    final Map<UUID, Long> tagUuidToId = resolveInitialTags(input.tagIds(), tenantId);
 
     // Aufgabe anlegen
     final Task task = new Task();
@@ -360,30 +364,171 @@ public class TaskCommandService {
    * inaktive/abgelaufene Tags fuehren zu {@link EntityValidationException} (400), BEVOR irgendetwas
    * angelegt wird. Leere Eingabe -&gt; leere Map (kein DB-Zugriff; {@code IN ()} vermeiden).
    *
+   * <p>Verbund-Tags (Intake #153, Thema 4): nur fuer UUIDs, die der globale Katalog nicht kennt,
+   * folgt ein Fallback ueber alle Eigentuemer ({@link #resolveSelectableGroupTag}). Nicht waehlbare
+   * Verbund-Tags behandelt die Methode wie unbekannte UUIDs (gleicher 400).
+   *
    * @param tagIds die bereits laengen-/null-validierten, angeforderten Tag-UUIDs (ggf. mit
    *     Duplikaten)
+   * @param tenantId aktiver Mandant (Mandant der neuen Aufgabe)
    * @return Zuordnung UUID -&gt; interne Tag-ID
    */
-  private Map<UUID, Long> resolveInitialTags(final List<UUID> tagIds) {
+  private Map<UUID, Long> resolveInitialTags(final List<UUID> tagIds, final long tenantId) {
     if (tagIds.isEmpty()) {
       return Map.of();
     }
     // Duplikate vor der Aufloesung entfernen (keine redundanten findActiveByUuid-Aufrufe).
     final Set<UUID> distinctTagIds = new LinkedHashSet<>(tagIds);
-    return TenantContextHolder.runWithTenant(
-        TenantInfo.global(),
-        () -> {
-          final Map<UUID, Long> result = new java.util.HashMap<>();
-          for (final UUID tagUuid : distinctTagIds) {
-            final Optional<TaskTag> found = tagRepository.findActiveByUuid(tagUuid.toString());
-            if (found.isEmpty()) {
-              throw new EntityValidationException(
-                  "Unbekannte oder inaktive Tag-UUID: '" + tagUuid + "'.");
-            }
-            result.put(tagUuid, found.get().getId());
-          }
-          return result;
-        });
+    final Map<UUID, Optional<TaskTag>> globalHits =
+        TenantContextHolder.runWithTenant(
+            TenantInfo.global(),
+            () -> {
+              final Map<UUID, Optional<TaskTag>> hits = new java.util.LinkedHashMap<>();
+              for (final UUID tagUuid : distinctTagIds) {
+                hits.put(tagUuid, tagRepository.findActiveByUuid(tagUuid.toString()));
+              }
+              return hits;
+            });
+    final Map<UUID, Long> result = new java.util.HashMap<>();
+    for (final Map.Entry<UUID, Optional<TaskTag>> hit : globalHits.entrySet()) {
+      final TaskTag tag =
+          hit.getValue().orElseGet(() -> resolveSelectableGroupTag(hit.getKey(), tenantId));
+      result.put(hit.getKey(), tag.getId());
+    }
+    return result;
+  }
+
+  /**
+   * Verbund-Fallback fuer eine NEU zu setzende Tag-UUID, die der globale Katalog nicht kennt
+   * (Intake #153, Thema 4): aktiver, gueltiger Tag ueber alle Eigentuemer, den der aktive Mandant
+   * waehlen darf ({@link TagVisibilityPolicy#isSelectable}).
+   *
+   * @param tagUuid angeforderte Tag-UUID
+   * @param tenantId aktiver Mandant
+   * @return der waehlbare Tag
+   * @throws EntityValidationException (400) bei unbekanntem, inaktivem oder nicht waehlbarem Tag
+   *     (bewusst dieselbe Meldung, damit fremde Verbund-Tags nicht erkennbar werden)
+   */
+  private TaskTag resolveSelectableGroupTag(final UUID tagUuid, final long tenantId) {
+    final Optional<TaskTag> found =
+        TenantContextHolder.runAsSystem(
+            () -> tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()));
+    if (found.isEmpty() || !tagVisibilityPolicy.isSelectable(ownerOf(found.get()), tenantId)) {
+      throw unknownTag(tagUuid);
+    }
+    return found.get();
+  }
+
+  /**
+   * Eigentuemer eines Tags ({@code TASK_TAG.TENANT_ID}); fehlt der Wert, gilt der Tag als global.
+   *
+   * @param tag der Tag
+   * @return Eigentuemer-ID, 0 fuer den globalen Katalog
+   */
+  private static long ownerOf(final TaskTag tag) {
+    final Long owner = tag.getTenantId();
+    return owner != null ? owner : TagVisibilityPolicy.GLOBAL_OWNER;
+  }
+
+  /**
+   * Einheitlicher Prueffehler fuer unbekannte, inaktive oder nicht waehlbare Tag-UUIDs (400).
+   *
+   * @param tagUuid betroffene Tag-UUID
+   * @return die Ausnahme
+   */
+  private static EntityValidationException unknownTag(final UUID tagUuid) {
+    return new EntityValidationException("Unbekannte oder inaktive Tag-UUID: '" + tagUuid + "'.");
+  }
+
+  /**
+   * Ob der aktive Mandant eine bestehende Tag-Zuordnung im PUT-Set aendern (behalten oder
+   * entfernen) darf (Intake #153, Thema 4): nur Zuordnungen, die er selbst gesetzt hat und die fuer
+   * ihn sichtbar sind ({@link TagVisibilityPolicy#isAssignmentVisible}). Alle anderen bleiben
+   * unangetastet.
+   *
+   * <p>Fehlt {@code SETZENDE_FIRMA_ID} (Altbestand vor der Befuellung), gilt der Mandant der
+   * Aufgabe als setzende Firma. Den Eigentuemer liest die Methode nur fuer eigene Zuordnungen
+   * ueber alle Eigentuemer nach; ist der Tag nicht auffindbar, gilt er als global.
+   *
+   * @param current bestehende aktive Zuordnung
+   * @param tenantId aktiver Mandant (= Mandant der Aufgabe)
+   * @param tagById Ablage der nachgelesenen Tags je Tag-ID (fuer die Verlaufsnamen)
+   * @return {@code true}, wenn die Zuordnung zur aenderbaren Ist-Menge gehoert
+   */
+  private boolean isChangeableByTenant(
+      final TaskTagAssignment current, final long tenantId, final Map<Long, TaskTag> tagById) {
+    final Long settingFirm = current.getSettingFirmId();
+    final long settingFirmId = settingFirm != null ? settingFirm : tenantId;
+    if (settingFirmId != tenantId) {
+      return false;
+    }
+    final Optional<TaskTag> tag =
+        TenantContextHolder.runAsSystem(
+            () -> tagRepository.findAnyByIdAcrossOwners(current.getTagId()));
+    tag.ifPresent(t -> tagById.put(current.getTagId(), t));
+    final long owner =
+        tag.map(TaskCommandService::ownerOf).orElse(TagVisibilityPolicy.GLOBAL_OWNER);
+    return tagVisibilityPolicy.isAssignmentVisible(owner, settingFirmId, tenantId);
+  }
+
+  /**
+   * Verbund-Fallback im PUT-Set fuer eine gewuenschte UUID ohne globalen Treffer (Intake #153,
+   * Thema 4).
+   *
+   * <ul>
+   *   <li>Gehoert der Tag zu einer bestehenden Zuordnung (aenderbar oder unangetastet), wird er
+   *       zurueckgegeben, auch wenn er inzwischen deaktiviert ist (Bestandsschutz wie Intake #138).
+   *   <li>Sonst muss er aktiv, gueltig und fuer den aktiven Mandanten waehlbar sein.
+   * </ul>
+   *
+   * @param tagUuid gewuenschte Tag-UUID
+   * @param tenantId aktiver Mandant
+   * @param changeableTagIds Tag-IDs der aenderbaren Zuordnungen
+   * @param untouchableTagIds Tag-IDs der unangetasteten Zuordnungen
+   * @return der aufgeloeste Tag
+   * @throws EntityValidationException (400) bei unbekanntem, inaktivem neuem oder nicht waehlbarem
+   *     Tag
+   */
+  private TaskTag resolveDesiredGroupTag(
+      final UUID tagUuid,
+      final long tenantId,
+      final Set<Long> changeableTagIds,
+      final Set<Long> untouchableTagIds) {
+    final Optional<TaskTag> active =
+        TenantContextHolder.runAsSystem(
+            () -> tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()));
+    final Optional<TaskTag> found =
+        active.isPresent()
+            ? active
+            : TenantContextHolder.runAsSystem(
+                () -> tagRepository.findAnyByUuidAcrossOwners(tagUuid.toString()));
+    if (found.isEmpty()) {
+      throw unknownTag(tagUuid);
+    }
+    final Long tagId = found.get().getId();
+    if (changeableTagIds.contains(tagId) || untouchableTagIds.contains(tagId)) {
+      return found.get();
+    }
+    if (active.isEmpty() || !tagVisibilityPolicy.isSelectable(ownerOf(found.get()), tenantId)) {
+      throw unknownTag(tagUuid);
+    }
+    return found.get();
+  }
+
+  /**
+   * Verlaufsname eines Tags: Bezeichnung, sonst UUID, sonst interne ID (Intake #134).
+   *
+   * @param tag der Tag
+   * @param tagId interne Tag-ID (letzter Fallback)
+   * @return Name, nie {@code null}
+   */
+  private static String displayName(final TaskTag tag, final Long tagId) {
+    final String name = tag.getEntryValue();
+    if (name != null && !name.isBlank()) {
+      return name;
+    }
+    final UUID uuid = tag.getUuid();
+    return uuid != null ? uuid.toString() : String.valueOf(tagId);
   }
 
   /**
@@ -642,9 +787,19 @@ public class TaskCommandService {
       // eines inaktiven Tags bleibt 400.
       final List<TaskTagAssignment> currentAssignments =
           tagAssignmentQueryRepository.findActiveByTaskId(taskId);
-      final Map<Long, TaskTagAssignment> currentByTagId =
-          currentAssignments.stream()
-              .collect(Collectors.toMap(TaskTagAssignment::getTagId, a -> a));
+      // Verbund-Tags (Intake #153, Thema 4): Zuordnungen, die eine andere Firma gesetzt hat oder
+      // die fuer den aktiven Mandanten unsichtbar sind, bleiben unangetastet - sie zaehlen weder
+      // zur aenderbaren Ist-Menge noch werden sie entfernt. Entfernen darf nur die setzende Firma.
+      final Map<Long, TaskTag> currentTagById = new java.util.HashMap<>();
+      final Set<Long> untouchableTagIds = new HashSet<>();
+      final Map<Long, TaskTagAssignment> currentByTagId = new java.util.HashMap<>();
+      for (final TaskTagAssignment current : currentAssignments) {
+        if (isChangeableByTenant(current, tenantId, currentTagById)) {
+          currentByTagId.put(current.getTagId(), current);
+        } else {
+          untouchableTagIds.add(current.getTagId());
+        }
+      }
       // Externe UUIDs der bereits aktiv zugeordneten Tags (status-agnostisch projiziert) -
       // Grundlage
       // der Resolve-Toleranz: steht eine desired-UUID hier drin, ist sie "bereits zugeordnet".
@@ -668,29 +823,38 @@ public class TaskCommandService {
       // Intake #134: UUID (EXTERNALID) je interner Tag-Id fuer die Verlaufs-Fallback-Kette
       // (entryValue -> UUID -> tagId) bei HINZUGEFUEGTEN Tags.
       final Map<Long, String> tagUuidById = new java.util.HashMap<>();
-      final Map<UUID, Long> tagUuidToId =
+      final Map<UUID, Optional<TaskTag>> globalHits =
           TenantContextHolder.runWithTenant(
               TenantInfo.global(),
               () -> {
-                final Map<UUID, Long> result = new java.util.HashMap<>();
+                final Map<UUID, Optional<TaskTag>> hits = new java.util.LinkedHashMap<>();
                 for (final UUID tagUuid : desiredTagUuids) {
                   final boolean alreadyAssigned = alreadyAssignedUuids.contains(tagUuid);
-                  final Optional<de.brasi.nova.taskmanagement.entity.TaskTag> found =
+                  hits.put(
+                      tagUuid,
                       alreadyAssigned
                           ? tagRepository.findByUuid(tagUuid.toString())
-                          : tagRepository.findActiveByUuid(tagUuid.toString());
-                  if (found.isEmpty()) {
-                    throw new EntityValidationException(
-                        "Unbekannte oder inaktive Tag-UUID: '" + tagUuid + "'.");
-                  }
-                  result.put(tagUuid, found.get().getId());
-                  tagNameById.put(found.get().getId(), found.get().getEntryValue());
-                  final UUID resolvedUuid = found.get().getUuid();
-                  tagUuidById.put(
-                      found.get().getId(), resolvedUuid != null ? resolvedUuid.toString() : null);
+                          : tagRepository.findActiveByUuid(tagUuid.toString()));
                 }
-                return result;
+                return hits;
               });
+      // Verbund-Fallback nur fuer UUIDs ohne globalen Treffer. Unangetastete Zuordnungen (fremd
+      // gesetzt oder unsichtbar) in der Wunschmenge sind ein No-op und fallen hier heraus.
+      final Map<UUID, Long> tagUuidToId = new java.util.HashMap<>();
+      for (final Map.Entry<UUID, Optional<TaskTag>> hit : globalHits.entrySet()) {
+        final TaskTag found =
+            hit.getValue().isPresent()
+                ? hit.getValue().get()
+                : resolveDesiredGroupTag(
+                    hit.getKey(), tenantId, currentByTagId.keySet(), untouchableTagIds);
+        if (untouchableTagIds.contains(found.getId())) {
+          continue;
+        }
+        tagUuidToId.put(hit.getKey(), found.getId());
+        tagNameById.put(found.getId(), found.getEntryValue());
+        final UUID resolvedUuid = found.getUuid();
+        tagUuidById.put(found.getId(), resolvedUuid != null ? resolvedUuid.toString() : null);
+      }
 
       // Neue Tag-IDs: gewuenschaft aber noch nicht vorhanden
       final Set<Long> desiredTagIds = new HashSet<>(tagUuidToId.values());
@@ -722,6 +886,8 @@ public class TaskCommandService {
             // Bereits vorhandener (inaktiver) Eintrag: reaktivieren statt neuen anlegen
             final TaskTagAssignment exAssignment = existing.get();
             exAssignment.setEntityState(io.keel.framework.api.model.EntityState.ACTIVE);
+            // Wer reaktiviert, setzt die Zuordnung neu (Intake #153, Thema 4).
+            exAssignment.setSettingFirmId(tenantId);
             tagAssignmentQueryRepository.save(exAssignment);
           } else {
             // Kein Eintrag: neu anlegen
@@ -740,7 +906,9 @@ public class TaskCommandService {
         // unkritisch; die Aufloesung bleibt aber bewusst vor der Mutation (SPEC #4).
         final Map<Long, String> removedNameById = new java.util.HashMap<>();
         for (final Long tagId : removedTagIds) {
-          removedNameById.put(tagId, resolveRemovedTagName(tagId));
+          final TaskTag known = currentTagById.get(tagId);
+          removedNameById.put(
+              tagId, known != null ? displayName(known, tagId) : resolveRemovedTagName(tagId));
         }
 
         // Abgewaehlte deaktivieren (KSF-idiomatisch)
@@ -1024,17 +1192,7 @@ public class TaskCommandService {
   private String resolveRemovedTagName(final Long tagId) {
     final Optional<de.brasi.nova.taskmanagement.entity.TaskTag> found =
         TenantContextHolder.runWithTenant(TenantInfo.global(), () -> tagRepository.findById(tagId));
-    if (found.isPresent()) {
-      final String name = found.get().getEntryValue();
-      if (name != null && !name.isBlank()) {
-        return name;
-      }
-      final UUID uuid = found.get().getUuid();
-      if (uuid != null) {
-        return uuid.toString();
-      }
-    }
-    return String.valueOf(tagId);
+    return found.map(tag -> displayName(tag, tagId)).orElseGet(() -> String.valueOf(tagId));
   }
 
   /**

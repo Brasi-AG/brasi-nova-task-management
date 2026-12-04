@@ -137,6 +137,28 @@ public interface TaskTagRepository extends BaseTaskTagRepository {
   Optional<TaskTag> findActiveByUuidAcrossOwners(@Param("externalId") String externalId);
 
   /**
+   * Laedt einen Tag per interner ID ueber alle Eigentuemer (global und Verbund), unabhaengig vom
+   * Status (Intake #153, Thema 4). Grundlage der Zuordnungspflege: der Eigentuemer einer
+   * bestehenden Zuordnung entscheidet ueber deren Sichtbarkeit ({@code TagVisibilityPolicy}).
+   *
+   * <p>Bewusst mandantenuebergreifend ({@link GlobalQuery}) ohne {@code :tenantId} und ohne
+   * Dictionary-Sichtbarkeitsmarker; nur unter {@code TenantContextHolder.runAsSystem(...)}.
+   *
+   * @param id interne Tag-ID ({@code TASK_TAG.ID})
+   * @return Optional mit dem Tag, leer wenn unbekannt
+   */
+  @NovaQuery(
+      value = "SELECT * FROM TASK_TAG WHERE ID = :id",
+      mssql = "SELECT * FROM [dbo].[TASK_TAG] WHERE ID = :id")
+  @GlobalQuery(
+      reason =
+          "Zuordnungen koennen Verbund-Tags tragen, die einer obersten Mutter gehoeren; die"
+              + " Sichtbarkeit prueft der Aufrufer (TagVisibilityPolicy).")
+  @DictionaryVisibilityExempt(
+      reason = "Sichtbarkeit nach Verbund prueft TagVisibilityPolicy, nicht der Mandanten-Marker.")
+  Optional<TaskTag> findAnyByIdAcrossOwners(@Param("id") Long id);
+
+  /**
    * Liefert alle Verbund-Tags ({@code TENANT_ID <> 0}) im Status {@code ACTIVE} oder {@code
    * DEACTIVE}, ueber alle Eigentuemer (Intake #153, Thema 4). Filter auf den Verbund des aktiven
    * Mandanten erfolgt im Aufrufer per {@code TagVisibilityPolicy}.
