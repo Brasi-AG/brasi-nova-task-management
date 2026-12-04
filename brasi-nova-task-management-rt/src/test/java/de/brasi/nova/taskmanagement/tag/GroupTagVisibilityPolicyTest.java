@@ -1,0 +1,169 @@
+package de.brasi.nova.taskmanagement.tag;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.beans.factory.ObjectProvider;
+
+/**
+ * Unit-Tests fuer {@link GroupTagVisibilityPolicy} (gemockt, kein DB-Zugriff).
+ *
+ * <p>Beweist: globaler Eigentuemer (0) ohne Abfrage sichtbar; Verbund-Tags nur bei gemeinsamer
+ * oberster Mutter am Stichtag; Eigentuemer bei Anlage = kleinste ID der obersten Muetter; fehlt die
+ * Projektion (Bean), bleiben Verbund-Tags unsichtbar und es gibt keinen Eigentuemer.
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class GroupTagVisibilityPolicyTest {
+
+  private static final ZoneId ZONE = ZoneId.of("Europe/Berlin");
+  private static final LocalDate TODAY = LocalDate.of(2026, 12, 4);
+  private static final Clock CLOCK =
+      Clock.fixed(TODAY.atStartOfDay(ZONE).plusHours(10).toInstant(), ZONE);
+
+  private static final long OWNER_ID = 10L;
+  private static final long FIRM_ID = 20L;
+  private static final long VIEWER_ID = 30L;
+  private static final long SETTING_FIRM_ID = 40L;
+  private static final UUID OWNER_UUID = UUID.fromString("00000000-0000-0000-0000-000000000010");
+  private static final UUID FIRM_UUID = UUID.fromString("00000000-0000-0000-0000-000000000020");
+  private static final UUID VIEWER_UUID = UUID.fromString("00000000-0000-0000-0000-000000000030");
+  private static final UUID TOP_A = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+  private static final UUID TOP_B = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
+
+  @Mock private FirmRelationReadService readService;
+  @Mock private FirmReadRepository firms;
+  @Mock private ObjectProvider<FirmRelationReadService> readServiceProvider;
+
+  private GroupTagVisibilityPolicy policy;
+
+  @BeforeEach
+  void setUp() {
+    when(readServiceProvider.getIfAvailable()).thenReturn(readService);
+    when(firms.findUuidByTenantId(OWNER_ID)).thenReturn(Optional.of(OWNER_UUID));
+    when(firms.findUuidByTenantId(FIRM_ID)).thenReturn(Optional.of(FIRM_UUID));
+    when(firms.findUuidByTenantId(VIEWER_ID)).thenReturn(Optional.of(VIEWER_UUID));
+    policy = new GroupTagVisibilityPolicy(readServiceProvider, firms, CLOCK);
+  }
+
+  @Test
+  @DisplayName("Eigentuemer 0 (global): waehlbar und sichtbar ohne jede Abfrage")
+  void globalOwnerWithoutLookup() {
+    final long global = TagVisibilityPolicy.GLOBAL_OWNER;
+
+    assertThat(policy.isSelectable(global, FIRM_ID)).isTrue();
+    assertThat(policy.isAssignmentVisible(global, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    verifyNoInteractions(readService, firms, readServiceProvider);
+  }
+
+  @Test
+  @DisplayName("Gemeinsame oberste Mutter am Stichtag: waehlbar")
+  void sharedTopParentIsSelectable() {
+    when(readService.shareTopParent(OWNER_UUID, FIRM_UUID, TODAY)).thenReturn(true);
+
+    assertThat(policy.isSelectable(OWNER_ID, FIRM_ID)).isTrue();
+  }
+
+  @Test
+  @DisplayName("Keine gemeinsame oberste Mutter: nicht waehlbar")
+  void foreignGroupIsNotSelectable() {
+    when(readService.shareTopParent(OWNER_UUID, FIRM_UUID, TODAY)).thenReturn(false);
+
+    assertThat(policy.isSelectable(OWNER_ID, FIRM_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName("Zuordnung sichtbar: Regel mit der betrachtenden Firma, setzende Firma egal")
+  void assignmentVisibilityUsesViewer() {
+    when(readService.shareTopParent(OWNER_UUID, VIEWER_UUID, TODAY)).thenReturn(true);
+
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    verify(firms, never()).findUuidByTenantId(SETTING_FIRM_ID);
+  }
+
+  @Test
+  @DisplayName("Zuordnung unsichtbar, wenn die betrachtende Firma nicht im Verbund ist")
+  void assignmentInvisibleForForeignViewer() {
+    when(readService.shareTopParent(OWNER_UUID, VIEWER_UUID, TODAY)).thenReturn(false);
+
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName("Unbekannte Firma (keine UUID): nicht waehlbar, Projektion nicht befragt")
+  void unknownFirmIsNotSelectable() {
+    when(firms.findUuidByTenantId(99L)).thenReturn(Optional.empty());
+
+    assertThat(policy.isSelectable(OWNER_ID, 99L)).isFalse();
+    verify(readService, never()).shareTopParent(any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("ownerFor: zwei oberste Muetter -> kleinste PROD_FIRMA.ID")
+  void ownerForPicksSmallestTopParentId() {
+    when(readService.topParents(FIRM_UUID, TODAY)).thenReturn(Set.of(TOP_A, TOP_B));
+    when(firms.findTenantIdByUuid(TOP_A)).thenReturn(Optional.of(42L));
+    when(firms.findTenantIdByUuid(TOP_B)).thenReturn(Optional.of(7L));
+
+    assertThat(policy.ownerFor(FIRM_ID)).contains(7L);
+  }
+
+  @Test
+  @DisplayName("ownerFor: Firma ohne Mutter ist selbst oberste Mutter")
+  void ownerForFirmWithoutParentIsItself() {
+    when(readService.topParents(FIRM_UUID, TODAY)).thenReturn(Set.of(FIRM_UUID));
+    when(firms.findTenantIdByUuid(FIRM_UUID)).thenReturn(Optional.of(FIRM_ID));
+
+    assertThat(policy.ownerFor(FIRM_ID)).contains(FIRM_ID);
+  }
+
+  @Test
+  @DisplayName("ownerFor: oberste Muetter nicht in PROD_FIRMA -> leer")
+  void ownerForUnresolvableTopParentsIsEmpty() {
+    when(readService.topParents(FIRM_UUID, TODAY)).thenReturn(Set.of(TOP_A));
+    when(firms.findTenantIdByUuid(TOP_A)).thenReturn(Optional.empty());
+
+    assertThat(policy.ownerFor(FIRM_ID)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("ownerFor: unbekannte Firma -> leer, Projektion nicht befragt")
+  void ownerForUnknownFirmIsEmpty() {
+    when(firms.findUuidByTenantId(99L)).thenReturn(Optional.empty());
+
+    assertThat(policy.ownerFor(99L)).isEmpty();
+    verify(readService, never()).topParents(any(), any());
+  }
+
+  @Test
+  @DisplayName("Ohne Projektions-Bean: Verbund-Tags unsichtbar, kein Eigentuemer, global bleibt")
+  void missingReadServiceIsFailClosed() {
+    when(readServiceProvider.getIfAvailable()).thenReturn(null);
+
+    assertThat(policy.isSelectable(OWNER_ID, FIRM_ID)).isFalse();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+    assertThat(policy.ownerFor(FIRM_ID)).isEmpty();
+    assertThat(policy.isSelectable(TagVisibilityPolicy.GLOBAL_OWNER, FIRM_ID)).isTrue();
+    verifyNoInteractions(readService);
+  }
+}
