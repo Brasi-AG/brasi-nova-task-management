@@ -899,13 +899,15 @@ class InboxArchiveSearchIT {
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_TAG_ASSIGNMENT] WHERE ID = ?) "
             + "INSERT INTO [dbo].[TASK_TAG_ASSIGNMENT] "
-            + "(ID, ENTITY_STATUS, TENANT_ID, TASK_ID, TAG_ID) VALUES (?, ?, ?, ?, ?)",
+            + "(ID, ENTITY_STATUS, TENANT_ID, TASK_ID, TAG_ID, SETZENDE_FIRMA_ID)"
+            + " VALUES (?, ?, ?, ?, ?, ?)",
         id,
         id,
         entityStatus,
         TENANT_ID,
         taskId,
-        tagId);
+        tagId,
+        TENANT_ID);
   }
 
   private static String jwt(final UUID userUuid, final String loginName) {

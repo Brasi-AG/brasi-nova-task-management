@@ -326,6 +326,7 @@ public class TaskCommandService {
       assignment.setTenantId(tenantId);
       assignment.setTaskId(taskId);
       assignment.setTagId(tagId);
+      assignment.setSettingFirmId(tenantId);
       tagAssignmentQueryRepository.save(assignment);
     }
 
@@ -728,6 +729,7 @@ public class TaskCommandService {
             assignment.setTenantId(tenantId);
             assignment.setTaskId(taskId);
             assignment.setTagId(tagId);
+            assignment.setSettingFirmId(tenantId);
             tagAssignmentQueryRepository.save(assignment);
           }
         }

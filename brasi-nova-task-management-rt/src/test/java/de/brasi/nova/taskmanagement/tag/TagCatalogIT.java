@@ -265,22 +265,22 @@ class TagCatalogIT {
             tagId);
     assertThat(tagRowCount).as("TASK_TAG-Zeile muss TENANT_ID=0 haben (global)").isEqualTo(1);
 
-    // R-CHECK: TENANT_ID!=0 wird durch CHECK-Constraint auf TASK_TAG abgelehnt
-    // (CHECK([TENANT_ID]=0) existiert in V1-DDL -> Direktinsert mit TENANT_ID!=0 muss fehlschlagen)
+    // R-CHECK: negativer TENANT_ID wird durch CHECK-Constraint auf TASK_TAG abgelehnt (V19 ersetzt
+    // CHECK([TENANT_ID]=0) durch CHECK([TENANT_ID]>=0), weil Verbund-Tags einen Eigentuemer tragen)
     boolean constraintViolation = false;
     try {
       jdbcTemplate.update(
           "INSERT INTO [dbo].[TASK_TAG]"
               + " (ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, BEZEICHNUNG,"
               + "  ENTRY_TYPE, GUELTIG_VON, SEVERITY_ID)"
-              + " VALUES (9001, 'ACTIVE', ?, 1, 999, 'Constraint-Test', 'SYSTEM_PUBLIC',"
+              + " VALUES (9001, 'ACTIVE', ?, 1, -1, 'Constraint-Test', 'SYSTEM_PUBLIC',"
               + "  CAST(GETDATE() AS DATE), 601)",
           UUID.randomUUID());
     } catch (Exception e) {
       constraintViolation = true;
     }
     assertThat(constraintViolation)
-        .as("CHECK-Constraint CHK_TASK_TAG_GLOBAL muss TENANT_ID!=0 ablehnen")
+        .as("CHECK-Constraint CHK_TASK_TAG_OWNER muss TENANT_ID<0 ablehnen")
         .isTrue();
 
     // 2. Tenant B sieht den globalen Tag via GET /tags (R-TAG: SYSTEM_PUBLIC + TENANT_ID=0)

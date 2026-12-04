@@ -15,8 +15,14 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Globaler Tag-Katalog (user-verwalteter Dictionary, TENANT_ID=0). Der Tag-Name ist das geerbte
- * {@code entryValue} (Spalte BEZEICHNUNG), kein eigenes NAME-Feld.
+ * Tag-Katalog (user-verwalteter Dictionary). Der Tag-Name ist das geerbte {@code entryValue}
+ * (Spalte BEZEICHNUNG), kein eigenes NAME-Feld.
+ *
+ * <p>Eigentuemer ist {@code TENANT_ID}: {@code 0} = globaler Tag (Pflege ueber TAG_ADMIN, fuer alle
+ * sichtbar); sonst Verbund-Tag (Intake #153, Thema 4), Eigentuemer ist die oberste Mutter des
+ * Konzerns ({@code PROD_FIRMA.ID}) zum Zeitpunkt der Anlage. Verbund-Tags sieht jede Firma, die mit
+ * dem Eigentuemer eine oberste Mutter teilt; Pflege ueber GROUP_TAG_ADMIN. Geloeschte Verbund-Tags
+ * stehen auf {@code LOGICALDELETED}.
  */
 @NovaTable(name = "TASK_TAG")
 @ScaffoldSchemaConfig(
