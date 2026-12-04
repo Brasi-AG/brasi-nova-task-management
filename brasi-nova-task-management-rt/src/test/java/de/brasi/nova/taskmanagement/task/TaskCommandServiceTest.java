@@ -3115,7 +3115,8 @@ class TaskCommandServiceTest {
   }
 
   @Test
-  @DisplayName("create_verbund_tag_sperre_leer_liefert_400: Zeile beim Sperren nicht mehr da -> 400")
+  @DisplayName(
+      "create_verbund_tag_sperre_leer_liefert_400: Zeile beim Sperren nicht mehr da -> 400")
   void create_verbund_tag_sperre_leer_liefert_400() {
     final UUID tagUuid = UUID.randomUUID();
     stubSelectableGroupTag(4125L, tagUuid);
