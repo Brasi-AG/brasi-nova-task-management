@@ -71,7 +71,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Aufbewahrungsbereinigung ({@code deleteOlderThan} unter {@code runAsSystem}), auch auf dem Pfad
  * des Schedulers: {@code DivisionResyncJob#purgeReceipts} ohne umgebende Transaktion (ein einzelnes
  * {@code DELETE} im Autocommit, KSF verlangt fuer ein modifizierendes {@code @NovaQuery} keine
- * Transaktion).
+ * Transaktion). Jeder Nachtlauf loescht nur seine eigenen Quittungen: der Abteilungs-Purge laesst
+ * Firmen-, DEAD- und Kanten-Quittungen stehen (Intake #153, Thema 2), der Firmen-Purge die
+ * Abteilungs-Quittungen.
  *
  * <p>{@code executeOnce} laeuft {@code MANDATORY}: jeder Aufruf liegt in einem eigenen {@link
  * TransactionTemplate} unter dem Mandantenkontext; liefert er {@code false}, setzt der Test die
@@ -474,7 +476,162 @@ class TaskEventReceiptStoreIT {
     assertThat(receiptCount(TENANT_B_UUID, newB.eventId())).isEqualTo(1);
   }
 
+  @Test
+  @DisplayName(
+      "Abteilungs-Purge loescht nur Abteilungs-Quittungen; Firmen-Quittungen bleiben bis zur"
+          + " laengeren Firmenfrist")
+  void i153_division_purge_spares_firm_receipts_until_firm_retention() {
+    final AgedReceipts receipts = seedAgedReceipts(40);
+    try {
+      // Abteilungsfrist 30 Tage, Firmenfrist 90 Tage: die Quittungen sind 40 Tage alt.
+      final int divisionDeleted = divisionJob(Duration.ofDays(30)).purgeReceipts();
+
+      assertThat(divisionDeleted).isGreaterThanOrEqualTo(2);
+      assertThat(receiptsLeft(receipts.division())).as("Abteilungs-Quittungen").isZero();
+      assertThat(receiptsLeft(receipts.firm()))
+          .as("Firmen-, DEAD- und Kanten-Quittungen nach dem Abteilungs-Purge")
+          .isEqualTo(4);
+
+      purgeFirmReceipts(Duration.ofDays(90));
+      assertThat(receiptsLeft(receipts.firm()))
+          .as("Firmen-Quittungen vor Ablauf der Firmenfrist")
+          .isEqualTo(4);
+
+      ageReceipts(receipts.firm(), 100);
+      purgeFirmReceipts(Duration.ofDays(90));
+      assertThat(receiptsLeft(receipts.firm()))
+          .as("Firmen-Quittungen nach Ablauf der Firmenfrist")
+          .isZero();
+    } finally {
+      deleteReceipts(receipts);
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "Firmen-Purge loescht nur Firmen- und Kanten-Quittungen; Abteilungs-Quittungen bleiben")
+  void i153_firm_purge_spares_division_receipts() {
+    final AgedReceipts receipts = seedAgedReceipts(40);
+    try {
+      final int firmDeleted = purgeFirmReceipts(Duration.ofDays(30));
+
+      assertThat(firmDeleted).isGreaterThanOrEqualTo(4);
+      assertThat(receiptsLeft(receipts.firm()))
+          .as("Firmen-, DEAD- und Kanten-Quittungen nach dem Firmen-Purge")
+          .isZero();
+      assertThat(receiptsLeft(receipts.division()))
+          .as("Abteilungs-Quittungen nach dem Firmen-Purge")
+          .isEqualTo(2);
+
+      divisionJob(Duration.ofDays(30)).purgeReceipts();
+      assertThat(receiptsLeft(receipts.division()))
+          .as("Abteilungs-Quittungen nach dem Abteilungs-Purge")
+          .isZero();
+    } finally {
+      deleteReceipts(receipts);
+    }
+  }
+
   // ---- Hilfsmethoden --------------------------------------------------------------------------
+
+  /** Quittungen eines Tests: Abteilung ({@code ABTEILUNG_REF}) und Firmenbeziehung getrennt. */
+  private record AgedReceipts(List<UUID> division, List<UUID> firm) {}
+
+  /**
+   * Legt je Art zwei Quittungen im Mandanten 563 an und datiert sie zurueck: Abteilung ({@code
+   * PROCESSED} und {@code DEAD}), Firma ({@code FIRMA_REF}, {@code PROCESSED} und {@code DEAD}) und
+   * Kanten-Signal (beide Referenzen leer, {@code PROCESSED} und {@code DEAD}).
+   */
+  private AgedReceipts seedAgedReceipts(final long ageDays) {
+    final DivisionSignal divisionProcessed = signal(TENANT_A_UUID);
+    final DivisionSignal divisionDead = signal(TENANT_A_UUID);
+    claim(TENANT_A_ID, TENANT_A_UUID, divisionProcessed, () -> {});
+    inTenantTx(
+        TENANT_A_ID,
+        TENANT_A_UUID,
+        status -> {
+          store.markDead(divisionDead, "IT: Abteilungs-Signal");
+          return null;
+        });
+    final UUID firmProcessed = UUID.randomUUID();
+    final UUID firmDead = UUID.randomUUID();
+    final UUID edgeProcessed = UUID.randomUUID();
+    final UUID edgeDead = UUID.randomUUID();
+    firmClaim(firmProcessed, UUID.randomUUID());
+    firmMarkDead(firmDead, UUID.randomUUID());
+    firmClaim(edgeProcessed, null);
+    firmMarkDead(edgeDead, null);
+    final AgedReceipts receipts =
+        new AgedReceipts(
+            List.of(divisionProcessed.eventId(), divisionDead.eventId()),
+            List.of(firmProcessed, firmDead, edgeProcessed, edgeDead));
+    ageReceipts(receipts.division(), ageDays);
+    ageReceipts(receipts.firm(), ageDays);
+    return receipts;
+  }
+
+  private void firmClaim(final UUID eventId, final UUID firmRef) {
+    final Boolean claimed =
+        inTenantTx(
+            TENANT_A_ID,
+            TENANT_A_UUID,
+            status -> store.executeOnceForFirm(TENANT_A_UUID, eventId, firmRef, () -> {}));
+    assertThat(claimed).isTrue();
+  }
+
+  private void firmMarkDead(final UUID eventId, final UUID firmRef) {
+    inTenantTx(
+        TENANT_A_ID,
+        TENANT_A_UUID,
+        status -> {
+          store.markDeadForFirm(TENANT_A_UUID, eventId, firmRef, "IT: Firmen-Signal");
+          return null;
+        });
+  }
+
+  private void ageReceipts(final List<UUID> eventIds, final long ageDays) {
+    final Timestamp aged =
+        Timestamp.valueOf(LocalDateTime.now(ZoneId.of("Europe/Berlin")).minusDays(ageDays));
+    for (final UUID eventId : eventIds) {
+      jdbcTemplate.update(
+          "UPDATE [dbo].[TASK_EREIGNIS_QUITTUNG] SET ANGELEGT_AM = ? WHERE EREIGNIS_ID = ?",
+          aged,
+          eventId.toString());
+    }
+  }
+
+  /** Zahl der noch vorhandenen Quittungen aus der Liste (Mandant 563). */
+  private int receiptsLeft(final List<UUID> eventIds) {
+    return eventIds.stream().mapToInt(eventId -> receiptCount(TENANT_A_UUID, eventId)).sum();
+  }
+
+  private void deleteReceipts(final AgedReceipts receipts) {
+    for (final UUID eventId : receipts.division()) {
+      jdbcTemplate.update(
+          "DELETE FROM [dbo].[TASK_EREIGNIS_QUITTUNG] WHERE EREIGNIS_ID = ?", eventId.toString());
+    }
+    for (final UUID eventId : receipts.firm()) {
+      jdbcTemplate.update(
+          "DELETE FROM [dbo].[TASK_EREIGNIS_QUITTUNG] WHERE EREIGNIS_ID = ?", eventId.toString());
+    }
+  }
+
+  /** Abteilungs-Job wie unter {@code @Scheduled}, Uhr der Persistenz-Zone. */
+  private DivisionResyncJob divisionJob(final Duration retention) {
+    return new DivisionResyncJob(
+        mock(TaskDivisionQueryRepository.class),
+        receiptRepository,
+        mock(DivisionSignalProcessor.class),
+        new DivisionSyncProperties(true, null, null, null, null, 5, null, null, retention),
+        Clock.system(ZoneId.of("Europe/Berlin")));
+  }
+
+  /** Firmen-Purge wie im Nachtlauf: ohne Transaktion, unter {@code runAsSystem}. */
+  private int purgeFirmReceipts(final Duration retention) {
+    final LocalDateTime cutoff = LocalDateTime.now(ZoneId.of("Europe/Berlin")).minus(retention);
+    return TenantContextHolder.runAsSystem(
+        () -> receiptRepository.deleteFirmRelationReceiptsOlderThan(cutoff));
+  }
 
   private static DivisionSignal signal(final UUID tenantUuid) {
     return new DivisionSignal(UUID.randomUUID(), tenantUuid, DIV);

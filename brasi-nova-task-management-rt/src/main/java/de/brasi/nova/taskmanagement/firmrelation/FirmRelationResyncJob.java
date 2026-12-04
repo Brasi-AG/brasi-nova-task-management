@@ -28,7 +28,9 @@ import org.springframework.stereotype.Component;
  * TaskFirmRelationQueryRepository#findTenantsForResync}). Grenze: Die {@code DEAD}-Spur verfaellt
  * nach {@code receipt-retention}; ein bis dahin nicht geheilter Mandant ohne Firmenkopf wird danach
  * nicht mehr erfasst, dann hilft nur ein neues Signal. Im Lauf kommt der Resync vor der
- * Aufbewahrung. Quittungen des Abteilungs-Abgleichs loescht dieser Job nie.
+ * Aufbewahrung. Quittungen des Abteilungs-Abgleichs loescht dieser Job nie, und der
+ * Abteilungs-Nachtlauf loescht diese Quittungen nie: die {@code DEAD}-Spur haelt die volle {@code
+ * receipt-retention} dieses Jobs.
  *
  * <p>Gelesen und geloescht wird mandantenuebergreifend unter {@code runAsSystem}; jeder Gesamtabruf
  * laeuft ueber {@link FirmRelationSignalProcessor#resyncTenant} unter seinem Mandanten. Ein Fehler
