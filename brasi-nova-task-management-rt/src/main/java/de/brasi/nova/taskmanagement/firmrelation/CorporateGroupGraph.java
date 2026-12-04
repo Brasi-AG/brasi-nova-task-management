@@ -12,11 +12,11 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -184,19 +184,34 @@ public final class CorporateGroupGraph {
 
   /**
    * Sucht einen Zyklus ueber eine der angegebenen Kanten: Fuer eine wirksame Kante Mutter ->
-   * Tochter liegt ein Zyklus vor, wenn die Tochter an einem Tag im Fenster der Kante ihre Mutter
-   * ueber Kanten erreicht, die an genau diesem Tag alle wirken.
+   * Tochter mit Fenster {@code W} liegt ein Zyklus vor, wenn es einen Pfad Tochter -> ... -> Mutter
+   * gibt, dessen Kantenfenster zusammen mit {@code W} mindestens einen gemeinsamen Tag haben. Ein
+   * Zyklus, der nur in einem Teilfenster besteht, wird erkannt; Kanten ohne gemeinsamen Tag bilden
+   * keinen.
    *
-   * <p>Inkrementell statt je Stichtag ueber den Gesamtgraphen: Die Nachbarschaft wird einmal je
-   * Aufruf aufgebaut. Je gepruefter Kante werden zuerst die Firmen bestimmt, die von der Tochter
-   * aus vorwaerts und von der Mutter aus rueckwaerts ueber Kanten erreichbar sind, deren Fenster
-   * das Fenster der Kante schneidet. Erreicht die Tochter die Mutter so nicht, gibt es keinen
-   * Zyklus (der haeufige Fall, linear in der Kantenzahl). Sonst werden nur die Kanten zwischen
-   * beiden Mengen betrachtet und nur an ihren Grenzpunkten geprueft: Besteht ein Pfad an einem Tag
-   * {@code d}, dann auch am spaetesten Gueltig-ab seiner Kanten und der gepruften Kante, denn bis
-   * {@code d} endet keine davon. Dieser Tag ist der Beginn des Fensters der gepruften Kante oder
-   * ein Gueltig-ab einer Kante dazwischen. Ein Zyklus, der nur in einem Teilfenster besteht, wird
-   * so erkannt; Kanten, deren Fenster sich nicht gemeinsam ueberschneiden, bilden keinen.
+   * <p>Ansatz: eine einzige Suche ueber Zustaende (Firma, Schnittfenster) statt einer Breitensuche
+   * je Stichtag. Das Schnittfenster ist der Schnitt der Fenster entlang des Pfads, beginnend mit
+   * {@code W}; als Schnitt von Intervallen ist es wieder ein Intervall. Ein Zustand mit leerem
+   * Fenster wird verworfen, ebenso ein Zustand, dessen Fenster in einem an derselben Firma bereits
+   * angenommenen Fenster enthalten ist (Dominanz): Jede Fortsetzung des kleineren Fensters ist auch
+   * mit dem groesseren moeglich. Die Zustaende werden nach Beginn aufsteigend, bei Gleichstand nach
+   * Ende absteigend abgearbeitet; jede Fortsetzung ist in dieser Ordnung nicht kleiner als ihr
+   * Vorgaenger. Darum haben alle frueher angenommenen Fenster einer Firma keinen spaeteren Beginn,
+   * und die Dominanzpruefung braucht je Firma nur das groesste bisher angenommene Ende.
+   *
+   * <p>Die Annahme, der Graph sei je Tag ein Wald (hoechstens eine wirksame Mutter je Tochter und
+   * Tag), wird nicht genutzt: Sie gilt nicht, eine Tochter darf mehrere wirksame Muetter haben
+   * (siehe {@link #topParents}).
+   *
+   * <p>Komplexitaet je gepruefter Kante, mit {@code m} lebenden Kanten: Die an einer Firma
+   * angenommenen Fenster haben streng steigenden Beginn und streng steigendes Ende, je Firma also
+   * hoechstens {@code min(F, T) + 1} Annahmen, mit {@code F} verschiedenen Gueltig-ab- und
+   * {@code T} verschiedenen Gueltig-bis-Werten. Jede Annahme liest die ausgehenden Kanten einmal,
+   * das ergibt hoechstens {@code O(m * min(F, T) * log(m))}. Im ueblichen Fall offener oder
+   * gleicher Enden wird jede Firma genau einmal angenommen: {@code O(m log m)}, unabhaengig von der
+   * Zahl verschiedener Gueltig-ab-Werte. Die fruehere Pruefung je Stichtag kostete
+   * {@code O(F * m)}, bei einer Kette oder einem Faecher mit vielen Gueltig-ab-Werten also
+   * quadratisch.
    *
    * @param edgeRefs Kanten, deren Wirkung geprueft wird
    * @return der Weg von der Tochter zur Mutter (Firmen-UUIDs; die Kante schliesst den Kreis), leer
@@ -205,11 +220,9 @@ public final class CorporateGroupGraph {
   public Optional<List<UUID>> findCycleThrough(final Set<UUID> edgeRefs) {
     Objects.requireNonNull(edgeRefs, "edgeRefs");
     final Map<UUID, List<Edge>> outgoing = new HashMap<>();
-    final Map<UUID, List<Edge>> incoming = new HashMap<>();
     for (final Edge edge : effective.values()) {
       if (edge.isLive()) {
         outgoing.computeIfAbsent(edge.parentRef(), key -> new ArrayList<>()).add(edge);
-        incoming.computeIfAbsent(edge.childRef(), key -> new ArrayList<>()).add(edge);
       }
     }
     for (final UUID edgeRef : new TreeSet<>(edgeRefs)) {
@@ -217,42 +230,7 @@ public final class CorporateGroupGraph {
       if (checked == null || !checked.isLive()) {
         continue;
       }
-      final Optional<List<UUID>> path = cycleThrough(checked, outgoing, incoming);
-      if (path.isPresent()) {
-        return path;
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<List<UUID>> cycleThrough(
-      final Edge checked,
-      final Map<UUID, List<Edge>> outgoing,
-      final Map<UUID, List<Edge>> incoming) {
-    final Set<UUID> forward = reachable(checked.childRef(), checked, outgoing, true);
-    if (!forward.contains(checked.parentRef())) {
-      return Optional.empty();
-    }
-    final Set<UUID> backward = reachable(checked.parentRef(), checked, incoming, false);
-    final Map<UUID, List<Edge>> between = new LinkedHashMap<>();
-    final Set<LocalDate> days = new TreeSet<>();
-    days.add(checked.validFrom() == null ? LocalDate.MIN : checked.validFrom());
-    for (final UUID parent : forward) {
-      if (!backward.contains(parent)) {
-        continue;
-      }
-      for (final Edge edge : outgoing.getOrDefault(parent, List.of())) {
-        if (backward.contains(edge.childRef()) && edge.overlaps(checked)) {
-          between.computeIfAbsent(parent, key -> new ArrayList<>()).add(edge);
-          if (edge.validFrom() != null && checked.isEffectiveAt(edge.validFrom())) {
-            days.add(edge.validFrom());
-          }
-        }
-      }
-    }
-    for (final LocalDate day : days) {
-      final Optional<List<UUID>> path =
-          findPath(checked.childRef(), checked.parentRef(), between, day);
+      final Optional<List<UUID>> path = cycleThrough(checked, outgoing);
       if (path.isPresent()) {
         return path;
       }
@@ -261,28 +239,72 @@ public final class CorporateGroupGraph {
   }
 
   /**
-   * Firmen, die von {@code start} aus ueber lebende Kanten mit Fensterueberschneidung zur gepruften
-   * Kante erreichbar sind; {@code forward} folgt Mutter -> Tochter, sonst Tochter -> Mutter.
+   * Suche ueber Zustaende (Firma, Schnittfenster) von der Tochter zur Mutter der gepruften Kante,
+   * siehe {@link #findCycleThrough}.
    */
-  private static Set<UUID> reachable(
-      final UUID start,
-      final Edge checked,
-      final Map<UUID, List<Edge>> adjacency,
-      final boolean forward) {
-    final Set<UUID> visited = new HashSet<>();
-    final Deque<UUID> queue = new ArrayDeque<>();
-    visited.add(start);
-    queue.add(start);
+  private static Optional<List<UUID>> cycleThrough(
+      final Edge checked, final Map<UUID, List<Edge>> outgoing) {
+    final LocalDate windowStart = startOf(checked);
+    final LocalDate windowEnd = endOf(checked);
+    if (windowStart.isAfter(windowEnd)) {
+      return Optional.empty();
+    }
+    final UUID target = checked.parentRef();
+    final Map<UUID, LocalDate> acceptedEnd = new HashMap<>();
+    final PriorityQueue<PathState> queue = new PriorityQueue<>(PathState.ORDER);
+    long sequence = 0;
+    queue.add(new PathState(checked.childRef(), windowStart, windowEnd, null, sequence++));
     while (!queue.isEmpty()) {
-      final UUID current = queue.poll();
-      for (final Edge edge : adjacency.getOrDefault(current, List.of())) {
-        final UUID next = forward ? edge.childRef() : edge.parentRef();
-        if (edge.overlaps(checked) && visited.add(next)) {
+      final PathState current = queue.poll();
+      if (isDominated(current, acceptedEnd)) {
+        continue;
+      }
+      acceptedEnd.put(current.firm, current.end);
+      if (current.firm.equals(target)) {
+        return Optional.of(current.path());
+      }
+      for (final Edge edge : outgoing.getOrDefault(current.firm, List.of())) {
+        final LocalDate start = later(current.start, startOf(edge));
+        final LocalDate end = earlier(current.end, endOf(edge));
+        if (start.isAfter(end)) {
+          continue;
+        }
+        final PathState next = new PathState(edge.childRef(), start, end, current, sequence++);
+        if (!isDominated(next, acceptedEnd)) {
           queue.add(next);
         }
       }
     }
-    return visited;
+    return Optional.empty();
+  }
+
+  /**
+   * Ob ein an derselben Firma angenommenes Fenster den Zustand enthaelt. Alle angenommenen Fenster
+   * beginnen nicht spaeter (Abarbeitungsordnung), es genuegt also der Vergleich mit dem groessten
+   * angenommenen Ende.
+   */
+  private static boolean isDominated(
+      final PathState state, final Map<UUID, LocalDate> acceptedEnd) {
+    final LocalDate end = acceptedEnd.get(state.firm);
+    return end != null && !end.isBefore(state.end);
+  }
+
+  /** Beginn des Fensters einer Kante, offen = {@link LocalDate#MIN}. */
+  private static LocalDate startOf(final Edge edge) {
+    return edge.validFrom() == null ? LocalDate.MIN : edge.validFrom();
+  }
+
+  /** Ende des Fensters einer Kante, offen = {@link LocalDate#MAX}. */
+  private static LocalDate endOf(final Edge edge) {
+    return edge.validTo() == null ? LocalDate.MAX : edge.validTo();
+  }
+
+  private static LocalDate later(final LocalDate a, final LocalDate b) {
+    return a.isAfter(b) ? a : b;
+  }
+
+  private static LocalDate earlier(final LocalDate a, final LocalDate b) {
+    return a.isBefore(b) ? a : b;
   }
 
   /** Die bevorzugte von zwei Zeilen derselben Kante nach {@link #EFFECTIVE_ROW_ORDER}. */
@@ -290,32 +312,47 @@ public final class CorporateGroupGraph {
     return EFFECTIVE_ROW_ORDER.compare(candidate, current) < 0 ? candidate : current;
   }
 
-  /** Breitensuche von {@code from} nach {@code to} ueber Kanten, die am Stichtag wirken. */
-  private static Optional<List<UUID>> findPath(
-      final UUID from, final UUID to, final Map<UUID, List<Edge>> outgoing, final LocalDate day) {
-    final Map<UUID, UUID> predecessor = new HashMap<>();
-    final Set<UUID> visited = new HashSet<>();
-    final Deque<UUID> queue = new ArrayDeque<>();
-    queue.add(from);
-    visited.add(from);
-    while (!queue.isEmpty()) {
-      final UUID current = queue.poll();
-      if (current.equals(to)) {
-        final List<UUID> path = new ArrayList<>();
-        for (UUID step = current; step != null; step = predecessor.get(step)) {
-          path.add(step);
-        }
-        Collections.reverse(path);
-        return Optional.of(List.copyOf(path));
-      }
-      for (final Edge edge : outgoing.getOrDefault(current, List.of())) {
-        if (edge.isEffectiveAt(day) && visited.add(edge.childRef())) {
-          predecessor.put(edge.childRef(), current);
-          queue.add(edge.childRef());
-        }
-      }
+  /**
+   * Zustand der Zyklussuche: Firma, Schnittfenster {@code [start, end]} des Pfads bis hierher und
+   * Vorgaenger fuer den Rueckweg. Bewusst kein Record, damit {@code equals}, {@code hashCode} und
+   * {@code toString} nicht rekursiv ueber lange Vorgaengerketten laufen.
+   */
+  private static final class PathState {
+
+    /** Beginn aufsteigend, Ende absteigend, dann Erzeugungsreihenfolge (deterministisch). */
+    static final Comparator<PathState> ORDER =
+        Comparator.<PathState, LocalDate>comparing(state -> state.start)
+            .thenComparing(state -> state.end, Comparator.<LocalDate>reverseOrder())
+            .thenComparingLong(state -> state.sequence);
+
+    private final UUID firm;
+    private final LocalDate start;
+    private final LocalDate end;
+    private final PathState previous;
+    private final long sequence;
+
+    PathState(
+        final UUID firm,
+        final LocalDate start,
+        final LocalDate end,
+        final PathState previous,
+        final long sequence) {
+      this.firm = firm;
+      this.start = start;
+      this.end = end;
+      this.previous = previous;
+      this.sequence = sequence;
     }
-    return Optional.empty();
+
+    /** Die Firmen vom Startzustand bis zu diesem Zustand. */
+    List<UUID> path() {
+      final List<UUID> path = new ArrayList<>();
+      for (PathState step = this; step != null; step = step.previous) {
+        path.add(step.firm);
+      }
+      Collections.reverse(path);
+      return List.copyOf(path);
+    }
   }
 
   /** Schluessel einer Zeile: Mandant und Kante ({@code UNIQUE (TENANT_ID, KANTE_REF)}). */
@@ -435,12 +472,6 @@ public final class CorporateGroupGraph {
       return isLive()
           && (validFrom == null || !day.isBefore(validFrom))
           && (validTo == null || !day.isAfter(validTo));
-    }
-
-    /** Ob sich die Gueltigkeitsfenster beider Zeilen in mindestens einem Tag ueberschneiden. */
-    boolean overlaps(final Edge other) {
-      return (validFrom == null || other.validTo == null || !validFrom.isAfter(other.validTo))
-          && (validTo == null || other.validFrom == null || !validTo.isBefore(other.validFrom));
     }
   }
 }

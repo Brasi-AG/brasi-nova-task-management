@@ -258,6 +258,104 @@ class CorporateGroupGraphTest {
         });
   }
 
+  @Test
+  @DisplayName(
+      "Last: Faecher aus 50000 verbundenen Teilpfaden mit verschiedenen Gueltig-ab-Daten und spaet"
+          + " gueltiger Schlusskante, mit und ohne Zyklus")
+  void connected_fan_with_late_closing_edge_stays_fast() {
+    final int width = 50_000;
+    final LocalDate base = LocalDate.of(2000, 1, 1);
+    final LocalDate late = base.plusDays(width + 10L);
+
+    final CorporateGroupGraph withCycle =
+        CorporateGroupGraph.of(fanRows(width, base, late, null));
+    final CorporateGroupGraph withoutCycle =
+        CorporateGroupGraph.of(fanRows(width, base, late, base.plusDays(width)));
+
+    assertTimeout(
+        Duration.ofSeconds(5),
+        () -> {
+          assertThat(withCycle.findCycleThrough(Set.of(EDGE_3)))
+              .hasValueSatisfying(
+                  cycle ->
+                      assertThat(cycle)
+                          .startsWith(GRAND)
+                          .endsWith(GRANDCHILD)
+                          .contains(MOTHER)
+                          .hasSize(4));
+          assertThat(withoutCycle.findCycleThrough(Set.of(EDGE_3))).isEmpty();
+        });
+  }
+
+  @Test
+  @DisplayName(
+      "Last: Kette aus 50000 Kanten mit steigenden Gueltig-ab-Daten und spaet gueltiger"
+          + " Schlusskante, mit und ohne Zyklus")
+  void connected_chain_with_late_closing_edge_stays_fast() {
+    final int length = 50_000;
+    final LocalDate base = LocalDate.of(2000, 1, 1);
+    final LocalDate late = base.plusDays(length + 10L);
+
+    final CorporateGroupGraph withCycle =
+        CorporateGroupGraph.of(chainRows(length, base, late, null));
+    final CorporateGroupGraph withoutCycle =
+        CorporateGroupGraph.of(chainRows(length, base, late, base.plusDays(length)));
+
+    assertTimeout(
+        Duration.ofSeconds(5),
+        () -> {
+          assertThat(withCycle.findCycleThrough(Set.of(EDGE_3)))
+              .hasValueSatisfying(
+                  cycle ->
+                      assertThat(cycle)
+                          .startsWith(GRAND)
+                          .endsWith(MOTHER, GRANDCHILD)
+                          .hasSize(length + 2));
+          assertThat(withoutCycle.findCycleThrough(Set.of(EDGE_3))).isEmpty();
+        });
+  }
+
+  /**
+   * Faecher: geprueft wird {@code GRANDCHILD -> GRAND} (offen ab {@code base}). Von {@code GRAND}
+   * fuehren {@code width} Teilpfade ueber je eine eigene Firma zu {@code MOTHER}, jeder mit eigenem
+   * Gueltig-ab im Fenster der gepruften Kante; erst die Schlusskante {@code MOTHER -> GRANDCHILD}
+   * gilt ab {@code late}. Mit {@code hubEnd} enden alle Teilpfade vor {@code late}, dann gibt es
+   * keinen gemeinsamen Tag und keinen Zyklus.
+   */
+  private static List<Edge> fanRows(
+      final int width, final LocalDate base, final LocalDate late, final LocalDate hubEnd) {
+    final List<Edge> rows = new ArrayList<>();
+    rows.add(edge(EDGE_3, GRANDCHILD, GRAND, base, null));
+    rows.add(edge(EDGE_2, MOTHER, GRANDCHILD, late, null));
+    for (int i = 0; i < width; i++) {
+      final UUID hub = new UUID(0x155L, i);
+      rows.add(edge(new UUID(0x156L, i), GRAND, hub, base.plusDays(i), null));
+      rows.add(edge(new UUID(0x157L, i), hub, MOTHER, null, hubEnd));
+    }
+    return rows;
+  }
+
+  /**
+   * Kette: geprueft wird {@code GRANDCHILD -> GRAND} (offen ab {@code base}). Von {@code GRAND}
+   * fuehrt eine Kette aus {@code length} Kanten mit steigendem Gueltig-ab zu {@code MOTHER}; erst
+   * die Schlusskante {@code MOTHER -> GRANDCHILD} gilt ab {@code late}. Mit {@code firstEnd} endet
+   * die erste Kettenkante vor {@code late}, dann gibt es keinen gemeinsamen Tag und keinen Zyklus.
+   */
+  private static List<Edge> chainRows(
+      final int length, final LocalDate base, final LocalDate late, final LocalDate firstEnd) {
+    final List<Edge> rows = new ArrayList<>();
+    rows.add(edge(EDGE_3, GRANDCHILD, GRAND, base, null));
+    rows.add(edge(EDGE_2, MOTHER, GRANDCHILD, late, null));
+    UUID previous = GRAND;
+    for (int i = 0; i < length; i++) {
+      final UUID next = i == length - 1 ? MOTHER : new UUID(0x158L, i);
+      rows.add(
+          edge(new UUID(0x159L, i), previous, next, base.plusDays(i), i == 0 ? firstEnd : null));
+      previous = next;
+    }
+    return rows;
+  }
+
   private static Edge edge(
       final UUID edgeRef,
       final UUID parent,
