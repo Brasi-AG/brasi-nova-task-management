@@ -42,11 +42,13 @@ final class GroupTagApiExamples {
       "[{\"id\":\""
           + TAG_REF
           + "\",\"name\":\"Verbund-Projekt\",\"severityCode\":\"PRIMARY\","
-          + "\"color\":\"#60A5FA\",\"modelState\":\"ACTIVE\"},"
+          + "\"color\":\"#60A5FA\",\"modelState\":{\"key\":\"ACTIVE\",\"label\":\"Aktiv\","
+          + "\"color\":\"#22c55e\",\"icon\":\"check_circle\"}},"
           + "{\"id\":\""
           + OTHER_TAG_REF
           + "\",\"name\":\"Konzernrevision\",\"severityCode\":null,"
-          + "\"color\":null,\"modelState\":\"ACTIVE\"}]";
+          + "\"color\":null,\"modelState\":{\"key\":\"DEACTIVE\",\"label\":\"Inaktiv\","
+          + "\"color\":\"#71717a\",\"icon\":\"pause_circle\"}}]";
 
   /** 201: neue externe UUID des angelegten Verbund-Tags. */
   static final String CREATED = "{\"id\":\"" + TAG_REF + "\"}";
