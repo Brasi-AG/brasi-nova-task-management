@@ -18,8 +18,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param enabled schaltet Listener, Pflichtpruefung und Nachtlauf ein
  * @param providerDestination JMS-Topic von {@code FirmProviderChanged}
- * @param providerSubscriptionName geteilte, dauerhafte Subscription dazu; broker-weiter
- *     Queue-Name, traegt deshalb das Profil
+ * @param providerSubscriptionName geteilte, dauerhafte Subscription dazu; broker-weiter Queue-Name,
+ *     traegt deshalb das Profil
  * @param groupEdgeDestination JMS-Topic von {@code CorporateGroupEdgeChanged}
  * @param groupEdgeSubscriptionName geteilte, dauerhafte Subscription dazu, mit Profil
  * @param maxDeliveryAttempts Zustellversuche bis zur {@code DEAD}-Quittung
@@ -60,7 +60,8 @@ public record FirmRelationSyncProperties(
     addIfBlank(missing, groupEdgeSubscriptionName, PREFIX + ".group-edge-subscription-name");
     addIfBlank(missing, resync == null ? null : resync.cron(), PREFIX + ".resync.cron");
     final String div = DivisionSyncProperties.PREFIX;
-    final DivisionSyncProperties.OAuth2 oauth2 = divisionSync == null ? null : divisionSync.oauth2();
+    final DivisionSyncProperties.OAuth2 oauth2 =
+        divisionSync == null ? null : divisionSync.oauth2();
     addIfBlank(
         missing,
         divisionSync == null ? null : divisionSync.applicationBaseUrl(),

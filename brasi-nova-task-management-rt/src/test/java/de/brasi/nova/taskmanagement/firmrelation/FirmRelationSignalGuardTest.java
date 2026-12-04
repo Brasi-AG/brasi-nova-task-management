@@ -127,8 +127,7 @@ class FirmRelationSignalGuardTest {
         .schemaVersion(1)
         .eventName(eventName)
         .tenantId(TEN)
-        .aggregateType(
-            edge ? FirmRelationSignal.EDGE_AGGREGATE : FirmRelationSignal.FIRM_AGGREGATE)
+        .aggregateType(edge ? FirmRelationSignal.EDGE_AGGREGATE : FirmRelationSignal.FIRM_AGGREGATE)
         .aggregateId(AGG)
         .aggregateVersion(2)
         .aggregateRefId(4711L)

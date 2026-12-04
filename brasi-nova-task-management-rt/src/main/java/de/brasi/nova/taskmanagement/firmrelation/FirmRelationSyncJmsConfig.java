@@ -13,8 +13,8 @@ import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
  * JMS-Verdrahtung des Firmenbeziehungs-Consumers (Intake #153, Thema 2), nur bei {@code
  * task-management.firm-relation-sync.enabled=true}; Vorbild {@code DivisionSyncJmsConfig}.
  *
- * <p>Geteilte, dauerhafte Topic-Subscription (JMS 2.0, ohne Client-ID), transaktionale Session,
- * ein Consumer je Instanz. Fest {@code autoStartup=true}: das globale {@code
+ * <p>Geteilte, dauerhafte Topic-Subscription (JMS 2.0, ohne Client-ID), transaktionale Session, ein
+ * Consumer je Instanz. Fest {@code autoStartup=true}: das globale {@code
  * spring.jms.listener.auto-startup} wird bewusst nicht gelesen (dev-ui setzt es auf {@code false}).
  * Kein {@code transactionManager} an der Factory, sonst entfaellt {@code CACHE_CONSUMER}.
  *

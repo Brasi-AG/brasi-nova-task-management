@@ -561,9 +561,7 @@ class FirmRelationProjectionIT {
     assertThatThrownBy(
             () ->
                 inTenantTx(
-                    TENANT_A_ID,
-                    TENANT_A_UUID,
-                    () -> projectionService.apply(firm, result, T1)))
+                    TENANT_A_ID, TENANT_A_UUID, () -> projectionService.apply(firm, result, T1)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Sync-Scope");
     assertThat(countRows("TASK_VERBUND_FIRMA", "FIRMA_REF", firm)).isZero();

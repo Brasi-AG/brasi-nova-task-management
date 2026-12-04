@@ -77,8 +77,7 @@ public interface TaskFirmRelationQueryRepository extends BaseTaskFirmRelationRep
    * scheiterten und der deshalb noch keinen Firmenkopf hat. {@code DEAD}-Quittungen mit {@code
    * ABTEILUNG_REF} gehoeren zum Abteilungs-Abgleich und zaehlen nicht; Quittungen ohne beide
    * Bezuege (auch der SPI-Pfad) zaehlen mit, ein zusaetzlicher Gesamtabruf ist harmlos. Die {@code
-   * DEAD}-Spur gilt
-   * bis zur Aufbewahrung der Quittungen ({@code receipt-retention}).
+   * DEAD}-Spur gilt bis zur Aufbewahrung der Quittungen ({@code receipt-retention}).
    *
    * @return eine Zeile je Mandant, nach Mandant sortiert
    */
