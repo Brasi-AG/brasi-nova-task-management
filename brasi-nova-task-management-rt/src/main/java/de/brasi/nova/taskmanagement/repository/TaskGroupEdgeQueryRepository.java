@@ -19,17 +19,22 @@ public interface TaskGroupEdgeQueryRepository extends BaseTaskGroupEdgeRepositor
 
   /**
    * Alle Kanten-Zeilen aller Mandanten in jedem Status: Grundlage des {@code CorporateGroupGraph}
-   * (Auswahl der neuesten Zeile je Kante, Gueltigkeit beim Lesen).
+   * (Auswahl der wirksamen Zeile je Kante, Gueltigkeit beim Lesen).
    *
-   * @return alle Zeilen, nach Kante und ID sortiert
+   * @return alle Zeilen, je Kante in der Reihenfolge der Regel {@code
+   *     CorporateGroupGraph.EFFECTIVE_ROW_ORDER} (die wirksame Zeile zuerst)
    */
   @GlobalQuery(
       reason =
           "Konzern-Graph: Verbuende reichen ueber Mandantengrenzen; Lesen der obersten Mutter und"
               + " Zykluspruefung vor dem Schreiben brauchen alle Kanten.")
   @NovaQuery(
-      value = "SELECT * FROM TASK_KONZERN_KANTE ORDER BY KANTE_REF, ID",
-      mssql = "SELECT * FROM [dbo].[TASK_KONZERN_KANTE] ORDER BY KANTE_REF, ID")
+      value =
+          "SELECT * FROM TASK_KONZERN_KANTE ORDER BY KANTE_REF, QUELL_VERSION DESC,"
+              + " ABGERUFEN_AM DESC, TENANT_ID, ID",
+      mssql =
+          "SELECT * FROM [dbo].[TASK_KONZERN_KANTE] ORDER BY KANTE_REF, QUELL_VERSION DESC,"
+              + " ABGERUFEN_AM DESC, TENANT_ID, ID")
   List<TaskGroupEdge> findAllForGraph();
 
   /**
@@ -67,18 +72,23 @@ public interface TaskGroupEdgeQueryRepository extends BaseTaskGroupEdgeRepositor
 
   /**
    * Alle Zeilen einer Kante in allen Mandanten, in jedem Status. Das Kanten-Signal bestimmt damit
-   * die Endpunkte (Mutter und Tochter stehen nicht in den Headern).
+   * die Endpunkte (Mutter und Tochter stehen nicht in den Headern); die Projektion bestimmt damit
+   * unter dem Graph-Lock die wirksame Zeile vor und nach dem Schreiben.
    *
    * @param edgeRef UUID der Kante in application
-   * @return die Zeilen, nach Mandant sortiert; leer, wenn die Kante nirgends bekannt ist
+   * @return die Zeilen in der Reihenfolge der Regel {@code CorporateGroupGraph.EFFECTIVE_ROW_ORDER}
+   *     (die wirksame Zeile zuerst); leer, wenn die Kante nirgends bekannt ist
    */
   @GlobalQuery(
       reason =
-          "Kanten-Signal: Mutter und Tochter der Kante stehen nur in der lokalen Projektion, in"
-              + " beliebigen Mandanten; liefert nur die Endpunkte, danach runWithTenant je Firma.")
+          "Kanten-Signal und Aenderungspruefung unter dem Graph-Lock: alle Zeilen einer Kante in"
+              + " beliebigen Mandanten bestimmen Endpunkte und wirksame Zeile.")
   @NovaQuery(
-      value = "SELECT * FROM TASK_KONZERN_KANTE WHERE KANTE_REF = :edgeRef ORDER BY TENANT_ID",
+      value =
+          "SELECT * FROM TASK_KONZERN_KANTE WHERE KANTE_REF = :edgeRef"
+              + " ORDER BY QUELL_VERSION DESC, ABGERUFEN_AM DESC, TENANT_ID, ID",
       mssql =
-          "SELECT * FROM [dbo].[TASK_KONZERN_KANTE] WHERE KANTE_REF = :edgeRef ORDER BY TENANT_ID")
+          "SELECT * FROM [dbo].[TASK_KONZERN_KANTE] WHERE KANTE_REF = :edgeRef"
+              + " ORDER BY QUELL_VERSION DESC, ABGERUFEN_AM DESC, TENANT_ID, ID")
   List<TaskGroupEdge> findAllByEdgeRef(@Param("edgeRef") UUID edgeRef);
 }
