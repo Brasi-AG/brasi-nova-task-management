@@ -11,15 +11,15 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * Serialisiert die Zykluspruefung des Konzern-Graphen ueber einen SQL-Server-Applock (Intake #153,
  * Thema 2).
  *
- * <p>Zwei Abrufe an verschiedenen Firmen sperren verschiedene Firmenkoepfe und Kanten. Pruefen beide
- * gegenlaeufige Kanten (A ueber B und B ueber A) gleichzeitig, saehe jeder den Graphen ohne die Kante
- * des anderen, und beide wuerden committen. Der exklusive Applock {@value #RESOURCE} mit {@code
- * @LockOwner = 'Transaction'} wird deshalb VOR dem Lesen des Graphen genommen und bis zum Ende der
- * laufenden Transaktion gehalten. Die zweite Transaktion wartet am Lock, bis die erste committet
- * hat, und liest danach den committeten Stand (READ COMMITTED).
+ * <p>Zwei Abrufe an verschiedenen Firmen sperren verschiedene Firmenkoepfe und Kanten. Pruefen
+ * beide gegenlaeufige Kanten (A ueber B und B ueber A) gleichzeitig, saehe jeder den Graphen ohne
+ * die Kante des anderen, und beide wuerden committen. Der exklusive Applock {@value #RESOURCE} mit
+ * {@code @LockOwner = 'Transaction'} wird deshalb VOR dem Lesen des Graphen genommen und bis zum
+ * Ende der laufenden Transaktion gehalten. Die zweite Transaktion wartet am Lock, bis die erste
+ * committet hat, und liest danach den committeten Stand (READ COMMITTED).
  *
- * <p>Der Lock gilt nur in einer aktiven Schreib-Transaktion ({@link IllegalStateException}
- * sonst). Wird er innerhalb des Timeouts nicht erworben (Rueckgabewert {@code < 0}), wirft {@link
+ * <p>Der Lock gilt nur in einer aktiven Schreib-Transaktion ({@link IllegalStateException} sonst).
+ * Wird er innerhalb des Timeouts nicht erworben (Rueckgabewert {@code < 0}), wirft {@link
  * #acquireExclusive()} eine {@link IllegalStateException}; der Abgleich stellt das Signal dann neu
  * zu, am Zustelllimit wird es als {@code DEAD} quittiert.
  */
@@ -32,8 +32,8 @@ public class CorporateGroupGraphLock {
   static final String RESOURCE = "TASK_KONZERN_GRAPH";
 
   /**
-   * Der Rueckgabewert wird per SELECT gelesen. Das vorangestellte SELECT auf eine Tabelle oeffnet bei
-   * {@code IMPLICIT_TRANSACTIONS} (JDBC mit autoCommit=false) die DB-Transaktion; {@code
+   * Der Rueckgabewert wird per SELECT gelesen. Das vorangestellte SELECT auf eine Tabelle oeffnet
+   * bei {@code IMPLICIT_TRANSACTIONS} (JDBC mit autoCommit=false) die DB-Transaktion; {@code
    * sp_getapplock} mit {@code @LockOwner = 'Transaction'} liefert sonst als erste Anweisung der
    * Transaktion -999. Muster wie der Menue-Umhaengelock in application.
    */
@@ -57,8 +57,7 @@ public class CorporateGroupGraphLock {
    */
   public CorporateGroupGraphLock(
       final JdbcTemplate jdbcTemplate,
-      @Value("${task-management.firm-relation.graph-lock-timeout-ms:10000}")
-          final long timeoutMs) {
+      @Value("${task-management.firm-relation.graph-lock-timeout-ms:10000}") final long timeoutMs) {
     this.jdbcTemplate = jdbcTemplate;
     this.timeoutMs = timeoutMs;
   }

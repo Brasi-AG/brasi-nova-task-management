@@ -82,8 +82,7 @@ public class FirmRelationProjectionService {
    * nimmt die Methode den Applock {@link CorporateGroupGraphLock} und prueft vor dem Schreiben im
    * Speicher, ob die wirksamen Kanten danach einen Konzern-Zyklus bilden; dann bleibt alles
    * unveraendert ({@link FirmRelationApplyOutcome#CYCLE_REJECTED}, WARN mit den Firmen-IDs). Eine
-   * reine Auffrischung (gleicher Inhalt, nur Abrufzeit oder Version) braucht weder Lock noch
-   * Graph.
+   * reine Auffrischung (gleicher Inhalt, nur Abrufzeit oder Version) braucht weder Lock noch Graph.
    *
    * <p>{@link FirmRelationFetchResult.NotFound}: Kopf deaktivieren (fuer eine nie gesehene Firma
    * einen Grabstein anlegen), Dienstleister leeren, laufenden Zeitraum schliessen und die aktiven

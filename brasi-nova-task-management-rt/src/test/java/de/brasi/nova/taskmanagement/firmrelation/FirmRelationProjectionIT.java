@@ -82,8 +82,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Lesen; Abweisen eines Zyklus; Dienstleisterwechsel mit Zeitraeumen; Neuheitsregel und
  * Wiederholung ohne neue Zeilen; Kanten-Signal ueber zwei Mandanten mit Wiederherstellung des
  * aeusseren Mandanten; Mandanten fuer den Nachtlauf und Aufbewahrung der Quittungen; Schreibschutz
- * ausserhalb des Sync-Scopes; Graph-Lock bei gegenlaeufigen Kanten zweier paralleler
- * Transaktionen.
+ * ausserhalb des Sync-Scopes; Graph-Lock bei gegenlaeufigen Kanten zweier paralleler Transaktionen.
  *
  * <p>Jeder Aufruf von {@code apply} laeuft wie im Abgleich im {@link FirmRelationSyncScope}, in
  * einem eigenen {@link TransactionTemplate} und unter dem Mandantenkontext. Abrufstart-Zeiten sind
