@@ -1877,6 +1877,17 @@
           "label": null,
           "description": null,
           "dtoProjections": []
+        },
+        {
+          "name": "settingFirmId",
+          "javaType": "java.lang.Long",
+          "source": "PERSISTED",
+          "columnName": "SETZENDE_FIRMA_ID",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
         }
       ],
       "dtoSchemas": [
