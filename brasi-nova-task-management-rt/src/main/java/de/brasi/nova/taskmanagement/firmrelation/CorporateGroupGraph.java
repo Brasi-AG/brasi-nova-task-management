@@ -25,10 +25,10 @@ import java.util.UUID;
 /**
  * Lese-Graph der Konzern-Kanten (Intake #153, Thema 2), reine Klasse ohne Datenbankzugriff.
  *
- * <p>Dieselbe Kante kann in mehreren Mandanten projiziert sein. Je Kante gilt genau eine Zeile,
- * die wirksame Zeile nach {@link #EFFECTIVE_ROW_ORDER}. Eine Kante wirkt an einem Stichtag, wenn
- * ihre Zeile aktiv ist ({@code ENTITY_STATUS = ACTIVE}), ihr Status aus application {@code ACTIVE}
- * ist und der Stichtag in {@code [validFrom, validTo]} liegt (beide Grenzen eingeschlossen, leer =
+ * <p>Dieselbe Kante kann in mehreren Mandanten projiziert sein. Je Kante gilt genau eine Zeile, die
+ * wirksame Zeile nach {@link #EFFECTIVE_ROW_ORDER}. Eine Kante wirkt an einem Stichtag, wenn ihre
+ * Zeile aktiv ist ({@code ENTITY_STATUS = ACTIVE}), ihr Status aus application {@code ACTIVE} ist
+ * und der Stichtag in {@code [validFrom, validTo]} liegt (beide Grenzen eingeschlossen, leer =
  * offen). Die Gueltigkeit wird beim Lesen ausgewertet, ein Ablauf braucht kein neues Ereignis.
  */
 public final class CorporateGroupGraph {
@@ -39,11 +39,12 @@ public final class CorporateGroupGraph {
   /**
    * Die einzige Regel fuer die wirksame Zeile einer Kante, die erste Zeile dieser Ordnung gilt:
    * Quell-Version absteigend, Abrufzeit absteigend, dann {@code TENANT_ID} aufsteigend, dann {@code
-   * ID} aufsteigend. Version und Abrufzeit entsprechen der Neuheitsregel der Projektion; Mandant und
-   * ID sind fachlich neutral und machen nur den Gleichstand eindeutig, damit Aenderungspruefung,
-   * Graph-Aufbau und Abfragen dieselbe Zeile waehlen, unabhaengig von der Lesereihenfolge. Fehlende
-   * Abrufzeit gilt als aelteste, fehlende ID (noch nicht gespeicherte Zeile) als groesste. Die
-   * Abfragen in {@code TaskGroupEdgeQueryRepository} sortieren in derselben Reihenfolge.
+   * ID} aufsteigend. Version und Abrufzeit entsprechen der Neuheitsregel der Projektion; Mandant
+   * und ID sind fachlich neutral und machen nur den Gleichstand eindeutig, damit
+   * Aenderungspruefung, Graph-Aufbau und Abfragen dieselbe Zeile waehlen, unabhaengig von der
+   * Lesereihenfolge. Fehlende Abrufzeit gilt als aelteste, fehlende ID (noch nicht gespeicherte
+   * Zeile) als groesste. Die Abfragen in {@code TaskGroupEdgeQueryRepository} sortieren in
+   * derselben Reihenfolge.
    */
   static final Comparator<Edge> EFFECTIVE_ROW_ORDER =
       Comparator.comparingInt(Edge::sourceVersion)
@@ -182,9 +183,9 @@ public final class CorporateGroupGraph {
   }
 
   /**
-   * Sucht einen Zyklus ueber eine der angegebenen Kanten: Fuer eine wirksame Kante Mutter -> Tochter
-   * liegt ein Zyklus vor, wenn die Tochter an einem Tag im Fenster der Kante ihre Mutter ueber
-   * Kanten erreicht, die an genau diesem Tag alle wirken.
+   * Sucht einen Zyklus ueber eine der angegebenen Kanten: Fuer eine wirksame Kante Mutter ->
+   * Tochter liegt ein Zyklus vor, wenn die Tochter an einem Tag im Fenster der Kante ihre Mutter
+   * ueber Kanten erreicht, die an genau diesem Tag alle wirken.
    *
    * <p>Inkrementell statt je Stichtag ueber den Gesamtgraphen: Die Nachbarschaft wird einmal je
    * Aufruf aufgebaut. Je gepruefter Kante werden zuerst die Firmen bestimmt, die von der Tochter
@@ -291,10 +292,7 @@ public final class CorporateGroupGraph {
 
   /** Breitensuche von {@code from} nach {@code to} ueber Kanten, die am Stichtag wirken. */
   private static Optional<List<UUID>> findPath(
-      final UUID from,
-      final UUID to,
-      final Map<UUID, List<Edge>> outgoing,
-      final LocalDate day) {
+      final UUID from, final UUID to, final Map<UUID, List<Edge>> outgoing, final LocalDate day) {
     final Map<UUID, UUID> predecessor = new HashMap<>();
     final Set<UUID> visited = new HashSet<>();
     final Deque<UUID> queue = new ArrayDeque<>();
