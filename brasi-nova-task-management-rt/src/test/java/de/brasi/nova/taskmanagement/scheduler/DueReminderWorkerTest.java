@@ -211,8 +211,7 @@ class DueReminderWorkerTest {
     stubDueTask();
     when(foreignRecipientReader.assigneeRecipients(TASK_ID, TENANT_ID))
         .thenReturn(
-            new ForeignRecipients(
-                Map.of(FIRM_X, List.of(X_ASSIGNEE_A, X_ASSIGNEE_B)), Map.of()));
+            new ForeignRecipients(Map.of(FIRM_X, List.of(X_ASSIGNEE_A, X_ASSIGNEE_B)), Map.of()));
     org.mockito.Mockito.doThrow(new BusinessRuleException("UNIQUE-Konflikt"))
         .when(emitter)
         .emitOnce(

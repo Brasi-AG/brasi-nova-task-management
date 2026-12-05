@@ -2279,8 +2279,7 @@ class TaskCommandServiceTest {
 
     service.patch(task.getUuid(), statusPatch(TaskStatusCodes.DONE));
 
-    assertThat(emitted)
-        .containsExactly(FIRM_X + "/" + X_MEMBER + "/" + NotificationTypeCodes.DONE);
+    assertThat(emitted).containsExactly(FIRM_X + "/" + X_MEMBER + "/" + NotificationTypeCodes.DONE);
     verify(notificationService, never())
         .emit(eq(USER_REF), any(), any(), any(), any(), any(), any());
   }
