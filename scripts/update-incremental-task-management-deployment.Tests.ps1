@@ -1198,3 +1198,433 @@ Describe "incremental updater path guard before recursive delete" {
     $recursive | Should -BeGreaterThan 0
   }
 }
+
+# Zip-Slip-Schutz vor Expand-Archive im Bundle-Cache. Muster: keel-platform-infrastructure,
+# scripts/update-incremental-kpl-deployment.Tests.ps1 (Describe "archive entry check before extraction"), hier
+# zusaetzlich mit der Sperre fuer ein nicht leeres Archiv ohne Eintraege und der Maskierung von U+2028/U+2029.
+# Alle boesartigen Archive entstehen zur Laufzeit unter TestDrive (ZipArchive.CreateEntry ohne Normalisierung oder
+# gezielt veraenderte Bytes), keines liegt als Binaerdatei im Repository.
+Describe "incremental updater archive entry check before extraction" {
+  BeforeAll {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $script:ArchiveFunctionNames = @("Format-SafeLogText", "Get-ArchiveEntryViolation", "Assert-ArchiveEntriesSafe")
+    $script:ArchiveFunctionAsts = Get-UpdaterFunctions $script:ArchiveFunctionNames
+    # Assert-ArchiveEntriesSafe ruft Get-ArchiveEntryViolation und Format-SafeLogText auf; die drei Funktionen werden
+    # gemeinsam in den Testbereich geladen
+    $script:ArchiveCheckSource = (@($script:ArchiveFunctionAsts) | ForEach-Object { $_.Extent.Text }) -join "`r`n"
+    if (-not $script:ArchiveCheckSource) { $script:ArchiveCheckSource = "# Funktionen fehlen im Updater" }
+
+    # ZIP mit genau diesen rohen Eintragsnamen (ZipArchive.CreateEntry, keine Normalisierung); Eintraege mit / oder \
+    # am Ende sind Ordner ohne Inhalt, alle anderen enthalten "x"
+    function New-RawZip([string]$Path, [string[]]$EntryNames) {
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+      $archive = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
+      try {
+        foreach ($name in $EntryNames) {
+          $entry = $archive.CreateEntry($name)
+          if (-not ($name.EndsWith("/") -or $name.EndsWith("\"))) {
+            $stream = $entry.Open()
+            try {
+              $bytes = [System.Text.Encoding]::ASCII.GetBytes("x")
+              $stream.Write($bytes, 0, $bytes.Length)
+            } finally {
+              $stream.Dispose()
+            }
+          }
+        }
+      } finally {
+        $archive.Dispose()
+      }
+    }
+
+    # Leeres ZIP (nur der 22 Byte lange Endsatz, wie ZipOutputStream ihn fuer ein Bundle ohne Dateien schreibt) mit
+    # angehaengtem Archivkommentar: lesbar, keine Eintraege, aber laenger als ein leeres Archiv
+    function New-CommentOnlyZip([string]$Path) {
+      New-RawZip $Path @()
+      $bytes = [System.IO.File]::ReadAllBytes($Path)
+      $comment = [System.Text.Encoding]::ASCII.GetBytes("hidden payload")
+      $bytes[20] = [byte]$comment.Length
+      $bytes[21] = 0
+      [System.IO.File]::WriteAllBytes($Path, [byte[]]($bytes + $comment))
+    }
+
+    # ZIP mit lokalen Eintragskoepfen und Daten, dessen Endsatz aber kein Zentralverzeichnis nennt: der ZIP-Leser
+    # liefert keine Eintraege, die Datei ist trotzdem nicht leer
+    function New-LocalHeadersOnlyZip([string]$Path) {
+      New-RawZip $Path @("lib/dep.jar", "../evil.txt")
+      $bytes = [System.IO.File]::ReadAllBytes($Path)
+      $endOffset = $bytes.Length - 22
+      $directoryOffset = [BitConverter]::ToInt32($bytes, $endOffset + 16)
+      $end = New-Object byte[] 22
+      [Array]::Copy($bytes, $endOffset, $end, 0, 22)
+      for ($i = 8; $i -lt 16; $i++) { $end[$i] = 0 }
+      [Array]::Copy([BitConverter]::GetBytes([int]$directoryOffset), 0, $end, 16, 4)
+      $local = New-Object byte[] $directoryOffset
+      [Array]::Copy($bytes, 0, $local, 0, $directoryOffset)
+      [System.IO.File]::WriteAllBytes($Path, [byte[]]($local + $end))
+    }
+
+    # ZIP mit einem Eintrag ohne Namen: CreateEntry nimmt keinen leeren Namen an, darum wird im Zentralverzeichnis
+    # die Namenslaenge des Eintrags "x" auf 0 gesetzt und das Byte als Eintragskommentar gefuehrt
+    function New-EmptyNameZip([string]$Path) {
+      New-RawZip $Path @("x")
+      $bytes = [System.IO.File]::ReadAllBytes($Path)
+      $directoryOffset = [BitConverter]::ToInt32($bytes, $bytes.Length - 22 + 16)
+      $bytes[$directoryOffset + 28] = 0
+      $bytes[$directoryOffset + 29] = 0
+      $bytes[$directoryOffset + 32] = 1
+      $bytes[$directoryOffset + 33] = 0
+      [System.IO.File]::WriteAllBytes($Path, $bytes)
+    }
+
+    # Archiv nach Art: raw (New-RawZip mit $EntryNames), comment (New-CommentOnlyZip), local (New-LocalHeadersOnlyZip)
+    function Write-TestArchive([string]$Path, [string]$Kind, [string[]]$EntryNames) {
+      switch ($Kind) {
+        "raw" { New-RawZip $Path $EntryNames }
+        "comment" { New-CommentOnlyZip $Path }
+        "local" { New-LocalHeadersOnlyZip $Path }
+        default { throw "Unbekannte Archivart $Kind" }
+      }
+    }
+
+    # Updater-Lauf aus einem Asset-Ordner: das Drittanbieter-Bundle third.zip entsteht mit Write-TestArchive (Cache
+    # fehlt), Snapshot- und interne Bundles liegen leer im Cache. files[] nennt $LibPath (eine Datei mit Inhalt "x");
+    # ohne $LibPath hat das Drittanbieter-Bundle keine Dateien.
+    function New-BundleArchiveFixture([string]$Name, [string]$Kind, [string[]]$EntryNames, [string]$LibPath) {
+      $base = Join-Path $TestDrive $Name
+      $root = Join-Path $base "svc"
+      $assets = Join-Path $base "assets"
+      New-Item -ItemType Directory -Force -Path $assets, (Join-Path $root "current") | Out-Null
+      Set-Content -LiteralPath (Join-Path $root "current\sentinel.txt") -Value "previous release" -Encoding ASCII
+      $app = Join-Path $assets "app.jar"
+      Set-Content -LiteralPath $app -Value "app" -Encoding ASCII
+      $bundleAsset = Join-Path $assets "third.zip"
+      Write-TestArchive $bundleAsset $Kind $EntryNames
+      $libSample = Join-Path $base "lib-sample.bin"
+      [System.IO.File]::WriteAllBytes($libSample, [System.Text.Encoding]::ASCII.GetBytes("x"))
+      $files = @(@{ path = "application/app.jar"; fileName = "app.jar"; classification = "application"; sha256 = Get-TestSha256 $app; size = (Get-Item -LiteralPath $app).Length })
+      $thirdCount = 0
+      if ($LibPath) {
+        $files += @{ path = $LibPath; fileName = (Split-Path -Leaf $LibPath); classification = "third-party-dependencies"; sha256 = Get-TestSha256 $libSample; size = 1 }
+        $thirdCount = 1
+      }
+      $manifest = @{
+        schemaVersion = 1
+        applicationArtifact = @{ path = "application/app.jar"; fileName = "app.jar"; sha256 = Get-TestSha256 $app; size = (Get-Item -LiteralPath $app).Length }
+        bundles = @(
+          @{ classification = "snapshot-dependencies"; fileName = "snapshot.zip"; contentSha256 = (Get-LabelSha256 "zip-snapshot"); sha256 = (Get-LabelSha256 "unused"); size = 0; fileCount = 0 },
+          @{ classification = "internal-dependencies"; fileName = "internal.zip"; contentSha256 = (Get-LabelSha256 "zip-internal"); sha256 = (Get-LabelSha256 "unused"); size = 0; fileCount = 0 },
+          @{ classification = "third-party-dependencies"; fileName = "third.zip"; contentSha256 = (Get-LabelSha256 "zip-third"); sha256 = Get-TestSha256 $bundleAsset; size = (Get-Item -LiteralPath $bundleAsset).Length; fileCount = $thirdCount }
+        )
+        files = $files
+        summary = @{ fileCount = $files.Count }
+      }
+      $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $assets "deployment-manifest.json") -Encoding UTF8
+      foreach ($label in @("zip-snapshot", "zip-internal")) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $root ("cache\" + (Get-LabelSha256 $label))) | Out-Null
+      }
+      @{ Base = $base; Root = $root; Assets = $assets; BundleCache = (Join-Path $root ("cache\" + (Get-LabelSha256 "zip-third"))) }
+    }
+
+    # Nichts entpackt und nichts getauscht: Bundle-Cache fehlt, alter Stand liegt unveraendert in current
+    function Assert-NothingExtracted([hashtable]$Fixture) {
+      Test-Path -LiteralPath $Fixture.BundleCache | Should -Be $false
+      @(Get-ChildItem -LiteralPath $Fixture.Base -Recurse -Force -Filter "evil.txt").Count | Should -Be 0
+      Test-Path -LiteralPath (Join-Path $Fixture.Root "current\sentinel.txt") -PathType Leaf | Should -Be $true
+      Test-Path -LiteralPath (Join-Path $Fixture.Root "current\deployment-manifest.json") | Should -Be $false
+    }
+  }
+
+  It "defines <name> in the updater" -ForEach @(
+    @{ name = "Format-SafeLogText" },
+    @{ name = "Get-ArchiveEntryViolation" },
+    @{ name = "Assert-ArchiveEntriesSafe" }
+  ) {
+    @($script:ArchiveFunctionAsts | Where-Object { $_.Name -eq $name }).Count | Should -Be 1
+  }
+
+  It "masks the control or line separator character <label> in log text" -ForEach @(
+    @{ label = "NUL"; text = "a" + [char]0x00 + "b"; expected = 'a\u0000b' },
+    @{ label = "TAB"; text = "a" + [char]0x09 + "b"; expected = 'a\u0009b' },
+    @{ label = "LF"; text = "a" + [char]0x0A + "b"; expected = 'a\u000Ab' },
+    @{ label = "CR"; text = "a" + [char]0x0D + "b"; expected = 'a\u000Db' },
+    @{ label = "CRLF"; text = "a" + [char]0x0D + [char]0x0A + "b"; expected = 'a\u000D\u000Ab' },
+    @{ label = "ESC"; text = "a" + [char]0x1B + "b"; expected = 'a\u001Bb' },
+    @{ label = "DEL"; text = "a" + [char]0x7F + "b"; expected = 'a\u007Fb' },
+    @{ label = "U+0085"; text = "a" + [char]0x85 + "b"; expected = 'a\u0085b' },
+    @{ label = "U+2028"; text = "a" + [char]0x2028 + "b"; expected = 'a\u2028b' },
+    @{ label = "U+2029"; text = "a" + [char]0x2029 + "b"; expected = 'a\u2029b' },
+    @{ label = "U+2028 forged log line"; text = "lib/x.jar" + [char]0x2028 + "DEPLOY SUCCESS"; expected = 'lib/x.jar\u2028DEPLOY SUCCESS' }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+
+    Format-SafeLogText $text | Should -BeExactly $expected
+  }
+
+  It "leaves log text without control or line separator characters unchanged (<label>)" -ForEach @(
+    @{ label = "empty"; text = "" },
+    @{ label = "path"; text = "lib/sub\x-1.0.jar" },
+    @{ label = "space and quote"; text = "lib/a b'c.jar" },
+    @{ label = "non-ASCII letter"; text = "lib/" + [char]0x00E9 + ".jar" },
+    @{ label = "U+2027 next to the separators"; text = "lib/a" + [char]0x2027 + "b.jar" }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+
+    Format-SafeLogText $text | Should -BeExactly $text
+  }
+
+  # Die Namen werden direkt an Get-ArchiveEntryViolation gegeben: der ZIP-Schreiber von Windows PowerShell 5.1 (.NET
+  # Framework) nimmt ASCII-Steuerzeichen (LF, CR, TAB, ESC) im Namen nicht an, ein Archiv mit solchen Namen laesst
+  # sich im Test dort nicht bauen. Mit DEL, U+0085, U+2028 und U+2029 geht es; siehe die folgenden Tests.
+  It "rejects the entry name with <label> as its own reason and masks it in the message" -ForEach @(
+    @{ label = "LF forged log line"; entry = "lib/x.jar" + [char]0x0A + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u000ADEPLOY SUCCESS' },
+    @{ label = "CRLF forged log line"; entry = "lib/x.jar" + [char]0x0D + [char]0x0A + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u000D\u000ADEPLOY SUCCESS' },
+    @{ label = "TAB"; entry = "lib/a" + [char]0x09 + "b.jar"; masked = 'lib/a\u0009b.jar' },
+    @{ label = "ESC"; entry = "lib/" + [char]0x1B + "red.jar"; masked = 'lib/\u001Bred.jar' },
+    @{ label = "NUL"; entry = "lib/a" + [char]0x00 + "b.jar"; masked = 'lib/a\u0000b.jar' },
+    @{ label = "DEL"; entry = "lib/a" + [char]0x7F + "b.jar"; masked = 'lib/a\u007Fb.jar' },
+    @{ label = "U+0085"; entry = "lib/a" + [char]0x85 + "b.jar"; masked = 'lib/a\u0085b.jar' },
+    @{ label = "U+2028 forged log line"; entry = "lib/x.jar" + [char]0x2028 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u2028DEPLOY SUCCESS' },
+    @{ label = "U+2029 forged log line"; entry = "lib/x.jar" + [char]0x2029 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u2029DEPLOY SUCCESS' },
+    @{ label = "dot-dot plus LF"; entry = "../evil" + [char]0x0A + "DEPLOY SUCCESS"; masked = '../evil\u000ADEPLOY SUCCESS' },
+    @{ label = "dot-dot plus ESC"; entry = "lib/../" + [char]0x1B + "evil.txt"; masked = 'lib/../\u001Bevil.txt' }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+
+    $message = Get-ArchiveEntryViolation "C:\bundles\bundle.zip" $entry "C:\cache\content\"
+
+    # Eigener Grund vor allen anderen Pruefungen, Name nur in maskierter Form
+    $message | Should -BeExactly ("Archiv 'C:\bundles\bundle.zip' enthaelt unzulaessigen Eintrag '" + $masked + "' (Steuerzeichen im Namen) - nichts entpackt, Abbruch vor dem Stop.")
+    # Kein Zeilenumbruch und kein anderes Steuer- oder Trennzeichen: die Meldung bleibt genau eine Logzeile
+    $message | Should -Not -Match '[\x00-\x1F\x7F-\x9F\u2028\u2029]'
+  }
+
+  It "rejects the archive entry with <label> and does not extract anything" -ForEach @(
+    @{ label = "DEL"; entry = "lib/a" + [char]0x7F + "b.jar"; masked = 'lib/a\u007Fb.jar' },
+    @{ label = "U+0085"; entry = "lib/x.jar" + [char]0x85 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u0085DEPLOY SUCCESS' },
+    @{ label = "U+2028"; entry = "lib/x.jar" + [char]0x2028 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u2028DEPLOY SUCCESS' },
+    @{ label = "U+2029"; entry = "lib/x.jar" + [char]0x2029 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u2029DEPLOY SUCCESS' }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+    $base = Join-Path $TestDrive ("unit-ctrl-" + (Get-LabelSha256 $entry).Substring(0, 12))
+    $archive = Join-Path $base "bundle.zip"
+    $destination = Join-Path $base "cache\content"
+    New-RawZip $archive @("lib/ok.jar", $entry)
+
+    { Assert-ArchiveEntriesSafe -ArchivePath $archive -DestinationPath $destination } |
+      Should -Throw ("*'" + $masked + "' (Steuerzeichen im Namen) - nichts entpackt*")
+    Test-Path -LiteralPath $destination | Should -Be $false
+    { Remove-Item -LiteralPath $archive -Force } | Should -Not -Throw
+  }
+
+  It "accepts a benign entry name in Get-ArchiveEntryViolation" {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+
+    Get-ArchiveEntryViolation "C:\bundles\bundle.zip" "lib/sub/x-1.0.jar" "C:\cache\content\" | Should -BeNullOrEmpty
+  }
+
+  It "rejects an empty entry name in Get-ArchiveEntryViolation (<label>)" -ForEach @(
+    @{ label = "empty string"; entry = "" },
+    @{ label = "null"; entry = $null }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+
+    Get-ArchiveEntryViolation "C:\bundles\bundle.zip" $entry "C:\cache\content\" |
+      Should -BeExactly "Archiv 'C:\bundles\bundle.zip' enthaelt unzulaessigen Eintrag '' (leerer Name) - nichts entpackt, Abbruch vor dem Stop."
+  }
+
+  It "rejects an archive entry without a name and does not extract anything" {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+    $base = Join-Path $TestDrive "unit-empty-name"
+    $archive = Join-Path $base "bundle.zip"
+    $destination = Join-Path $base "cache\content"
+    New-EmptyNameZip $archive
+
+    { Assert-ArchiveEntriesSafe -ArchivePath $archive -DestinationPath $destination } |
+      Should -Throw "*Eintrag '' (leerer Name) - nichts entpackt*"
+    Test-Path -LiteralPath $destination | Should -Be $false
+    { Remove-Item -LiteralPath $archive -Force } | Should -Not -Throw
+  }
+
+  It "rejects the archive entry <entry> with the reason <reason> and names it" -ForEach @(
+    @{ entry = "../evil.txt"; reason = "..-Segment" },
+    @{ entry = "..\evil.txt"; reason = "..-Segment" },
+    @{ entry = "a/../../evil.txt"; reason = "..-Segment" },
+    @{ entry = "a\..\..\evil.txt"; reason = "..-Segment" },
+    @{ entry = "lib/../evil.txt"; reason = "..-Segment" },
+    @{ entry = "lib/.."; reason = "..-Segment" },
+    @{ entry = "/evil.txt"; reason = "absoluter Pfad oder UNC" },
+    @{ entry = "\evil.txt"; reason = "absoluter Pfad oder UNC" },
+    @{ entry = "\\server\share\evil.txt"; reason = "absoluter Pfad oder UNC" },
+    @{ entry = "//server/share/evil.txt"; reason = "absoluter Pfad oder UNC" },
+    @{ entry = "C:/evil.txt"; reason = "Laufwerksangabe oder Datenstrom" },
+    @{ entry = "C:\evil.txt"; reason = "Laufwerksangabe oder Datenstrom" },
+    @{ entry = "C:evil.txt"; reason = "Laufwerksangabe oder Datenstrom" },
+    @{ entry = "lib/x.jar:evil"; reason = "Laufwerksangabe oder Datenstrom" },
+    @{ entry = "lib/x.jar::`$DATA"; reason = "Laufwerksangabe oder Datenstrom" },
+    @{ entry = "."; reason = "Ziel nicht unterhalb von" },
+    @{ entry = "./"; reason = "Ziel nicht unterhalb von" },
+    @{ entry = "lib/x?.jar"; reason = "Ziel nicht unterhalb von" }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+    $base = Join-Path $TestDrive ("unit-" + (Get-LabelSha256 $entry).Substring(0, 12))
+    $archive = Join-Path $base "bundle.zip"
+    $destination = Join-Path $base "cache\content"
+    New-RawZip $archive @("lib/ok.jar", $entry)
+
+    $failure = $null
+    try {
+      Assert-ArchiveEntriesSafe -ArchivePath $archive -DestinationPath $destination
+    } catch {
+      $failure = $_.Exception.Message
+    }
+
+    $failure | Should -Not -BeNullOrEmpty
+    $failure.Contains("enthaelt unzulaessigen Eintrag '" + $entry + "' (" + $reason) | Should -BeTrue
+    $failure.Contains("nichts entpackt") | Should -BeTrue
+    Test-Path -LiteralPath $destination | Should -Be $false
+    @(Get-ChildItem -LiteralPath $base -Recurse -Force -Filter "evil.txt").Count | Should -Be 0
+    # Das Archiv ist wieder geschlossen
+    { Remove-Item -LiteralPath $archive -Force } | Should -Not -Throw
+  }
+
+  It "rejects an archive that is not empty but lists no entries (<label>)" -ForEach @(
+    @{ label = "archive comment only"; kind = "comment" },
+    @{ label = "local entries without central directory"; kind = "local" }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+    $base = Join-Path $TestDrive ("unit-noentries-" + (Get-LabelSha256 $label).Substring(0, 12))
+    $archive = Join-Path $base "bundle.zip"
+    $destination = Join-Path $base "cache\content"
+    Write-TestArchive $archive $kind @()
+    $reader = [System.IO.Compression.ZipFile]::OpenRead($archive)
+    try { $reader.Entries.Count | Should -Be 0 } finally { $reader.Dispose() }
+    (Get-Item -LiteralPath $archive).Length | Should -BeGreaterThan 22
+
+    { Assert-ArchiveEntriesSafe -ArchivePath $archive -DestinationPath $destination } |
+      Should -Throw ("*Archiv '" + $archive + "' enthaelt keine Eintraege, ist aber nicht leer*nichts entpackt*")
+    Test-Path -LiteralPath $destination | Should -Be $false
+    { Remove-Item -LiteralPath $archive -Force } | Should -Not -Throw
+  }
+
+  It "accepts an empty archive as the DistBuilder writes it for a bundle without files" {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+    $base = Join-Path $TestDrive "unit-empty-archive"
+    $archive = Join-Path $base "bundle.zip"
+    New-RawZip $archive @()
+    (Get-Item -LiteralPath $archive).Length | Should -Be 22
+
+    { Assert-ArchiveEntriesSafe -ArchivePath $archive -DestinationPath (Join-Path $base "cache\content") } | Should -Not -Throw
+    { Remove-Item -LiteralPath $archive -Force } | Should -Not -Throw
+  }
+
+  It "accepts nested entries, folder entries and both separators (destination <destination>)" -ForEach @(
+    @{ destination = "cache\content" },
+    @{ destination = "cache\content\" },
+    @{ destination = "CACHE\Content" }
+  ) {
+    . ([scriptblock]::Create($script:ArchiveCheckSource))
+    $base = Join-Path $TestDrive ("unit-ok-" + (Get-LabelSha256 $destination).Substring(0, 12))
+    $archive = Join-Path $base "bundle.zip"
+    New-RawZip $archive @("lib/", "lib/x.jar", "lib/sub/y.jar", "lib\z.jar", "lib/..x.jar", "lib/a..b.jar")
+
+    { Assert-ArchiveEntriesSafe -ArchivePath $archive -DestinationPath (Join-Path $base $destination) } | Should -Not -Throw
+    { Remove-Item -LiteralPath $archive -Force } | Should -Not -Throw
+  }
+
+  It "checks the archive entries after the SHA check and right before every Expand-Archive" {
+    $lines = @(Get-Content -LiteralPath $script:UpdaterPath)
+    $expands = 0
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i] -match '^\s*Expand-Archive\s+-LiteralPath\s+(\$\w+)\s+-DestinationPath\s+(\$\w+)') {
+        $expands++
+        $archiveVariable = [regex]::Escape($Matches[1])
+        $destinationVariable = [regex]::Escape($Matches[2])
+        $window = @($lines[[Math]::Max(0, $i - 3)..($i - 1)])
+        $checks = @($window | Where-Object { $_ -match ('^\s*Assert-ArchiveEntriesSafe\s+-ArchivePath\s+' + $archiveVariable + '\s+-DestinationPath\s+' + $destinationVariable + '\s*$') })
+        $checks.Count | Should -Be 1
+      }
+    }
+    $expands | Should -BeGreaterThan 0
+    $source = (Get-UpdaterFunctions @("Ensure-BundleCache") | Select-Object -First 1).Extent.Text
+    $source.IndexOf("Bundle SHA mismatch") | Should -BeGreaterThan 0
+    $source.IndexOf("Assert-ArchiveEntriesSafe") | Should -BeGreaterThan $source.IndexOf("Bundle SHA mismatch")
+  }
+
+  It "stops the updater on the bundle entry <entry> before extracting anything" -ForEach @(
+    @{ entry = "../evil.txt" },
+    @{ entry = "..\evil.txt" },
+    @{ entry = "a/../../evil.txt" },
+    @{ entry = "/evil.txt" },
+    @{ entry = "\evil.txt" },
+    @{ entry = "C:/evil.txt" },
+    @{ entry = "C:evil.txt" },
+    @{ entry = "lib/dep.jar:evil.txt" },
+    @{ entry = "./" }
+  ) {
+    $fixture = New-BundleArchiveFixture ("zip-" + (Get-LabelSha256 $entry).Substring(0, 12)) "raw" @("lib/dep.jar", $entry) "lib/dep.jar"
+
+    $result = Invoke-Updater @{ DeploymentRoot = $fixture.Root; AssetsDirectory = $fixture.Assets }
+
+    $result.Failure | Should -Not -BeNullOrEmpty
+    $result.Failure.Contains("'" + $entry + "'") | Should -BeTrue
+    $result.Failure.Contains("nichts entpackt") | Should -BeTrue
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    Assert-NothingExtracted $fixture
+    @(Get-ChildItem -LiteralPath $fixture.Root -Recurse -Force -Filter "dep.jar").Count | Should -Be 0
+  }
+
+  It "stops the updater on a bundle entry with <label> before extracting anything and keeps the log to one line" -ForEach @(
+    @{ label = "U+0085"; entry = "lib/x.jar" + [char]0x85 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u0085DEPLOY SUCCESS' },
+    @{ label = "U+2028"; entry = "lib/x.jar" + [char]0x2028 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u2028DEPLOY SUCCESS' },
+    @{ label = "U+2029"; entry = "lib/x.jar" + [char]0x2029 + "DEPLOY SUCCESS"; masked = 'lib/x.jar\u2029DEPLOY SUCCESS' }
+  ) {
+    $fixture = New-BundleArchiveFixture ("zip-ctrl-" + (Get-LabelSha256 $entry).Substring(0, 12)) "raw" @("lib/dep.jar", $entry) "lib/dep.jar"
+
+    $result = Invoke-Updater @{ DeploymentRoot = $fixture.Root; AssetsDirectory = $fixture.Assets }
+
+    $result.Failure | Should -Not -BeNullOrEmpty
+    $result.Failure.Contains($masked) | Should -BeTrue
+    $result.Failure.Contains("Steuerzeichen im Namen") | Should -BeTrue
+    $result.Failure | Should -Not -Match '[\x00-\x1F\x7F-\x9F\u2028\u2029]'
+    # Der Name steht nirgends im Log roh, und keine Zeile meldet einen vorgetaeuschten Erfolg
+    $result.Output.Contains($entry) | Should -BeFalse
+    @($result.Output -split "\r?\n|\u0085|\u2028|\u2029" | Where-Object { $_ -match 'DEPLOY SUCCESS' }).Count | Should -Be 0
+    Assert-NothingExtracted $fixture
+  }
+
+  It "stops the updater on a bundle that is not empty but lists no entries (<label>)" -ForEach @(
+    @{ label = "archive comment only"; kind = "comment" },
+    @{ label = "local entries without central directory"; kind = "local" }
+  ) {
+    $fixture = New-BundleArchiveFixture ("zip-noentries-" + (Get-LabelSha256 $label).Substring(0, 12)) $kind @()
+
+    $result = Invoke-Updater @{ DeploymentRoot = $fixture.Root; AssetsDirectory = $fixture.Assets }
+
+    $result.Failure | Should -BeLike "*enthaelt keine Eintraege, ist aber nicht leer*nichts entpackt*"
+    $result.Output | Should -Not -Match "DEPLOY SUCCESS"
+    Assert-NothingExtracted $fixture
+  }
+
+  It "still deploys a benign bundle with nested entries" {
+    $fixture = New-BundleArchiveFixture "zip-benign" "raw" @("lib/", "lib/sub/", "lib/sub/x.bin") "lib/sub/x.bin"
+
+    $result = Invoke-Updater @{ DeploymentRoot = $fixture.Root; AssetsDirectory = $fixture.Assets }
+
+    $result.Failure | Should -BeNullOrEmpty
+    $result.Output | Should -Match "DEPLOY SUCCESS"
+    Test-Path -LiteralPath (Join-Path $fixture.BundleCache "lib\sub\x.bin") -PathType Leaf | Should -Be $true
+    Test-Path -LiteralPath (Join-Path $fixture.Root "current\lib\sub\x.bin") -PathType Leaf | Should -Be $true
+  }
+
+  It "still deploys with an empty bundle archive as the DistBuilder writes it for a classification without files" {
+    $fixture = New-BundleArchiveFixture "zip-empty-bundle" "raw" @()
+
+    $result = Invoke-Updater @{ DeploymentRoot = $fixture.Root; AssetsDirectory = $fixture.Assets }
+
+    $result.Failure | Should -BeNullOrEmpty
+    $result.Output | Should -Match "DEPLOY SUCCESS"
+    Test-Path -LiteralPath $fixture.BundleCache -PathType Container | Should -Be $true
+  }
+}
