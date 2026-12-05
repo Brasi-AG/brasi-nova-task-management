@@ -207,8 +207,7 @@ public class InboxSnapshotService {
                   userRef, foreignOwnerIds, endedOwnerIds, doneId, cancelledId, asOf),
               taskQueryRepository.countArchiveDone(
                   userRef, foreignOwnerIds, doneId, cancelledId, asOf),
-              taskQueryRepository.countArchiveLeft(
-                  userRef, foreignOwnerIds, endedOwnerIds, asOf));
+              taskQueryRepository.countArchiveLeft(userRef, foreignOwnerIds, endedOwnerIds, asOf));
       final boolean hasMore = rawActive.size() > effLimit;
       final List<Task> pageTasks = hasMore ? rawActive.subList(0, effLimit) : rawActive;
       final Map<Long, TaskEnrichment> enrichment = enrich(pageTasks, userRef, asOf);

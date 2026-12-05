@@ -437,7 +437,9 @@ class AssigneeControllerIT {
       final LocalDateTime asOf = LocalDateTime.now().plusSeconds(5);
       final java.util.List<de.brasi.nova.taskmanagement.entity.Task> leftTasks =
           keysetQueryRepository.findArchiveLeftPage(
-              ASSIGNEE_REF, List.of(-1L), List.of(-1L),
+              ASSIGNEE_REF,
+              List.of(-1L),
+              List.of(-1L),
               asOf,
               asOf,
               UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff"),
@@ -535,7 +537,8 @@ class AssigneeControllerIT {
       final LocalDateTime asOf = LocalDateTime.now().plusSeconds(5);
       final List<de.brasi.nova.taskmanagement.entity.Task> activeTasks =
           keysetQueryRepository.findActivePage(
-              USER_A_REF, List.of(-1L),
+              USER_A_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,
@@ -634,7 +637,8 @@ class AssigneeControllerIT {
       final LocalDateTime asOf = LocalDateTime.now().plusSeconds(5);
       final List<de.brasi.nova.taskmanagement.entity.Task> activeTasks =
           keysetQueryRepository.findActivePage(
-              ASSIGNEE_REF, List.of(-1L),
+              ASSIGNEE_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,
@@ -766,7 +770,8 @@ class AssigneeControllerIT {
       final LocalDateTime asOf = LocalDateTime.now().plusSeconds(5);
       final List<de.brasi.nova.taskmanagement.entity.Task> activeTasks =
           keysetQueryRepository.findActivePage(
-              ASSIGNEE_REF, List.of(-1L),
+              ASSIGNEE_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,
@@ -3669,7 +3674,9 @@ class AssigneeControllerIT {
       assertThat(
               keysetQueryRepository
                   .findArchiveLeftPage(
-                      ASSIGNEE_REF, List.of(-1L), List.of(-1L),
+                      ASSIGNEE_REF,
+                      List.of(-1L),
+                      List.of(-1L),
                       asOf,
                       asOf,
                       UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff"),

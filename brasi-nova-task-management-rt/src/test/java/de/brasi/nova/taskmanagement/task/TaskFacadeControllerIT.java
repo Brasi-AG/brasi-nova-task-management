@@ -1941,7 +1941,8 @@ class TaskFacadeControllerIT {
       final LocalDateTime asOf = LocalDateTime.now().plusSeconds(5);
       final List<Task> activeTasks =
           keysetQueryRepository.findActivePage(
-              USER_A_REF, List.of(-1L),
+              USER_A_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,

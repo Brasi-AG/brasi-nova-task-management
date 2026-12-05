@@ -42,8 +42,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /**
- * Repository-IT fuer den fremden Zweig der Inbox- und Archiv-Abfragen (Intake #153, Thema 5 Teil
- * 2) gegen eine echte MSSQL-Wegwerf-DB (Flyway).
+ * Repository-IT fuer den fremden Zweig der Inbox- und Archiv-Abfragen (Intake #153, Thema 5 Teil 2)
+ * gegen eine echte MSSQL-Wegwerf-DB (Flyway).
  *
  * <p>Aufbau: Eigentuemer-Mandant D besitzt die Aufgaben, der Nutzer gehoert zur Firma X. Die fremde
  * PERSON-Zeile liegt in D ({@code TENANT_ID = D}, {@code PARTICIPANT_TENANT_ID = X}), die
@@ -109,6 +109,7 @@ class ForeignKeysetQueryIT {
 
   /** Keyset-Szenario: eigene (X) und fremde (D) Aufgaben, absteigend nach Aktivitaet. */
   private static final long OWN_1 = 80011L;
+
   private static final long FOREIGN_1 = 80012L;
   private static final long OWN_2 = 80013L;
   private static final long FOREIGN_2 = 80014L;
@@ -208,7 +209,8 @@ class ForeignKeysetQueryIT {
   void beendete_beziehung_erscheint_nur_in_left_und_all() {
     final LocalDateTime asOf = asOf();
     assertThat(active(USER_ENDED, NONE)).isEmpty();
-    assertThat(repo.findArchiveDonePage(USER_ENDED, NONE, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10))
+    assertThat(
+            repo.findArchiveDonePage(USER_ENDED, NONE, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10))
         .isEmpty();
     assertThat(ids(repo.findArchiveLeftPage(USER_ENDED, NONE, ONLY_D, asOf, asOf, MAX_UUID, 10)))
         .containsExactly(TASK_ENDED);
@@ -232,7 +234,9 @@ class ForeignKeysetQueryIT {
   void erledigte_fremde_aufgabe_erscheint_in_done() {
     final LocalDateTime asOf = asOf();
     assertThat(
-            ids(repo.findArchiveDonePage(USER_DONE, ONLY_D, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10)))
+            ids(
+                repo.findArchiveDonePage(
+                    USER_DONE, ONLY_D, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10)))
         .containsExactly(TASK_DONE);
     assertThat(repo.countArchiveDone(USER_DONE, ONLY_D, DONE, CANCELLED, asOf)).isEqualTo(1L);
     assertThat(repo.findArchiveDonePage(USER_DONE, NONE, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10))
@@ -264,8 +268,7 @@ class ForeignKeysetQueryIT {
         break;
       }
     }
-    assertThat(collected)
-        .containsExactly(OWN_1, FOREIGN_1, OWN_2, FOREIGN_2, OWN_3, FOREIGN_3);
+    assertThat(collected).containsExactly(OWN_1, FOREIGN_1, OWN_2, FOREIGN_2, OWN_3, FOREIGN_3);
   }
 
   // ---- (e) ohne State in X keine fremde Zeile ------------------------------------------------
@@ -276,7 +279,8 @@ class ForeignKeysetQueryIT {
     final LocalDateTime asOf = asOf();
     assertThat(active(USER_NO_STATE, ONLY_D)).isEmpty();
     assertThat(
-            repo.findArchiveDonePage(USER_NO_STATE, ONLY_D, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10))
+            repo.findArchiveDonePage(
+                USER_NO_STATE, ONLY_D, DONE, CANCELLED, asOf, asOf, MAX_UUID, 10))
         .isEmpty();
     assertThat(repo.countArchiveDone(USER_NO_STATE, ONLY_D, DONE, CANCELLED, asOf)).isZero();
   }
@@ -352,7 +356,9 @@ class ForeignKeysetQueryIT {
             + " INSERT INTO [dbo].[PROD_FIRMA]"
             + " (ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, GUELTIG_VON)"
             + " VALUES (?, 'ACTIVE', NEWID(), 1, ?, CAST(GETDATE() AS DATE))",
-        tenantId, tenantId, tenantId);
+        tenantId,
+        tenantId,
+        tenantId);
   }
 
   /** Aufgabe in D mit fremder PERSON-Zeile; optional State-Zeile in X. */
@@ -397,7 +403,12 @@ class ForeignKeysetQueryIT {
             + "  LAST_ACTIVITY_AT, COMMENT_COUNT)"
             + " VALUES (?, 'ACTIVE', 'foreign-keyset-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, 202, 302, ?, ?, 0)",
-        taskId, tenantId, title, statusId, tenantId, lastActivityAt);
+        taskId,
+        tenantId,
+        title,
+        statusId,
+        tenantId,
+        lastActivityAt);
   }
 
   /** PERSON-Zeile des Nutzers aus X; {@code tenantId} ist der Eigentuemer der Aufgabe. */
@@ -410,7 +421,11 @@ class ForeignKeysetQueryIT {
             + "  CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT)"
             + " VALUES (?, 'ACTIVE', 'foreign-keyset-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, 'PERSON', ?, 0, 1, 1, NULL, NULL)",
-        nextRowId++, tenantId, taskId, userRef, TENANT_X);
+        nextRowId++,
+        tenantId,
+        taskId,
+        userRef,
+        TENANT_X);
   }
 
   /** State-Zeile des Nutzers aus X; {@code tenantId} ist der Mandant der Zeile. */
@@ -422,7 +437,11 @@ class ForeignKeysetQueryIT {
             + "  TASK_ID, USER_REF, USER_TENANT_ID, IS_PINNED, IS_FLAGGED, IS_MUTED)"
             + " VALUES (?, 'ACTIVE', 'foreign-keyset-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, ?, 0, 0, 0)",
-        nextRowId++, tenantId, taskId, userRef, TENANT_X);
+        nextRowId++,
+        tenantId,
+        taskId,
+        userRef,
+        TENANT_X);
   }
 
   // ---- IT-Konfigurations-Context -------------------------------------------------------------

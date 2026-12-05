@@ -467,8 +467,8 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
   List<TaskParticipant> findArchiveReadersByTaskId(@Param("taskId") Long taskId);
 
   /**
-   * Eigentuemer-Mandanten, in denen der Nutzer des Kontext-Mandanten als fremder Teilnehmer gefuehrt
-   * wird (Intake #153, Thema 5 Teil 2): Mandanten der aktiven PERSON-Zeilen mit {@code
+   * Eigentuemer-Mandanten, in denen der Nutzer des Kontext-Mandanten als fremder Teilnehmer
+   * gefuehrt wird (Intake #153, Thema 5 Teil 2): Mandanten der aktiven PERSON-Zeilen mit {@code
    * PARTICIPANT_TENANT_ID = :tenantId} und abweichendem {@code TENANT_ID}, auch ausgetretene
    * ({@code EXIT_KIND} bleibt den Inbox-Abfragen).
    *

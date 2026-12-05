@@ -20,8 +20,8 @@ import org.springframework.stereotype.Service;
 /**
  * Fuehrt persoenliche Schreibungen im Mandanten der Person aus (Intake #153, Thema 5 Teil 2).
  *
- * <p>Leitregel: persoenliche Zeilen einer Person der Firma X liegen in X - {@code
- * TASK_USER_STATE} ({@code TENANT_ID = USER_TENANT_ID = X}), {@code TASK_NOTIFICATION}, {@code
+ * <p>Leitregel: persoenliche Zeilen einer Person der Firma X liegen in X - {@code TASK_USER_STATE}
+ * ({@code TENANT_ID = USER_TENANT_ID = X}), {@code TASK_NOTIFICATION}, {@code
  * TASK_INBOX_GENERATION} und das Inbox-Signal. Das gilt auch, wenn die Aufgabe im Mandanten D eines
  * Dienstleisters liegt und die Transaktion im Kontext D laeuft.
  *
@@ -59,8 +59,8 @@ public class PersonalScope {
    * Fuehrt {@code work} im Mandanten der Person aus. Ist dieser bereits der Kontext-Mandant, laeuft
    * der Rumpf direkt. Sonst wird die UUID des Mandanten unter {@code runAsSystem} gelesen (wie in
    * {@code TaskMembershipGuard#resolveForeign}) und der Rumpf unter {@link
-   * TenantContextHolder#runWithTenant} ausgefuehrt; danach ist der vorige Kontext wiederhergestellt,
-   * auch bei einer Exception.
+   * TenantContextHolder#runWithTenant} ausgefuehrt; danach ist der vorige Kontext
+   * wiederhergestellt, auch bei einer Exception.
    *
    * @param personTenantId interne ID des Mandanten der Person ({@code PROD_FIRMA.ID})
    * @param work Rumpf
@@ -114,13 +114,13 @@ public class PersonalScope {
    * InboxGenerationService#bumpSorted} + {@link InboxSignalService#invalidate} der Schreibpfade,
    * sobald Leser aus mehreren Mandanten betroffen sein koennen.
    *
-   * <p><b>Lock-Reihenfolge (Deadlock-Argument):</b> {@code TASK_INBOX_GENERATION} ist unique
-   * {@code (TENANT_ID, USER_REF)}. Gebumpt wird in EINER totalen Ordnung: Mandant aufsteigend
-   * (interne ID), darin nach UUID wie bisher in {@link InboxGenerationService#bumpSorted}; je
-   * Mandant laeuft der Bump unter {@link #inTenantOf}. Weil alle Generation-Sperren in derselben
-   * globalen Ordnung und erst nach allen uebrigen Sperren der Transaktion genommen werden (Aufrufer
-   * speichern TASK, Teilnehmer und State vorher), entsteht kein Zyklus unter Generation-Zeilen, und
-   * keine Transaktion wartet nach einer Generation-Sperre noch auf Teilnehmer, State oder TASK.
+   * <p><b>Lock-Reihenfolge (Deadlock-Argument):</b> {@code TASK_INBOX_GENERATION} ist unique {@code
+   * (TENANT_ID, USER_REF)}. Gebumpt wird in EINER totalen Ordnung: Mandant aufsteigend (interne
+   * ID), darin nach UUID wie bisher in {@link InboxGenerationService#bumpSorted}; je Mandant laeuft
+   * der Bump unter {@link #inTenantOf}. Weil alle Generation-Sperren in derselben globalen Ordnung
+   * und erst nach allen uebrigen Sperren der Transaktion genommen werden (Aufrufer speichern TASK,
+   * Teilnehmer und State vorher), entsteht kein Zyklus unter Generation-Zeilen, und keine
+   * Transaktion wartet nach einer Generation-Sperre noch auf Teilnehmer, State oder TASK.
    *
    * <p>Regel fuer Aufrufer: hoechstens EIN Aufruf je Transaktion mit der vollstaendigen Leser-Map
    * (eigene und fremde Mandanten zusammen); zwei Aufrufe in einer Transaktion brechen die Ordnung.

@@ -58,8 +58,8 @@ import org.springframework.data.repository.query.Param;
  * NovaQueryTenantValidator} bricht sonst den Context-Start ab). Alle Status-Ids sind bewusst anders
  * benannt.
  *
- * <p><b>Fremder Zweig (Intake #153, Thema 5 Teil 2):</b> Die Inbox- und Archivabfragen
- * verbinden den eigenen Zweig per {@code UNION ALL} mit einem fremden Zweig (Bausteine in {@link
+ * <p><b>Fremder Zweig (Intake #153, Thema 5 Teil 2):</b> Die Inbox- und Archivabfragen verbinden
+ * den eigenen Zweig per {@code UNION ALL} mit einem fremden Zweig (Bausteine in {@link
  * TaskKeysetSql}). {@code foreignOwnerIds}/{@code endedOwnerIds} berechnet der Aufrufer ueber
  * {@code inbox.ForeignInboxScope}. Beziehung zum Stand jetzt, nicht {@code asOf}; Ende zwischen
  * Seiten verschiebt Treffer, wie {@code visibleTagOwnerIds}.

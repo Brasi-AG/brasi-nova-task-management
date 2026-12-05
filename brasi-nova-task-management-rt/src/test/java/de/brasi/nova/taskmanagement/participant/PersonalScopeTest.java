@@ -197,8 +197,7 @@ class PersonalScopeTest {
     final UUID notificationId = UUID.randomUUID();
     final UUID actor = UUID.randomUUID();
     final AtomicReference<Optional<Long>> seen = new AtomicReference<>();
-    when(notificationService.emit(
-            REF_A, 42L, "ASSIGN", "INFO", "Text", "Titel", actor))
+    when(notificationService.emit(REF_A, 42L, "ASSIGN", "INFO", "Text", "Titel", actor))
         .thenAnswer(
             invocation -> {
               seen.set(contextTenantId());

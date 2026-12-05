@@ -6,8 +6,8 @@ package de.brasi.nova.taskmanagement.repository;
  *
  * <p>Jede Sicht besteht aus einem eigenen Zweig (Aufgaben des Kontext-Mandanten, Praedikate wie
  * bisher) und einem fremden Zweig (Aufgaben der Eigentuemer-Mandanten, an denen der Nutzer als
- * fremder Teilnehmer beteiligt ist). Seiten verbinden beide Zweige per {@code UNION ALL} unter einem
- * gemeinsamen {@code TOP}/Keyset; Zaehler addieren beide Zweige. Die Zweige sind ueber {@code
+ * fremder Teilnehmer beteiligt ist). Seiten verbinden beide Zweige per {@code UNION ALL} unter
+ * einem gemeinsamen {@code TOP}/Keyset; Zaehler addieren beide Zweige. Die Zweige sind ueber {@code
  * t.TENANT_ID} disjunkt (der fremde Zweig schliesst den Kontext-Mandanten aus), daher kein {@code
  * DISTINCT}.
  *
@@ -51,62 +51,86 @@ final class TaskKeysetSql {
     static final String RUNNING = " t.TENANT_ID IN (:foreignOwnerIds) AND";
     static final String ENDED = " t.TENANT_ID IN (:endedOwnerIds)";
     static final String STATE_ACTIVE =
-        " EXISTS (SELECT 1 FROM " + STATE + " s"
+        " EXISTS (SELECT 1 FROM "
+            + STATE
+            + " s"
             + " WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
             + " AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf"
             + " AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
             + " AND s.ENTITY_STATUS = 'ACTIVE')";
     static final String STATE_LEFT =
-        " EXISTS (SELECT 1 FROM " + STATE + " s2"
+        " EXISTS (SELECT 1 FROM "
+            + STATE
+            + " s2"
             + " WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
             + " AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf"
             + " AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
             + " AND s2.ENTITY_STATUS = 'ACTIVE')";
     static final String OWN_EXITED =
-        " EXISTS (SELECT 1 FROM " + PARTICIPANT + " p"
+        " EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " p"
             + " WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
             + " AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
             + " AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL"
             + " AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
             + " AND p.ENTITY_STATUS = 'ACTIVE')";
     static final String FOREIGN_EXITED =
-        " EXISTS (SELECT 1 FROM " + PARTICIPANT + " p"
+        " EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " p"
             + " WHERE p.TASK_ID = t.ID AND p.TENANT_ID = t.TENANT_ID"
             + " AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
             + " AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL"
             + " AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
             + " AND p.ENTITY_STATUS = 'ACTIVE')";
     static final String OWN_WRITE_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pw"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pw"
             + " WHERE pw.TASK_ID = t.ID AND pw.PARTICIPANT_REF = :userRef"
             + " AND pw.PARTICIPANT_KIND = 'PERSON' AND pw.ENTITY_STATUS = 'ACTIVE'"
             + " AND pw.EXIT_KIND IS NULL"
             + " AND pw.TENANT_ID = :tenantId AND pw.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String FOREIGN_WRITE_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pw"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pw"
             + " WHERE pw.TASK_ID = t.ID AND pw.PARTICIPANT_REF = :userRef"
             + " AND pw.PARTICIPANT_KIND = 'PERSON' AND pw.ENTITY_STATUS = 'ACTIVE'"
             + " AND pw.EXIT_KIND IS NULL"
             + " AND pw.TENANT_ID = t.TENANT_ID AND pw.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String OWN_READ_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pm"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pm"
             + " WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
             + " AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
             + " AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String FOREIGN_READ_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pm"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pm"
             + " WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
             + " AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
             + " AND pm.TENANT_ID = t.TENANT_ID AND pm.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String OWN_MATCH =
         " AND (LOWER(t.TITLE) LIKE :pattern ESCAPE '!'"
             + " OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
-            + " OR EXISTS (SELECT 1 FROM " + TAG_ASSIGNMENT + " a"
-            + " JOIN " + TAG + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " OR EXISTS (SELECT 1 FROM "
+            + TAG_ASSIGNMENT
+            + " a"
+            + " JOIN "
+            + TAG
+            + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
             + " WHERE a.TASK_ID = t.ID AND a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
             + " AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
-            + " OR EXISTS (SELECT 1 FROM " + PARTICIPANT + " sp"
-            + " JOIN " + USER + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
+            + " OR EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " sp"
+            + " JOIN "
+            + USER
+            + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
             + " AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
             + " AND sp.PARTICIPANT_TENANT_ID = :tenantId AND sp.PARTICIPANT_KIND = 'PERSON'"
@@ -115,12 +139,20 @@ final class TaskKeysetSql {
     static final String FOREIGN_MATCH =
         " AND (LOWER(t.TITLE) LIKE :pattern ESCAPE '!'"
             + " OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
-            + " OR EXISTS (SELECT 1 FROM " + TAG_ASSIGNMENT + " a"
-            + " JOIN " + TAG + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " OR EXISTS (SELECT 1 FROM "
+            + TAG_ASSIGNMENT
+            + " a"
+            + " JOIN "
+            + TAG
+            + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
             + " WHERE a.TASK_ID = t.ID AND a.TENANT_ID = t.TENANT_ID AND a.ENTITY_STATUS = 'ACTIVE'"
             + " AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
-            + " OR EXISTS (SELECT 1 FROM " + PARTICIPANT + " sp"
-            + " JOIN " + USER + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
+            + " OR EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " sp"
+            + " JOIN "
+            + USER
+            + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
             + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
@@ -143,43 +175,98 @@ final class TaskKeysetSql {
     static final String OWN_LEFT =
         OWN_SCOPE + LIVE + " AND (" + STATE_LEFT + " OR" + OWN_EXITED + ")" + OWN_READ_MEMBER;
     static final String FOREIGN_LEFT =
-        FOREIGN_OR_ENDED_SCOPE + LIVE
-            + " AND (" + STATE_LEFT + " OR" + FOREIGN_EXITED + " OR" + ENDED + ")"
+        FOREIGN_OR_ENDED_SCOPE
+            + LIVE
+            + " AND ("
+            + STATE_LEFT
+            + " OR"
+            + FOREIGN_EXITED
+            + " OR"
+            + ENDED
+            + ")"
             + FOREIGN_READ_MEMBER;
     static final String OWN_ALL =
-        OWN_SCOPE + LIVE
-            + " AND ((" + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR" + STATE_LEFT + " OR" + OWN_EXITED + ")"
+        OWN_SCOPE
+            + LIVE
+            + " AND (("
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR"
+            + STATE_LEFT
+            + " OR"
+            + OWN_EXITED
+            + ")"
             + OWN_READ_MEMBER;
     static final String FOREIGN_ALL =
-        FOREIGN_OR_ENDED_SCOPE + LIVE
-            + " AND ((" + RUNNING + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR" + STATE_LEFT + " OR" + FOREIGN_EXITED + " OR" + ENDED + ")"
+        FOREIGN_OR_ENDED_SCOPE
+            + LIVE
+            + " AND (("
+            + RUNNING
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR"
+            + STATE_LEFT
+            + " OR"
+            + FOREIGN_EXITED
+            + " OR"
+            + ENDED
+            + ")"
             + FOREIGN_READ_MEMBER;
     static final String OWN_SEARCH =
-        OWN_SCOPE + LIVE
-            + " AND ((:includeDone = 1 AND" + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR (:includeLeft = 1 AND (" + STATE_LEFT + " OR" + OWN_EXITED + ")))"
-            + OWN_READ_MEMBER + OWN_MATCH;
-    static final String FOREIGN_SEARCH =
-        FOREIGN_OR_ENDED_SCOPE + LIVE
-            + " AND ((:includeDone = 1 AND" + RUNNING + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR (:includeLeft = 1 AND (" + STATE_LEFT + " OR" + FOREIGN_EXITED + " OR" + ENDED
+        OWN_SCOPE
+            + LIVE
+            + " AND ((:includeDone = 1 AND"
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR (:includeLeft = 1 AND ("
+            + STATE_LEFT
+            + " OR"
+            + OWN_EXITED
             + ")))"
-            + FOREIGN_READ_MEMBER + FOREIGN_MATCH;
+            + OWN_READ_MEMBER
+            + OWN_MATCH;
+    static final String FOREIGN_SEARCH =
+        FOREIGN_OR_ENDED_SCOPE
+            + LIVE
+            + " AND ((:includeDone = 1 AND"
+            + RUNNING
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR (:includeLeft = 1 AND ("
+            + STATE_LEFT
+            + " OR"
+            + FOREIGN_EXITED
+            + " OR"
+            + ENDED
+            + ")))"
+            + FOREIGN_READ_MEMBER
+            + FOREIGN_MATCH;
 
     static final String PAGE_HEAD =
-        "SELECT TOP (:limit) x.* FROM (SELECT o.* FROM (SELECT TOP (:limit) t.* FROM " + TASK
+        "SELECT TOP (:limit) x.* FROM (SELECT o.* FROM (SELECT TOP (:limit) t.* FROM "
+            + TASK
             + " t WHERE";
     static final String PAGE_MIDDLE =
-        KEYSET + ORDER_T + ") o UNION ALL SELECT f.* FROM (SELECT TOP (:limit) t.* FROM " + TASK
+        KEYSET
+            + ORDER_T
+            + ") o UNION ALL SELECT f.* FROM (SELECT TOP (:limit) t.* FROM "
+            + TASK
             + " t WHERE";
     static final String PAGE_TAIL = KEYSET + ORDER_T + ") f) x" + ORDER_X;
     static final String COUNT_HEAD = "SELECT (SELECT COUNT(*) FROM " + TASK + " t WHERE";
     static final String COUNT_MIDDLE = ") + (SELECT COUNT(*) FROM " + TASK + " t WHERE";
     static final String COUNT_TAIL = ")";
 
-    static final String ACTIVE_PAGE = PAGE_HEAD + OWN_ACTIVE + PAGE_MIDDLE + FOREIGN_ACTIVE + PAGE_TAIL;
+    static final String ACTIVE_PAGE =
+        PAGE_HEAD + OWN_ACTIVE + PAGE_MIDDLE + FOREIGN_ACTIVE + PAGE_TAIL;
     static final String DONE_PAGE = PAGE_HEAD + OWN_DONE + PAGE_MIDDLE + FOREIGN_DONE + PAGE_TAIL;
     static final String LEFT_PAGE = PAGE_HEAD + OWN_LEFT + PAGE_MIDDLE + FOREIGN_LEFT + PAGE_TAIL;
     static final String ALL_PAGE = PAGE_HEAD + OWN_ALL + PAGE_MIDDLE + FOREIGN_ALL + PAGE_TAIL;
@@ -218,62 +305,86 @@ final class TaskKeysetSql {
     static final String RUNNING = " t.TENANT_ID IN (:foreignOwnerIds) AND";
     static final String ENDED = " t.TENANT_ID IN (:endedOwnerIds)";
     static final String STATE_ACTIVE =
-        " EXISTS (SELECT 1 FROM " + STATE + " s"
+        " EXISTS (SELECT 1 FROM "
+            + STATE
+            + " s"
             + " WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
             + " AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf"
             + " AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
             + " AND s.ENTITY_STATUS = 'ACTIVE')";
     static final String STATE_LEFT =
-        " EXISTS (SELECT 1 FROM " + STATE + " s2"
+        " EXISTS (SELECT 1 FROM "
+            + STATE
+            + " s2"
             + " WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
             + " AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf"
             + " AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
             + " AND s2.ENTITY_STATUS = 'ACTIVE')";
     static final String OWN_EXITED =
-        " EXISTS (SELECT 1 FROM " + PARTICIPANT + " p"
+        " EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " p"
             + " WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
             + " AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
             + " AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL"
             + " AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
             + " AND p.ENTITY_STATUS = 'ACTIVE')";
     static final String FOREIGN_EXITED =
-        " EXISTS (SELECT 1 FROM " + PARTICIPANT + " p"
+        " EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " p"
             + " WHERE p.TASK_ID = t.ID AND p.TENANT_ID = t.TENANT_ID"
             + " AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
             + " AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL"
             + " AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
             + " AND p.ENTITY_STATUS = 'ACTIVE')";
     static final String OWN_WRITE_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pw"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pw"
             + " WHERE pw.TASK_ID = t.ID AND pw.PARTICIPANT_REF = :userRef"
             + " AND pw.PARTICIPANT_KIND = 'PERSON' AND pw.ENTITY_STATUS = 'ACTIVE'"
             + " AND pw.EXIT_KIND IS NULL"
             + " AND pw.TENANT_ID = :tenantId AND pw.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String FOREIGN_WRITE_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pw"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pw"
             + " WHERE pw.TASK_ID = t.ID AND pw.PARTICIPANT_REF = :userRef"
             + " AND pw.PARTICIPANT_KIND = 'PERSON' AND pw.ENTITY_STATUS = 'ACTIVE'"
             + " AND pw.EXIT_KIND IS NULL"
             + " AND pw.TENANT_ID = t.TENANT_ID AND pw.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String OWN_READ_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pm"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pm"
             + " WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
             + " AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
             + " AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String FOREIGN_READ_MEMBER =
-        " AND EXISTS (SELECT 1 FROM " + PARTICIPANT + " pm"
+        " AND EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " pm"
             + " WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
             + " AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
             + " AND pm.TENANT_ID = t.TENANT_ID AND pm.PARTICIPANT_TENANT_ID = :tenantId)";
     static final String OWN_MATCH =
         " AND (LOWER(t.TITLE) LIKE :pattern ESCAPE '!'"
             + " OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
-            + " OR EXISTS (SELECT 1 FROM " + TAG_ASSIGNMENT + " a"
-            + " JOIN " + TAG + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " OR EXISTS (SELECT 1 FROM "
+            + TAG_ASSIGNMENT
+            + " a"
+            + " JOIN "
+            + TAG
+            + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
             + " WHERE a.TASK_ID = t.ID AND a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
             + " AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
-            + " OR EXISTS (SELECT 1 FROM " + PARTICIPANT + " sp"
-            + " JOIN " + USER + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
+            + " OR EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " sp"
+            + " JOIN "
+            + USER
+            + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
             + " AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
             + " AND sp.PARTICIPANT_TENANT_ID = :tenantId AND sp.PARTICIPANT_KIND = 'PERSON'"
@@ -282,12 +393,20 @@ final class TaskKeysetSql {
     static final String FOREIGN_MATCH =
         " AND (LOWER(t.TITLE) LIKE :pattern ESCAPE '!'"
             + " OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
-            + " OR EXISTS (SELECT 1 FROM " + TAG_ASSIGNMENT + " a"
-            + " JOIN " + TAG + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " OR EXISTS (SELECT 1 FROM "
+            + TAG_ASSIGNMENT
+            + " a"
+            + " JOIN "
+            + TAG
+            + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
             + " WHERE a.TASK_ID = t.ID AND a.TENANT_ID = t.TENANT_ID AND a.ENTITY_STATUS = 'ACTIVE'"
             + " AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
-            + " OR EXISTS (SELECT 1 FROM " + PARTICIPANT + " sp"
-            + " JOIN " + USER + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
+            + " OR EXISTS (SELECT 1 FROM "
+            + PARTICIPANT
+            + " sp"
+            + " JOIN "
+            + USER
+            + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
             + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
@@ -310,43 +429,98 @@ final class TaskKeysetSql {
     static final String OWN_LEFT =
         OWN_SCOPE + LIVE + " AND (" + STATE_LEFT + " OR" + OWN_EXITED + ")" + OWN_READ_MEMBER;
     static final String FOREIGN_LEFT =
-        FOREIGN_OR_ENDED_SCOPE + LIVE
-            + " AND (" + STATE_LEFT + " OR" + FOREIGN_EXITED + " OR" + ENDED + ")"
+        FOREIGN_OR_ENDED_SCOPE
+            + LIVE
+            + " AND ("
+            + STATE_LEFT
+            + " OR"
+            + FOREIGN_EXITED
+            + " OR"
+            + ENDED
+            + ")"
             + FOREIGN_READ_MEMBER;
     static final String OWN_ALL =
-        OWN_SCOPE + LIVE
-            + " AND ((" + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR" + STATE_LEFT + " OR" + OWN_EXITED + ")"
+        OWN_SCOPE
+            + LIVE
+            + " AND (("
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR"
+            + STATE_LEFT
+            + " OR"
+            + OWN_EXITED
+            + ")"
             + OWN_READ_MEMBER;
     static final String FOREIGN_ALL =
-        FOREIGN_OR_ENDED_SCOPE + LIVE
-            + " AND ((" + RUNNING + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR" + STATE_LEFT + " OR" + FOREIGN_EXITED + " OR" + ENDED + ")"
+        FOREIGN_OR_ENDED_SCOPE
+            + LIVE
+            + " AND (("
+            + RUNNING
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR"
+            + STATE_LEFT
+            + " OR"
+            + FOREIGN_EXITED
+            + " OR"
+            + ENDED
+            + ")"
             + FOREIGN_READ_MEMBER;
     static final String OWN_SEARCH =
-        OWN_SCOPE + LIVE
-            + " AND ((:includeDone = 1 AND" + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR (:includeLeft = 1 AND (" + STATE_LEFT + " OR" + OWN_EXITED + ")))"
-            + OWN_READ_MEMBER + OWN_MATCH;
-    static final String FOREIGN_SEARCH =
-        FOREIGN_OR_ENDED_SCOPE + LIVE
-            + " AND ((:includeDone = 1 AND" + RUNNING + DONE_STATUS + " AND" + STATE_ACTIVE + ")"
-            + " OR (:includeLeft = 1 AND (" + STATE_LEFT + " OR" + FOREIGN_EXITED + " OR" + ENDED
+        OWN_SCOPE
+            + LIVE
+            + " AND ((:includeDone = 1 AND"
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR (:includeLeft = 1 AND ("
+            + STATE_LEFT
+            + " OR"
+            + OWN_EXITED
             + ")))"
-            + FOREIGN_READ_MEMBER + FOREIGN_MATCH;
+            + OWN_READ_MEMBER
+            + OWN_MATCH;
+    static final String FOREIGN_SEARCH =
+        FOREIGN_OR_ENDED_SCOPE
+            + LIVE
+            + " AND ((:includeDone = 1 AND"
+            + RUNNING
+            + DONE_STATUS
+            + " AND"
+            + STATE_ACTIVE
+            + ")"
+            + " OR (:includeLeft = 1 AND ("
+            + STATE_LEFT
+            + " OR"
+            + FOREIGN_EXITED
+            + " OR"
+            + ENDED
+            + ")))"
+            + FOREIGN_READ_MEMBER
+            + FOREIGN_MATCH;
 
     static final String PAGE_HEAD =
-        "SELECT TOP (:limit) x.* FROM (SELECT o.* FROM (SELECT TOP (:limit) t.* FROM " + TASK
+        "SELECT TOP (:limit) x.* FROM (SELECT o.* FROM (SELECT TOP (:limit) t.* FROM "
+            + TASK
             + " t WHERE";
     static final String PAGE_MIDDLE =
-        KEYSET + ORDER_T + ") o UNION ALL SELECT f.* FROM (SELECT TOP (:limit) t.* FROM " + TASK
+        KEYSET
+            + ORDER_T
+            + ") o UNION ALL SELECT f.* FROM (SELECT TOP (:limit) t.* FROM "
+            + TASK
             + " t WHERE";
     static final String PAGE_TAIL = KEYSET + ORDER_T + ") f) x" + ORDER_X;
     static final String COUNT_HEAD = "SELECT (SELECT COUNT(*) FROM " + TASK + " t WHERE";
     static final String COUNT_MIDDLE = ") + (SELECT COUNT(*) FROM " + TASK + " t WHERE";
     static final String COUNT_TAIL = ")";
 
-    static final String ACTIVE_PAGE = PAGE_HEAD + OWN_ACTIVE + PAGE_MIDDLE + FOREIGN_ACTIVE + PAGE_TAIL;
+    static final String ACTIVE_PAGE =
+        PAGE_HEAD + OWN_ACTIVE + PAGE_MIDDLE + FOREIGN_ACTIVE + PAGE_TAIL;
     static final String DONE_PAGE = PAGE_HEAD + OWN_DONE + PAGE_MIDDLE + FOREIGN_DONE + PAGE_TAIL;
     static final String LEFT_PAGE = PAGE_HEAD + OWN_LEFT + PAGE_MIDDLE + FOREIGN_LEFT + PAGE_TAIL;
     static final String ALL_PAGE = PAGE_HEAD + OWN_ALL + PAGE_MIDDLE + FOREIGN_ALL + PAGE_TAIL;

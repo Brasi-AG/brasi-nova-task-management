@@ -33,8 +33,7 @@ class ForeignInboxScopeTest {
   private final TaskParticipantQueryRepository participantQueryRepository =
       mock(TaskParticipantQueryRepository.class);
   private final ForeignParticipantPolicy policy = mock(ForeignParticipantPolicy.class);
-  private final ForeignInboxScope scope =
-      new ForeignInboxScope(participantQueryRepository, policy);
+  private final ForeignInboxScope scope = new ForeignInboxScope(participantQueryRepository, policy);
 
   @AfterEach
   void clearTenant() {
