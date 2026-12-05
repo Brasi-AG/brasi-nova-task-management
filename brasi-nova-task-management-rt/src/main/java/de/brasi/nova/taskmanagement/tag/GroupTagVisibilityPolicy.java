@@ -126,9 +126,9 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
   /**
    * Regel fuer einen Aufruf: liest den Graphen der Projektion hoechstens einmal (bei der ersten
    * Verbund-Pruefung), baut daraus den Index der obersten Muetter einmal auf (ein Stichtag je
-   * Aufruf) und liest die UUID je Firma hoechstens einmal, statt je Tag oder Zuordnung neu zu
-   * lesen oder die Kanten neu zuzuordnen. Eine Liste kostet so {@code O(Tags + Kanten)}. Kein Cache
-   * ueber den Aufruf hinaus, nicht thread-sicher.
+   * Aufruf) und liest die UUID je Firma hoechstens einmal, statt je Tag oder Zuordnung neu zu lesen
+   * oder die Kanten neu zuzuordnen. Eine Liste kostet so {@code O(Tags + Kanten)}. Kein Cache ueber
+   * den Aufruf hinaus, nicht thread-sicher.
    */
   private final class ScopedPolicy implements TagVisibilityPolicy {
 
