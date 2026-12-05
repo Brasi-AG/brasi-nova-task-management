@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.entity.TaskParticipant;
 import de.brasi.nova.taskmanagement.entity.TaskUserState;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipients;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.refentity.Firm;
 import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
@@ -28,6 +29,8 @@ import io.keel.framework.api.exception.BusinessRuleException;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -155,6 +158,125 @@ class DueReminderWorkerTest {
     verify(emitter, times(1))
         .emitOnce(eq(TENANT_ID), eq(TASK_ID), eq(mutedRef), any(LocalDate.class), any(), eq(true));
     verify(userStateRepository, times(1)).findMutedByTaskId(eq(TASK_ID));
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: DUE an fremde Assignees in ihrer Firma X ------------------
+
+  private static final long FIRM_X = 888L;
+  private static final UUID X_ASSIGNEE_A = UUID.fromString("00000059-0000-0059-0000-0000000005e1");
+  private static final UUID X_ASSIGNEE_B = UUID.fromString("00000059-0000-0059-0000-0000000005e2");
+
+  @Test
+  @DisplayName(
+      "#153 DUE an fremde Assignees: je Empfaenger in Firma X, der stumme ohne Benachrichtigung")
+  void i153_foreign_assignees_get_due_in_firm_x_and_muted_one_is_suppressed() {
+    stubDueTask();
+    when(foreignRecipientReader.assigneeRecipients(TASK_ID, TENANT_ID))
+        .thenReturn(
+            new ForeignRecipients(
+                Map.of(FIRM_X, List.of(X_ASSIGNEE_A, X_ASSIGNEE_B)),
+                Map.of(FIRM_X, Set.of(X_ASSIGNEE_B))));
+
+    worker(true).checkDueTasks();
+
+    verify(emitter, times(1))
+        .emitOnce(
+            eq(TENANT_ID),
+            eq(TASK_ID),
+            eq(X_ASSIGNEE_A),
+            eq(FIRM_X),
+            any(LocalDate.class),
+            any(),
+            eq(false));
+    verify(emitter, times(1))
+        .emitOnce(
+            eq(TENANT_ID),
+            eq(TASK_ID),
+            eq(X_ASSIGNEE_B),
+            eq(FIRM_X),
+            any(LocalDate.class),
+            any(),
+            eq(true));
+    verify(emitter, times(2))
+        .emitOnce(anyLong(), any(), any(), anyLong(), any(), any(), anyBoolean());
+    // Keine eigenen Assignees: der Sechs-Argument-Aufruf des Mandanten D bleibt aus.
+    verify(emitter, never()).emitOnce(anyLong(), any(), any(), any(), any(), anyBoolean());
+  }
+
+  @Test
+  @DisplayName(
+      "#153 DUE: UNIQUE-Konflikt bei einem fremden Empfaenger wird verschluckt, der naechste"
+          + " wird bedient")
+  void i153_unique_conflict_at_foreign_recipient_is_swallowed_and_next_is_served() {
+    stubDueTask();
+    when(foreignRecipientReader.assigneeRecipients(TASK_ID, TENANT_ID))
+        .thenReturn(
+            new ForeignRecipients(
+                Map.of(FIRM_X, List.of(X_ASSIGNEE_A, X_ASSIGNEE_B)), Map.of()));
+    org.mockito.Mockito.doThrow(new BusinessRuleException("UNIQUE-Konflikt"))
+        .when(emitter)
+        .emitOnce(
+            eq(TENANT_ID),
+            eq(TASK_ID),
+            eq(X_ASSIGNEE_A),
+            eq(FIRM_X),
+            any(LocalDate.class),
+            any(),
+            anyBoolean());
+
+    assertThatCode(() -> worker(true).checkDueTasks()).doesNotThrowAnyException();
+
+    verify(emitter, times(1))
+        .emitOnce(
+            eq(TENANT_ID),
+            eq(TASK_ID),
+            eq(X_ASSIGNEE_A),
+            eq(FIRM_X),
+            any(LocalDate.class),
+            any(),
+            eq(false));
+    verify(emitter, times(1))
+        .emitOnce(
+            eq(TENANT_ID),
+            eq(TASK_ID),
+            eq(X_ASSIGNEE_B),
+            eq(FIRM_X),
+            any(LocalDate.class),
+            any(),
+            eq(false));
+  }
+
+  @Test
+  @DisplayName("#153 DUE ohne fremde Empfaenger: kein Sieben-Argument-Aufruf, eigene wie bisher")
+  void i153_no_foreign_recipients_means_no_foreign_emit() {
+    stubDueTask();
+    final TaskParticipant assignee = mock(TaskParticipant.class);
+    when(assignee.getParticipantRef()).thenReturn(RECIPIENT);
+    when(participantRepository.findActiveAssigneesByTaskId(TASK_ID)).thenReturn(List.of(assignee));
+
+    worker(true).checkDueTasks();
+
+    verify(foreignRecipientReader).assigneeRecipients(TASK_ID, TENANT_ID);
+    verify(emitter, times(1))
+        .emitOnce(
+            eq(TENANT_ID), eq(TASK_ID), eq(RECIPIENT), any(LocalDate.class), any(), eq(false));
+    verify(emitter, never())
+        .emitOnce(anyLong(), any(), any(), anyLong(), any(), any(), anyBoolean());
+  }
+
+  /** Stellt eine faellige OPEN-Aufgabe im Mandanten D bereit (Titel, Uhr, Status, Firma-UUID). */
+  private Task stubDueTask() {
+    final Task task = mock(Task.class);
+    when(task.getId()).thenReturn(TASK_ID);
+    when(task.getTenantId()).thenReturn(TENANT_ID);
+    when(task.getTitle()).thenReturn("Faellige Aufgabe");
+    when(auditTimeConverter.zone()).thenReturn(ZoneId.of("Europe/Berlin"));
+    when(resolver.resolveTaskStatusOpen()).thenReturn(1L);
+    when(taskQueryRepository.findDueOpenTasks(any(LocalDate.class), eq(1L)))
+        .thenReturn(List.of(task));
+    when(idMappingService.resolveIdToUuid(eq(TENANT_ID), eq(Firm.class), isNull()))
+        .thenReturn(TENANT_UUID.toString());
+    return task;
   }
 
   // ---- Bean-Gating (beide Flag-Zustaende) -----------------------------------------------------
