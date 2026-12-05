@@ -545,7 +545,8 @@ class AttachmentCountConcurrencyIT {
         final AttachmentProperties properties,
         final FirmReadRepository firmReadRepository) {
       // Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die echten Inbox-Dienste; ohne
-      // Aufnahme-Regel, dieser IT kennt keine fremden Firmen (NotificationService bleibt ungenutzt).
+      // Aufnahme-Regel, dieser IT kennt keine fremden Firmen (NotificationService bleibt
+      // ungenutzt).
       final PersonalScope personalScope =
           new PersonalScope(
               firmReadRepository,
