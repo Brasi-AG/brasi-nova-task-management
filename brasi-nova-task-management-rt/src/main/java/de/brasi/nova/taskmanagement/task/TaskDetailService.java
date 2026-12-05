@@ -225,10 +225,13 @@ public class TaskDetailService {
     // Parameter (plus auto-:tenantId) -> kein SQL-Parameterlimit-Risiko bei vielen Zuordnungen.
     // Verbund-Tags (Intake #153, Thema 4): Zuordnungen, die fuer den aktiven Mandanten unsichtbar
     // sind, werden ausgeblendet; globale und deaktivierte Tags bleiben wie bisher sichtbar.
+    // Thema 6: Betrachter und Mandant der Aufgabe sind vorerst beide tenantId (auch im Fremdpfad,
+    // Entscheid 8b); der Betrachter des fremden Teilnehmers folgt mit Baustein B2.
     final Set<UUID> hiddenTagUuids =
         GroupTagAssignmentVisibility.hiddenTagUuidsByTask(
                 tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(task.getId())),
                 tagVisibilityPolicy,
+                tenantId,
                 tenantId)
             .getOrDefault(task.getId(), Set.of());
     final List<UUID> tagIds =

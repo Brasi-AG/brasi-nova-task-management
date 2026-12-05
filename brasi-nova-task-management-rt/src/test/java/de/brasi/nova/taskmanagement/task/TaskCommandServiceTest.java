@@ -153,7 +153,7 @@ class TaskCommandServiceTest {
     when(tagVisibilityPolicy.isSelectable(eq(TagVisibilityPolicy.GLOBAL_OWNER), anyLong()))
         .thenReturn(true);
     when(tagVisibilityPolicy.isAssignmentVisible(
-            eq(TagVisibilityPolicy.GLOBAL_OWNER), anyLong(), anyLong()))
+            eq(TagVisibilityPolicy.GLOBAL_OWNER), anyLong(), anyLong(), anyLong()))
         .thenReturn(true);
 
     // CurrentActor: Mandant + Benutzer
@@ -2948,7 +2948,7 @@ class TaskCommandServiceTest {
     when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
         .thenReturn(List.of(assignment(4232L, taskId, tagId, TENANT_ID)));
     when(tagRepository.findAnyByIdAcrossOwners(tagId)).thenReturn(Optional.of(tag));
-    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, TENANT_ID, TENANT_ID))
+    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, TENANT_ID, TENANT_ID, TENANT_ID))
         .thenReturn(true);
     when(tagRepository.findActiveByUuid(tagUuid.toString())).thenReturn(Optional.empty());
     when(tagRepository.findActiveByUuidAcrossOwners(tagUuid.toString()))
@@ -3005,9 +3005,10 @@ class TaskCommandServiceTest {
         .thenReturn(Optional.of(groupTag(4261L, UUID.randomUUID(), "Eigen", GROUP_OWNER)));
     when(tagRepository.findAnyByIdAcrossOwners(4263L))
         .thenReturn(Optional.of(groupTag(4263L, UUID.randomUUID(), "Unsichtbar", 88L)));
-    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, TENANT_ID, TENANT_ID))
+    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, TENANT_ID, TENANT_ID, TENANT_ID))
         .thenReturn(true);
-    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
 
     service.patch(task.getUuid(), tagPatch(Set.of()));
 
@@ -3081,7 +3082,8 @@ class TaskCommandServiceTest {
     when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
         .thenReturn(List.of(hiddenAssignedUuid.toString(), hiddenOtherFirmUuid.toString()));
     when(tagRepository.findAnyByIdAcrossOwners(4291L)).thenReturn(Optional.of(hiddenAssigned));
-    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
     when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
     for (final de.brasi.nova.taskmanagement.entity.TaskTag hidden :
         List.of(hiddenAssigned, hiddenFree, hiddenOtherFirm)) {
@@ -3129,7 +3131,8 @@ class TaskCommandServiceTest {
     when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
         .thenReturn(List.of(assignment(4302L, taskId, 4301L, TENANT_ID)));
     when(tagRepository.findAnyByIdAcrossOwners(4301L)).thenReturn(Optional.of(hidden));
-    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
 
     service.patch(task.getUuid(), tagPatch(Set.of()));
 

@@ -256,8 +256,10 @@ class TaskDetailServiceTest {
                 new GroupTagAssignmentRow(taskId, 2L, visibleGroup, owner, TENANT_ID),
                 new GroupTagAssignmentRow(taskId, 3L, deactivatedGroup, owner, TENANT_ID),
                 new GroupTagAssignmentRow(taskId, 4L, hiddenGroup, owner, otherFirm)));
-    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
-    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID)).thenReturn(false);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID, TENANT_ID))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
 
     final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
 

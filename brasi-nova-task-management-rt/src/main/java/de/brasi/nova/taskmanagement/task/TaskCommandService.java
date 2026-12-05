@@ -517,7 +517,8 @@ public class TaskCommandService {
     tag.ifPresent(t -> tagById.put(current.getTagId(), t));
     final long owner =
         tag.map(TaskCommandService::ownerOf).orElse(TagVisibilityPolicy.GLOBAL_OWNER);
-    return policy.isAssignmentVisible(owner, settingFirmId, tenantId);
+    // Thema 6: Betrachter und Mandant der Aufgabe vorerst beide tenantId (ohne neue Wirkung).
+    return policy.isAssignmentVisible(owner, settingFirmId, tenantId, tenantId);
   }
 
   /**
