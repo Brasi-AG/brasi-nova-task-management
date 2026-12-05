@@ -299,8 +299,8 @@ public class MarkerService {
    * Marker {@code WRITE}, „gesehen“ {@code READ}), kommt die Aufgabe aus D mit dem fremden Zugang.
    * Die persoenliche Zeile schreibt der Aufrufer im Mandanten des Akteurs (X, {@link
    * PersonalScope#inTenantOf}); im Mandanten der Aufgabe entsteht fuer ihn keine. Ohne passenden
-   * Zugang bleibt es bei derselben neutralen 404 (auch bei beendeter Beziehung fuer Marker, wie
-   * bei ausgetretenen Mitgliedern).
+   * Zugang bleibt es bei derselben neutralen 404 (auch bei beendeter Beziehung fuer Marker, wie bei
+   * ausgetretenen Mitgliedern).
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId erwarteter Mandanten-Schluessel

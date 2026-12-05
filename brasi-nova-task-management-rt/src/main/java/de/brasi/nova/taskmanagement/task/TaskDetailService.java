@@ -420,9 +420,9 @@ public class TaskDetailService {
    * <p>Fremder Teilnehmer (Intake #153, Thema 5 Teil 2): die Aufgabe liegt nicht im
    * Kontext-Mandanten und wird hier nicht gefunden. Loest {@link
    * TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang auf,
-   * wird READ_AT in seiner persoenlichen
-   * Zeile in X gesetzt; der Aufruf laeuft dafuer bewusst im Kontext-Mandanten (X), nicht in {@link
-   * ForeignTaskAccess#call}. In D entsteht keine persoenliche Zeile. Ohne Zugang: nichts.
+   * wird READ_AT in seiner persoenlichen Zeile in X gesetzt; der Aufruf laeuft dafuer bewusst im
+   * Kontext-Mandanten (X), nicht in {@link ForeignTaskAccess#call}. In D entsteht keine
+   * persoenliche Zeile. Ohne Zugang: nichts.
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId aktueller Mandant
