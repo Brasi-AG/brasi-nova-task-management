@@ -46,7 +46,9 @@ class ForeignTaskAccessTest {
             task,
             new TenantInfo(TASK_TENANT_UUID, TASK_TENANT_ID),
             new ForeignParticipation(
-                ForeignParticipationStatus.ACTIVE, CONTEXT_TENANT_ID, AdmissionReason.PROVIDER,
+                ForeignParticipationStatus.ACTIVE,
+                CONTEXT_TENANT_ID,
+                AdmissionReason.PROVIDER,
                 false));
   }
 

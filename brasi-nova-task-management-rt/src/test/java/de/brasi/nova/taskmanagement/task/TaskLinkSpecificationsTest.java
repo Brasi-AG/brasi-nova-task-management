@@ -392,8 +392,7 @@ class TaskLinkSpecificationsTest {
     bindRequest();
     stubActor(ACTOR_REF, FOREIGN_CONTEXT_TENANT_ID);
     when(evaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE)).thenReturn(true);
-    when(membershipGuard.isForeignWriteMember(TASK_ID, TASK_TENANT_ID, ACTOR_REF))
-        .thenReturn(true);
+    when(membershipGuard.isForeignWriteMember(TASK_ID, TASK_TENANT_ID, ACTOR_REF)).thenReturn(true);
     final TaskLinkSpecifications.TaskWriteMembershipSpec membership =
         new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
     final TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec both =

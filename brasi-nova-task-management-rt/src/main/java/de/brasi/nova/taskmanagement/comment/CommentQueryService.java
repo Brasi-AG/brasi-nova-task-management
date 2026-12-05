@@ -46,9 +46,9 @@ import org.springframework.stereotype.Service;
  * AttachmentQueryService#commentAttachmentsByCommentId}) und hier den aktiven Kommentaren
  * zugeordnet; ohne Anhang eine leere Liste.
  *
- * <p>Fremde Teilnehmer (Intake #153, Thema 5): fehlt die Aufgabe im Kontext-Mandanten, loest
- * {@link TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang
- * auf; die Liste wird dann im Mandanten der Aufgabe gelesen ({@link ForeignTaskAccess#call}), ohne
+ * <p>Fremde Teilnehmer (Intake #153, Thema 5): fehlt die Aufgabe im Kontext-Mandanten, loest {@link
+ * TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang auf; die
+ * Liste wird dann im Mandanten der Aufgabe gelesen ({@link ForeignTaskAccess#call}), ohne
  * persoenliche Zeile des Anfragers (kein Gesehen-Zeitpunkt, alle fremden Kommentare neu). Ohne
  * passende fremde Beteiligung bleibt es bei der neutralen 404.
  */

@@ -10,8 +10,8 @@ import java.util.function.Supplier;
 
 /**
  * Zugang eines fremden Teilnehmers zu einer Aufgabe eines anderen Mandanten (Intake #153, Thema 5).
- * Ein Nutzer der betreuten Firma X arbeitet im Kontext X an einer Aufgabe, die im Mandanten D seines
- * Dienstleisters liegt. Entsteht ausschliesslich ueber {@link
+ * Ein Nutzer der betreuten Firma X arbeitet im Kontext X an einer Aufgabe, die im Mandanten D
+ * seines Dienstleisters liegt. Entsteht ausschliesslich ueber {@link
  * TaskMembershipGuard#resolveForeign}, also nach der Pruefung „fremder Teilnehmer mit Firma ==
  * Kontext-Mandant“.
  *

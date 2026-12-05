@@ -637,8 +637,7 @@ class TaskDetailServiceTest {
 
     TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
     try {
-      final TaskDetailModel detail =
-          service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+      final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
 
       assertThat(detail.tagIds()).containsExactly(tag);
       assertThat(detail.tags()).extracting(TagRefModel::name).containsExactly("D-Tag");
@@ -665,8 +664,7 @@ class TaskDetailServiceTest {
 
     TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
     try {
-      final TaskDetailModel detail =
-          service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+      final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
 
       assertThat(detail.id()).isEqualTo(taskUuid);
     } finally {

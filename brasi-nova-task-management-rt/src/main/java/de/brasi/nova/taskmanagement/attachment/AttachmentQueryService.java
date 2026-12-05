@@ -109,9 +109,8 @@ public class AttachmentQueryService {
    * Liefert die aktiven Anhaenge der Aufgabe (ohne Kommentar-Anhaenge) in Hochlade-Reihenfolge.
    *
    * @param taskExternalId externe UUID der Aufgabe
-   * <p>Fremder Teilnehmer (Intake #153, Thema 5): liest im Mandanten der Aufgabe; {@code
-   * removable} nur bei laufender Beziehung ohne eigenen Austritt.
-   *
+   *     <p>Fremder Teilnehmer (Intake #153, Thema 5): liest im Mandanten der Aufgabe; {@code
+   *     removable} nur bei laufender Beziehung ohne eigenen Austritt.
    * @return Anhaenge mit Abruf-Links und {@code removable} fuer den Anfrager
    * @throws EntityNotFoundException wenn die Aufgabe nicht sichtbar oder der Anfrager kein
    *     READ-Mitglied ist (HTTP 404)

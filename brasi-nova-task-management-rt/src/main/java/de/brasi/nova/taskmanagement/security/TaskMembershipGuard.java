@@ -52,8 +52,8 @@ import org.springframework.stereotype.Component;
  * <p>Membership-Praedikate (SPEC, verifiziert gegen {@code TaskParticipant} + V1-DDL):
  *
  * <ul>
- *   <li><b>WRITE-Member:</b> aktive PERSON-Zeile mit {@code EXIT_KIND IS NULL}, beide Tenant-Spalten
- *       == Task-Mandant. Darf oeffnen, bedienen (PATCH/Marker/Comment/exit).
+ *   <li><b>WRITE-Member:</b> aktive PERSON-Zeile mit {@code EXIT_KIND IS NULL}, beide
+ *       Tenant-Spalten == Task-Mandant. Darf oeffnen, bedienen (PATCH/Marker/Comment/exit).
  *   <li><b>READ-Member:</b> wie WRITE, aber ausgetretene Mitglieder ({@code EXIT_KIND} gesetzt,
  *       Zeile bleibt {@code ENTITY_STATUS='ACTIVE'}) duerfen weiterhin ihr Archiv-Detail lesen.
  * </ul>
@@ -83,8 +83,7 @@ public class TaskMembershipGuard {
    *
    * @param participantQueryRepository Repository mit den Membership-{@code EXISTS}-Praedikaten
    */
-  public TaskMembershipGuard(
-      final TaskParticipantQueryRepository participantQueryRepository) {
+  public TaskMembershipGuard(final TaskParticipantQueryRepository participantQueryRepository) {
     this(participantQueryRepository, null, null, null);
   }
 
@@ -114,9 +113,9 @@ public class TaskMembershipGuard {
    * Stellt sicher, dass {@code actorRef} READ-Member der Aufgabe ist (aktive PERSON-Zeile im
    * Task-Mandanten; ausgetretene Mitglieder eingeschlossen). Andernfalls neutrale 404.
    *
-   * @param taskId   interne Aufgaben-ID
+   * @param taskId interne Aufgaben-ID
    * @param actorRef UUID des Akteurs (aus dem Security-Context, nie aus Client-Daten)
-   * @param tenant   Mandanten-Schluessel der Aufgabe (Kontrakt/Defense; Query bindet :tenantId auto)
+   * @param tenant Mandanten-Schluessel der Aufgabe (Kontrakt/Defense; Query bindet :tenantId auto)
    * @throws EntityNotFoundException wenn kein READ-Member (HTTP 404)
    */
   public void requireReadMember(final Long taskId, final UUID actorRef, final long tenant) {
@@ -130,9 +129,9 @@ public class TaskMembershipGuard {
    * Stellt sicher, dass {@code actorRef} WRITE-Member der Aufgabe ist (aktive, nicht ausgetretene
    * PERSON-Zeile im Task-Mandanten). Andernfalls neutrale 404.
    *
-   * @param taskId   interne Aufgaben-ID
+   * @param taskId interne Aufgaben-ID
    * @param actorRef UUID des Akteurs (aus dem Security-Context, nie aus Client-Daten)
-   * @param tenant   Mandanten-Schluessel der Aufgabe (Kontrakt/Defense; Query bindet :tenantId auto)
+   * @param tenant Mandanten-Schluessel der Aufgabe (Kontrakt/Defense; Query bindet :tenantId auto)
    * @throws EntityNotFoundException wenn kein WRITE-Member (HTTP 404)
    */
   public void requireWriteMember(final Long taskId, final UUID actorRef, final long tenant) {
@@ -148,12 +147,13 @@ public class TaskMembershipGuard {
    * bereits WRITE-Member ist.
    *
    * @param taskId interne Aufgaben-ID
-   * @param ref    UUID des zu pruefenden Teilnehmers
+   * @param ref UUID des zu pruefenden Teilnehmers
    * @param tenant Mandanten-Schluessel der Aufgabe (Kontrakt/Defense; Query bindet :tenantId auto)
    * @return {@code true}, wenn {@code ref} aktiver WRITE-Member der Aufgabe ist
    */
   public boolean isWriteMember(final Long taskId, final UUID ref, final long tenant) {
-    return matchesContextTenant(tenant) && participantQueryRepository.existsWriteMember(taskId, ref);
+    return matchesContextTenant(tenant)
+        && participantQueryRepository.existsWriteMember(taskId, ref);
   }
 
   /**
@@ -161,9 +161,9 @@ public class TaskMembershipGuard {
    * gefunden wurde (Intake #153, Thema 5). Reihenfolge: Aufgabe unter {@code runAsSystem} laden
    * (fehlt, nicht ACTIVE oder im Kontext-Mandanten -> leer); {@link
    * ForeignParticipationService#check}; fremde Beteiligung mit Firma == {@code contextTenantId} und
-   * passend zum {@code mode} verlangen; UUID des Aufgaben-Mandanten unter {@code runAsSystem}
-   * lesen (fehlt -> leer). Fail-closed: weicht {@code contextTenantId} vom gebundenen
-   * Kontext-Mandanten ab (oder fehlt der Kontext), wird nichts abgefragt.
+   * passend zum {@code mode} verlangen; UUID des Aufgaben-Mandanten unter {@code runAsSystem} lesen
+   * (fehlt -> leer). Fail-closed: weicht {@code contextTenantId} vom gebundenen Kontext-Mandanten
+   * ab (oder fehlt der Kontext), wird nichts abgefragt.
    *
    * @param taskExternalId UUID der Aufgabe
    * @param contextTenantId interne ID des Kontext-Mandanten (Firma X des Akteurs)
@@ -172,10 +172,7 @@ public class TaskMembershipGuard {
    * @return der fremde Zugang, leer ohne passende fremde Beteiligung
    */
   public Optional<ForeignTaskAccess> resolveForeign(
-      final UUID taskExternalId,
-      final long contextTenantId,
-      final UUID actorRef,
-      final Mode mode) {
+      final UUID taskExternalId, final long contextTenantId, final UUID actorRef, final Mode mode) {
     if (!foreignPathEnabled()
         || taskExternalId == null
         || actorRef == null
@@ -184,8 +181,7 @@ public class TaskMembershipGuard {
       return Optional.empty();
     }
     final Optional<Task> found =
-        TenantContextHolder.runAsSystem(
-            () -> taskRepository.findByUuid(taskExternalId.toString()));
+        TenantContextHolder.runAsSystem(() -> taskRepository.findByUuid(taskExternalId.toString()));
     if (found.isEmpty()) {
       return Optional.empty();
     }

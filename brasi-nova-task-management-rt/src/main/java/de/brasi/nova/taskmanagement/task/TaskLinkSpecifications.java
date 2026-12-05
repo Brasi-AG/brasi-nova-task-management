@@ -138,8 +138,8 @@ public final class TaskLinkSpecifications {
     /**
      * Delegiert an den Guard und haelt das Ergebnis je Request. Ohne Request-Kontext wird direkt
      * delegiert. Wirft der Guard, propagiert die Exception (nichts wird gecacht). Der
-     * Kontext-Mandant ist Teil des Schluessels, das Ergebnis fuer den Eigen- und den Fremdpfad
-     * kann sich also nie vermischen.
+     * Kontext-Mandant ist Teil des Schluessels, das Ergebnis fuer den Eigen- und den Fremdpfad kann
+     * sich also nie vermischen.
      */
     private boolean isWriteMemberMemoized(
         final Long taskId, final UUID actorRef, final long taskTenant) {
