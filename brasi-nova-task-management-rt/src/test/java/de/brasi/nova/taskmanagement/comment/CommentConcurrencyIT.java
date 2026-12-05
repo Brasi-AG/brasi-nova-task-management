@@ -26,6 +26,8 @@ import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NotificationPushEnvelope;
 import de.brasi.nova.taskmanagement.push.NotificationPushPort;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskCommentRepository;
@@ -1038,7 +1040,9 @@ class CommentConcurrencyIT {
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -1056,7 +1060,9 @@ class CommentConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     void armOrderBarrier() {
@@ -1302,7 +1308,9 @@ class CommentConcurrencyIT {
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
           new ForeignParticipantPolicy(List.of());
@@ -1325,7 +1333,9 @@ class CommentConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     /**

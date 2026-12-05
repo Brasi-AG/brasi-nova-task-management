@@ -25,6 +25,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
@@ -109,11 +110,18 @@ class AssigneeServiceTest {
   @Mock private ForeignParticipantPolicy foreignParticipantPolicy;
   @Mock private ForeignParticipationService foreignParticipationService;
   @Mock private FirmReadRepository firmReadRepository;
+  @Mock private ForeignRecipientReader foreignRecipientReader;
+
+  /** Echter PersonalScope ueber den Mocks (Bump, Signal, Emit bleiben verifizierbar). */
+  private PersonalScope personalScope;
 
   private AssigneeService service;
 
   @BeforeEach
   void setUp() {
+    personalScope =
+        new PersonalScope(
+            firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
     service =
         new AssigneeService(
             taskRepository,
@@ -132,7 +140,9 @@ class AssigneeServiceTest {
             permissionEvaluator,
             foreignParticipantPolicy,
             foreignParticipationService,
-            firmReadRepository);
+            firmReadRepository,
+            personalScope,
+            foreignRecipientReader);
 
     // Slice-4-Baseline: bestehende BE-7-HANDOVER-Unit-Tests liefen implizit hinter dem
     // controller-seitigen @RequiresPermission(TASK_WRITE)-Gate (ihre HANDOVER-Ziele sind neu, also
@@ -3287,7 +3297,9 @@ class AssigneeServiceTest {
             permissionEvaluator,
             foreignParticipantPolicy,
             foreignParticipationService,
-            firmReadRepository) {
+            firmReadRepository,
+            personalScope,
+            foreignRecipientReader) {
           @Override
           protected void onBeforeRemoveMutationForTest(final Long id, final UUID ref) {
             orderedCalls(observed).forEach(atSeam::add);
@@ -3420,7 +3432,9 @@ class AssigneeServiceTest {
         permissionEvaluator,
         foreignParticipantPolicy,
         foreignParticipationService,
-        firmReadRepository) {
+        firmReadRepository,
+        personalScope,
+        foreignRecipientReader) {
       @Override
       protected void onBeforeMembershipWritesForTest(final Long id) {
         atSeam.clear();
@@ -4831,7 +4845,9 @@ class AssigneeServiceTest {
         permissionEvaluator,
         foreignParticipantPolicy,
         foreignParticipationService,
-        firmReadRepository);
+        firmReadRepository,
+        personalScope,
+        foreignRecipientReader);
   }
 
   /** Aktiver, stummgeschalteter {@link TaskUserState} (persoenlicher Marker IS_MUTED=true). */

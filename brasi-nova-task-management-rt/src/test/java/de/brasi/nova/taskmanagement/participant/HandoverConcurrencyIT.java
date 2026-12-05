@@ -12,6 +12,7 @@ import de.brasi.nova.taskmanagement.participant.model.ExitInput;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NotificationPushEnvelope;
 import de.brasi.nova.taskmanagement.push.NotificationPushPort;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
@@ -843,7 +844,9 @@ class HandoverConcurrencyIT {
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -861,7 +864,9 @@ class HandoverConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     void armTargetInjector(final Runnable injector, final UUID targetRef) {
@@ -1053,7 +1058,9 @@ class HandoverConcurrencyIT {
         final TaskHistoryService taskHistoryService,
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
           new ForeignParticipantPolicy(List.of());
@@ -1076,7 +1083,9 @@ class HandoverConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
   }
 }

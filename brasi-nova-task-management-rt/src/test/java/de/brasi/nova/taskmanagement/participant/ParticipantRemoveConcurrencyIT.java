@@ -8,6 +8,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NotificationPushEnvelope;
 import de.brasi.nova.taskmanagement.push.NotificationPushPort;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
@@ -636,7 +637,9 @@ class ParticipantRemoveConcurrencyIT {
         final PermissionEvaluator permissionEvaluator,
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -654,7 +657,9 @@ class ParticipantRemoveConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     @Override
@@ -839,7 +844,9 @@ class ParticipantRemoveConcurrencyIT {
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
         final PermissionEvaluator permissionEvaluator,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
           new ForeignParticipantPolicy(List.of());
@@ -862,7 +869,9 @@ class ParticipantRemoveConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
   }
 }
