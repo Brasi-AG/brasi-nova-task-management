@@ -1,9 +1,12 @@
 package de.brasi.nova.taskmanagement.task;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.attachment.AttachmentQueryService;
@@ -13,6 +16,9 @@ import de.brasi.nova.taskmanagement.entity.TaskUserState;
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.entity.enums.ParticipantKind;
 import de.brasi.nova.taskmanagement.inbox.InboxEnrichmentAssembler;
+import de.brasi.nova.taskmanagement.participant.AdmissionReason;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
 import de.brasi.nova.taskmanagement.repository.HandoverTargetRow;
@@ -23,15 +29,20 @@ import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskTagRefRow;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.TagRefModel;
 import de.brasi.nova.taskmanagement.task.model.TaskDetailModel;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
+import io.keel.framework.api.exception.EntityNotFoundException;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -593,5 +604,122 @@ class TaskDetailServiceTest {
     final TaskParticipant p = new TaskParticipant();
     p.setParticipantRef(ref);
     return p;
+  }
+
+  // ---- Intake #153 Thema 5: fremde Teilnehmer ------------------------------------------------
+
+  private static final long FOREIGN_TASK_TENANT_ID = 501L;
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("00000000-0000-0000-0000-0000000001f5");
+
+  @Test
+  @DisplayName("#153 fremd ACTIVE: Detail im Mandanten D, Tags von D lesend, ohne Quell-Verweis")
+  void i153_foreign_active_detail_under_task_tenant_with_tags_and_without_source() {
+    final long taskId = 1530L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID tag = UUID.fromString("00000000-0000-0000-0000-0000000015a3");
+    final Task task = foreignTask(taskId, taskUuid);
+    task.setSourceModule("application");
+    task.setSourceEntityType("customer");
+    task.setSourceEntityRef(UUID.randomUUID());
+    givenForeign(taskUuid, task, activeParticipation());
+    final AtomicReference<Long> tenantInside = new AtomicReference<>();
+    final AtomicReference<Boolean> scopeInside = new AtomicReference<>();
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
+        .thenAnswer(
+            inv -> {
+              tenantInside.set(currentTenant());
+              scopeInside.set(ForeignTaskAccess.foreignScopeActive());
+              return List.of(tag.toString());
+            });
+    when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
+        .thenReturn(List.of(new TaskTagRefRow(tag, "D-Tag", "#F87171")));
+
+    TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
+    try {
+      final TaskDetailModel detail =
+          service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+
+      assertThat(detail.tagIds()).containsExactly(tag);
+      assertThat(detail.tags()).extracting(TagRefModel::name).containsExactly("D-Tag");
+      assertThat(detail.source()).isNull();
+      assertThat(detail.isPinned()).isFalse();
+      assertThat(tenantInside.get()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+      assertThat(scopeInside.get()).isTrue();
+      assertThat(currentTenant()).isEqualTo(TENANT_ID);
+    } finally {
+      TenantContextHolder.clear();
+    }
+    verify(sourceRegistry, never()).href(any(), any(), any(), any());
+    verify(membershipGuard, never()).requireReadMember(any(), any(), anyLong());
+    verify(userStateQueryRepository, never()).findByTaskIdsAndUserRef(any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 fremd ENDED: Detail bleibt lesbar")
+  void i153_foreign_ended_detail_is_readable() {
+    final long taskId = 1531L;
+    final UUID taskUuid = UUID.randomUUID();
+    givenForeign(taskUuid, foreignTask(taskId, taskUuid), endedParticipation());
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId)).thenReturn(List.of());
+
+    TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
+    try {
+      final TaskDetailModel detail =
+          service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+
+      assertThat(detail.id()).isEqualTo(taskUuid);
+    } finally {
+      TenantContextHolder.clear();
+    }
+  }
+
+  @Test
+  @DisplayName("#153 weder eigen noch fremd: neutrale 404, kein Lesen, kein READ_AT")
+  void i153_no_foreign_access_is_404() {
+    final UUID taskUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.participant.UserStateService userStateService =
+        mock(de.brasi.nova.taskmanagement.participant.UserStateService.class);
+
+    assertThatThrownBy(() -> service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+    service.markReadForUser(taskUuid, TENANT_ID, USER_REF, userStateService);
+
+    verify(membershipGuard)
+        .resolveForeign(taskUuid, TENANT_ID, USER_REF, TaskMembershipGuard.Mode.READ);
+    verify(historyRepository, never()).findByTaskIdOrderByCreatedAtDesc(anyLong());
+    org.mockito.Mockito.verifyNoInteractions(userStateService);
+  }
+
+  private void givenForeign(
+      final UUID taskUuid, final Task task, final ForeignParticipation participation) {
+    when(membershipGuard.resolveForeign(
+            taskUuid, TENANT_ID, USER_REF, TaskMembershipGuard.Mode.READ))
+        .thenReturn(
+            Optional.of(
+                new ForeignTaskAccess(
+                    task,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT_ID),
+                    participation)));
+  }
+
+  private static Task foreignTask(final long id, final UUID uuid) {
+    final Task t = task(id, uuid);
+    t.setTenantId(FOREIGN_TASK_TENANT_ID);
+    return t;
+  }
+
+  private static ForeignParticipation activeParticipation() {
+    return new ForeignParticipation(
+        ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, false);
+  }
+
+  private static ForeignParticipation endedParticipation() {
+    return new ForeignParticipation(ForeignParticipationStatus.ENDED, TENANT_ID, null, false);
+  }
+
+  private static Long currentTenant() {
+    return TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
   }
 }

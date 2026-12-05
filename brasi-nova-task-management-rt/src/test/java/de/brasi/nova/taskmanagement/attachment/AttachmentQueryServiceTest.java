@@ -16,9 +16,14 @@ import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.entity.TaskAttachment;
 import de.brasi.nova.taskmanagement.entity.TaskParticipant;
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
+import de.brasi.nova.taskmanagement.participant.AdmissionReason;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskAttachmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
+import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
@@ -41,6 +46,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -461,5 +467,141 @@ class AttachmentQueryServiceTest {
             DataSize.ofMegabytes(15)),
         new AttachmentProperties.Thumbnail(600, 0.85f, 50_000_000L),
         new AttachmentProperties.Cache(Duration.ofDays(1), Duration.ofDays(10)));
+  }
+
+  // ---- Intake #153 Thema 5: fremde Teilnehmer ------------------------------------------------
+
+  private static final long FOREIGN_TASK_TENANT = 561L;
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("5f0a3c1e-1d2b-4c3a-9e8f-0a1b2c3d4e61");
+
+  @Test
+  void i153_foreign_active_list_runs_under_task_tenant_and_removable_from_foreign_row() {
+    givenForeign(TaskMembershipGuard.Mode.READ, activeParticipation());
+    final TaskAttachment own = attachment(1L, UUID.randomUUID(), "eigen.pdf", "pdf", ACTOR);
+    final TaskAttachment other = attachment(2L, UUID.randomUUID(), "fremd.txt", "txt", OTHER);
+    final AtomicReference<Long> tenantInside = new AtomicReference<>();
+    when(attachmentRepo.findActiveTaskAttachments(TASK_ID))
+        .thenAnswer(
+            inv -> {
+              tenantInside.set(currentTenant());
+              return List.of(own, other);
+            });
+    when(participantRepo.findForeignByTaskIdAndParticipantRef(TASK_ID, ACTOR))
+        .thenReturn(List.of(foreignRow(null)));
+
+    assertThat(service.listTaskAttachments(TASK_UUID))
+        .extracting(AttachmentModel::removable)
+        .containsExactly(true, false);
+    assertThat(tenantInside.get()).isEqualTo(FOREIGN_TASK_TENANT);
+    assertThat(currentTenant()).isEqualTo(TENANT);
+    verify(participantRepo, never()).findByTaskIdAndParticipantRef(any(), any());
+    verify(guard, never()).requireReadMember(any(), any(), anyLong());
+  }
+
+  @Test
+  void i153_foreign_ended_reads_list_and_content_but_nothing_removable() throws Exception {
+    givenForeign(TaskMembershipGuard.Mode.READ, endedParticipation());
+    final TaskAttachment own = attachment(1L, UUID.randomUUID(), "eigen.pdf", "pdf", ACTOR);
+    when(attachmentRepo.findActiveTaskAttachments(TASK_ID)).thenReturn(List.of(own));
+    when(participantRepo.findForeignByTaskIdAndParticipantRef(TASK_ID, ACTOR))
+        .thenReturn(List.of(foreignRow(null)));
+
+    assertThat(service.listTaskAttachments(TASK_UUID))
+        .extracting(AttachmentModel::removable)
+        .containsExactly(false);
+    final AttachmentDelivery d = service.serveContent(TASK_UUID, ATT_UUID, null);
+    try (InputStream in = d.stream()) {
+      assertThat(in.readAllBytes()).isEqualTo(PDF_BYTES);
+    }
+  }
+
+  @Test
+  void i153_no_foreign_access_is_404_without_attachment_read() {
+    when(taskRepo.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.listTaskAttachments(TASK_UUID))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+    assertThatThrownBy(() -> service.serveContent(TASK_UUID, ATT_UUID, null))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+    verifyNoInteractions(attachmentRepo, provider);
+  }
+
+  @Test
+  void i153_write_member_foreign_active_runs_under_task_tenant_and_ended_is_404() {
+    final AttachmentTaskAccess access = new AttachmentTaskAccess(taskRepo, guard);
+    final CurrentActor actor = CurrentActor.require(userAccessor);
+    givenForeign(TaskMembershipGuard.Mode.WRITE, activeParticipation());
+
+    final String inside =
+        access.withWriteMember(
+            TASK_UUID, actor, (t, foreign) -> foreign + "@" + currentTenant() + "#" + t.getId());
+
+    assertThat(inside).isEqualTo("true@" + FOREIGN_TASK_TENANT + "#" + TASK_ID);
+    assertThat(currentTenant()).isEqualTo(TENANT);
+    verify(guard, never()).requireWriteMember(any(), any(), anyLong());
+
+    // ENDED: der Guard liefert fuer WRITE leer -> neutrale 404, Rumpf laeuft nicht
+    when(guard.resolveForeign(TASK_UUID, TENANT, ACTOR, TaskMembershipGuard.Mode.WRITE))
+        .thenReturn(Optional.empty());
+    assertThatThrownBy(
+            () ->
+                access.withWriteMember(
+                    TASK_UUID,
+                    actor,
+                    (t, foreign) -> {
+                      throw new AssertionError("Rumpf darf nicht laufen");
+                    }))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+  }
+
+  @Test
+  void i153_own_task_keeps_member_path_with_foreign_flag_false() {
+    final AttachmentTaskAccess access = new AttachmentTaskAccess(taskRepo, guard);
+    final CurrentActor actor = CurrentActor.require(userAccessor);
+
+    assertThat(access.withReadMember(TASK_UUID, actor, (t, foreign) -> foreign)).isFalse();
+    verify(guard).requireReadMember(TASK_ID, ACTOR, TENANT);
+    verify(guard, never()).resolveForeign(any(), anyLong(), any(), any());
+  }
+
+  private void givenForeign(
+      final TaskMembershipGuard.Mode mode, final ForeignParticipation participation) {
+    final Task foreignTask = new Task();
+    foreignTask.setId(TASK_ID);
+    foreignTask.setUuid(TASK_UUID);
+    foreignTask.setTenantId(FOREIGN_TASK_TENANT);
+    foreignTask.setEntityState(EntityState.ACTIVE);
+    when(taskRepo.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
+    when(guard.resolveForeign(TASK_UUID, TENANT, ACTOR, mode))
+        .thenReturn(
+            Optional.of(
+                new ForeignTaskAccess(
+                    foreignTask,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT),
+                    participation)));
+  }
+
+  private static TaskParticipant foreignRow(final ExitKind exitKind) {
+    final TaskParticipant row = participant(false, exitKind);
+    row.setTenantId(FOREIGN_TASK_TENANT);
+    row.setParticipantTenantId(TENANT);
+    return row;
+  }
+
+  private static ForeignParticipation activeParticipation() {
+    return new ForeignParticipation(
+        ForeignParticipationStatus.ACTIVE, TENANT, AdmissionReason.PROVIDER, false);
+  }
+
+  private static ForeignParticipation endedParticipation() {
+    return new ForeignParticipation(ForeignParticipationStatus.ENDED, TENANT, null, false);
+  }
+
+  private static Long currentTenant() {
+    return TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
   }
 }

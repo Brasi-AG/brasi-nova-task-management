@@ -10,6 +10,7 @@ import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskCommentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
@@ -44,9 +45,17 @@ import org.springframework.stereotype.Service;
  * genau einer Abfrage fuer die ganze Liste ({@link
  * AttachmentQueryService#commentAttachmentsByCommentId}) und hier den aktiven Kommentaren
  * zugeordnet; ohne Anhang eine leere Liste.
+ *
+ * <p>Fremde Teilnehmer (Intake #153, Thema 5): fehlt die Aufgabe im Kontext-Mandanten, loest
+ * {@link TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang
+ * auf; die Liste wird dann im Mandanten der Aufgabe gelesen ({@link ForeignTaskAccess#call}), ohne
+ * persoenliche Zeile des Anfragers (kein Gesehen-Zeitpunkt, alle fremden Kommentare neu). Ohne
+ * passende fremde Beteiligung bleibt es bei der neutralen 404.
  */
 @Service
 public class CommentQueryService {
+
+  private static final String TASK_NOT_FOUND = "Aufgabe nicht gefunden.";
 
   private final BaseTaskRepository taskRepository;
   private final TaskCommentQueryRepository commentQueryRepository;
@@ -96,12 +105,35 @@ public class CommentQueryService {
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
+    final Optional<Task> own = taskRepository.findByUuid(taskExternalId.toString());
+    if (own.isEmpty()) {
+      // Fremder Teilnehmer: Akteurdaten oben gelesen (Kontext X), Liste im Mandanten der Aufgabe.
+      final ForeignTaskAccess foreign =
+          membershipGuard
+              .resolveForeign(taskExternalId, tenantId, actorRef, TaskMembershipGuard.Mode.READ)
+              .orElseThrow(() -> new EntityNotFoundException(TASK_NOT_FOUND));
+      return foreign.call(() -> listComments(foreign.task(), taskExternalId, actorRef, true));
+    }
+    final Task task = requireTask(own.get(), tenantId);
 
     // Standard-Selfservice (Slice 2/Auflage 3): READ-Member-Guard NACH Tenant-/ACTIVE-Check und VOR
     // dem Kommentar-Read. Non-Member -> neutrale 404 (konsistent zu GET /tasks/{id}).
     membershipGuard.requireReadMember(task.getId(), actorRef, tenantId);
 
+    return listComments(task, taskExternalId, actorRef, false);
+  }
+
+  /**
+   * Liest die Kommentare einer bereits geprueften Aufgabe im aktuellen Kontext-Mandanten.
+   *
+   * @param task gepruefte Aufgabe
+   * @param taskExternalId externe UUID der Aufgabe
+   * @param actorRef UUID des Anfragers
+   * @param foreign {@code true}: fremder Teilnehmer, keine persoenliche Zeile lesen
+   * @return Kommentare (chronologisch aufsteigend)
+   */
+  private List<CommentModel> listComments(
+      final Task task, final UUID taskExternalId, final UUID actorRef, final boolean foreign) {
     final List<TaskComment> comments =
         commentQueryRepository.findActiveByTaskIdOrdered(task.getId());
 
@@ -115,12 +147,15 @@ public class CommentQueryService {
 
     // Gesehen-Zeitpunkt des Anfragers (Intake #150): nur lesen, nie schreiben. Hoechstens eine
     // aktive State-Zeile je (Aufgabe, Benutzer) (UQ_TASK_USER_STATE_TASK_USER).
+    // Fremder Teilnehmer: keine persoenliche Zeile im Mandanten der Aufgabe (Folgethema Inbox).
     final LocalDateTime seenAt =
-        userStateQueryRepository.findByTaskIdAndUserRef(task.getId(), actorRef).stream()
-            .map(TaskUserState::getSeenAt)
-            .filter(Objects::nonNull)
-            .findFirst()
-            .orElse(null);
+        foreign
+            ? null
+            : userStateQueryRepository.findByTaskIdAndUserRef(task.getId(), actorRef).stream()
+                .map(TaskUserState::getSeenAt)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
 
     // Intake #152 B1: Anhaenge aller Kommentare in EINER Abfrage (kein N+1), erst nach dem Guard.
     // Anhaenge nicht (mehr) aktiver Kommentare finden hier keinen Kommentar und fallen weg.
@@ -184,23 +219,18 @@ public class CommentQueryService {
   }
 
   /**
-   * Laedt eine Aufgabe anhand ihrer externen UUID und prueft die Mandantenzugehoerigkeit.
+   * Prueft eine im Kontext-Mandanten gefundene Aufgabe auf Mandantenzugehoerigkeit und Status.
    *
-   * <p>Nicht gefunden / fremder Mandant / DEACTIVE liefern eine identische, neutrale {@link
-   * EntityNotFoundException} (HTTP 404), um keine Existenz-Information preiszugeben
-   * (Cross-Tenant-Disclosure-Schutz; Muster wie {@code CommentService.requireTask}).
+   * <p>Nicht gefunden (Aufrufer, nach dem Fremdpfad) / fremder Mandant / DEACTIVE liefern eine
+   * identische, neutrale {@link EntityNotFoundException} (HTTP 404), um keine Existenz-Information
+   * preiszugeben (Cross-Tenant-Disclosure-Schutz; Muster wie {@code CommentService.requireTask}).
    */
-  private Task requireTask(final UUID taskExternalId, final long tenantId) {
-    final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
-    if (opt.isEmpty()) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
-    }
-    final Task task = opt.get();
+  private static Task requireTask(final Task task, final long tenantId) {
     if (!Objects.equals(tenantId, task.getTenantId())) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
     if (task.getEntityState() != EntityState.ACTIVE) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
     return task;
   }

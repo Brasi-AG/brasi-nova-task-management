@@ -22,11 +22,15 @@ import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.entity.TaskAttachment;
 import de.brasi.nova.taskmanagement.entity.TaskComment;
 import de.brasi.nova.taskmanagement.entity.TaskUserState;
+import de.brasi.nova.taskmanagement.participant.AdmissionReason;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskAttachmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskCommentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
@@ -39,6 +43,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -417,5 +422,77 @@ class CommentQueryServiceTest {
     c.setEdited(false);
     c.setCreatedAt(createdAt);
     return c;
+  }
+
+  // ---- Intake #153 Thema 5: fremde Teilnehmer ------------------------------------------------
+
+  private static final long FOREIGN_TASK_TENANT_ID = 591L;
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("00000059-0000-0059-0000-000000000591");
+
+  @Test
+  @DisplayName("#153 fremd ACTIVE: Kommentare im Mandanten der Aufgabe, ohne persoenliche Zeile")
+  void i153_foreign_active_reads_comments_under_task_tenant() {
+    givenForeign(
+        new ForeignParticipation(
+            ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, false));
+    final AtomicReference<Long> tenantInside = new AtomicReference<>();
+    final AtomicReference<Boolean> scopeInside = new AtomicReference<>();
+    when(commentQueryRepository.findActiveByTaskIdOrdered(TASK_DB_ID))
+        .thenAnswer(
+            inv -> {
+              tenantInside.set(TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+              scopeInside.set(ForeignTaskAccess.foreignScopeActive());
+              return List.of(comment(1L, C1_UUID, null, "eins", T1));
+            });
+
+    final List<CommentModel> result = service.getComments(TASK_UUID);
+
+    assertThat(result).extracting(CommentModel::id).containsExactly(C1_UUID);
+    assertThat(tenantInside.get()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+    assertThat(scopeInside.get()).isTrue();
+    assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
+    verify(membershipGuard, never()).requireReadMember(any(), any(), anyLong());
+    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 fremd ENDED: Kommentare bleiben lesbar")
+  void i153_foreign_ended_reads_comments() {
+    givenForeign(
+        new ForeignParticipation(ForeignParticipationStatus.ENDED, TENANT_ID, null, false));
+    when(commentQueryRepository.findActiveByTaskIdOrdered(TASK_DB_ID))
+        .thenReturn(List.of(comment(1L, C1_UUID, null, "eins", T1)));
+
+    assertThat(service.getComments(TASK_UUID))
+        .extracting(CommentModel::id)
+        .containsExactly(C1_UUID);
+  }
+
+  @Test
+  @DisplayName("#153 weder eigen noch fremd: neutrale 404 ohne Kommentar-Read")
+  void i153_no_foreign_access_is_404() {
+    assertThatThrownBy(() -> service.getComments(TASK_UUID))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+    verify(membershipGuard)
+        .resolveForeign(TASK_UUID, TENANT_ID, AUTHOR, TaskMembershipGuard.Mode.READ);
+    verify(commentQueryRepository, never()).findActiveByTaskIdOrdered(anyLong());
+  }
+
+  private void givenForeign(final ForeignParticipation participation) {
+    final Task task = new Task();
+    task.setId(TASK_DB_ID);
+    task.setUuid(TASK_UUID);
+    task.setTenantId(FOREIGN_TASK_TENANT_ID);
+    task.setEntityState(EntityState.ACTIVE);
+    when(membershipGuard.resolveForeign(
+            TASK_UUID, TENANT_ID, AUTHOR, TaskMembershipGuard.Mode.READ))
+        .thenReturn(
+            Optional.of(
+                new ForeignTaskAccess(
+                    task,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT_ID),
+                    participation)));
   }
 }
