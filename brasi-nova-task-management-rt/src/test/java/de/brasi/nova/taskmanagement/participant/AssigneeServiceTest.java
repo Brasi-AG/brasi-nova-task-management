@@ -5309,4 +5309,120 @@ class AssigneeServiceTest {
     assertThat(insideForeignScope).isFalse();
     assertThat(afterForeignScope).isTrue();
   }
+
+  // ---- Intake #153, Thema 5, B4: Austritt fremder Teilnehmer ----------------------------------
+
+  private static final UUID PROVIDER_UUID = UUID.fromString("00000153-0005-4000-8000-0000000b4e01");
+
+  private static final UUID PROVIDER_READER =
+      UUID.fromString("00000153-0005-4000-8000-0000000b4e02");
+
+  /**
+   * Aufgabe in D ({@link #PROVIDER_ID}), fehlt im Kontext-Mandanten; der Akteur ist fremder
+   * Teilnehmer der Firma {@link #TENANT_ID} mit laufender Beziehung (WRITE). Seine Zeile liegt in D
+   * mit PARTICIPANT_TENANT_ID = Kontext-Mandant. Ein Leser aus D ist aktiv.
+   *
+   * @return die fremde Zeile des Akteurs
+   */
+  private TaskParticipant givenForeignExit(final Long taskId, final UUID taskUuid) {
+    final Task task = taskWithId(taskId, taskUuid);
+    task.setTenantId(PROVIDER_ID);
+    when(taskRepository.findByUuid(taskUuid.toString())).thenReturn(Optional.empty());
+    when(membershipGuard.resolveForeign(
+            taskUuid, TENANT_ID, ACTOR_REF, TaskMembershipGuard.Mode.WRITE))
+        .thenReturn(
+            Optional.of(
+                new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
+                    task,
+                    new TenantInfo(PROVIDER_UUID, PROVIDER_ID),
+                    new ForeignParticipation(
+                        ForeignParticipationStatus.ACTIVE,
+                        TENANT_ID,
+                        AdmissionReason.PROVIDER,
+                        false))));
+    final TaskParticipant row = personRow(taskId, ACTOR_REF, EntityState.ACTIVE);
+    row.setId(1534L);
+    row.setTenantId(PROVIDER_ID);
+    row.setParticipantTenantId(TENANT_ID);
+    when(participantQueryRepository.findForeignByTaskIdAndParticipantRef(taskId, ACTOR_REF))
+        .thenReturn(List.of(row));
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(taskId))
+        .thenReturn(List.of(userStateFor(taskId, PROVIDER_READER)));
+    return row;
+  }
+
+  @Test
+  @DisplayName(
+      "B4 Austritt fremd: EXIT_KIND auf der fremden Zeile unter D, kein UserState/Bump fuer Akteur")
+  void foreign_exit_sets_exit_kind_on_foreign_row_under_provider() {
+    final Long taskId = 1534L;
+    final UUID taskUuid = UUID.randomUUID();
+    final TaskParticipant row = givenForeignExit(taskId, taskUuid);
+    final List<Long> saveTenants = new ArrayList<>();
+    when(participantQueryRepository.save(any(TaskParticipant.class)))
+        .thenAnswer(
+            inv -> {
+              saveTenants.add(TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+              return inv.getArgument(0);
+            });
+
+    service.exit(taskUuid, new ExitInput(ExitKind.UNSUBSCRIBED));
+
+    verify(participantQueryRepository).save(row);
+    assertThat(row.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    assertThat(row.getExitAt()).isNotNull();
+    assertThat(saveTenants).containsExactly(PROVIDER_ID);
+    // Kontext nach dem Fremdpfad zurueck auf den Kontext-Mandanten.
+    assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
+    verify(participantQueryRepository, never()).findByTaskIdAndParticipantRef(any(), any());
+    verify(membershipGuard, never()).requireWriteMember(any(), any(), anyLong());
+    // Kein UserState, keine Benachrichtigung, kein Bump/Signal fuer den fremden Akteur.
+    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, ACTOR_REF);
+    verify(userStateQueryRepository, never()).save(any(TaskUserState.class));
+    org.mockito.Mockito.verifyNoInteractions(userStateService);
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService, never()).bump(anyLong(), eq(ACTOR_REF));
+    verify(inboxGenerationService).bump(PROVIDER_ID, PROVIDER_READER);
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Collection<UUID>> refs = ArgumentCaptor.forClass(Collection.class);
+    verify(inboxSignalService).invalidate(eq(PROVIDER_ID), refs.capture());
+    assertThat(refs.getValue()).containsExactly(PROVIDER_READER);
+    // Verlauf in D.
+    verify(taskHistoryService)
+        .record(eq(taskId), eq(PROVIDER_ID), eq(ACTOR_REF), eq(I180_LEFT), any());
+  }
+
+  @Test
+  @DisplayName("B4 Austritt fremd ohne WRITE-Zugang (z. B. ENDED): neutrale 404 ohne Schreibung")
+  void foreign_exit_without_write_access_is_404() {
+    final UUID taskUuid = UUID.randomUUID();
+    when(taskRepository.findByUuid(taskUuid.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.exit(taskUuid, new ExitInput(ExitKind.UNSUBSCRIBED)))
+        .isInstanceOf(EntityNotFoundException.class);
+    verify(membershipGuard)
+        .resolveForeign(taskUuid, TENANT_ID, ACTOR_REF, TaskMembershipGuard.Mode.WRITE);
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @Test
+  @DisplayName("B4 Uebergabe fremd an ein Nicht-Mitglied aus D: 403 ohne Mutation")
+  void foreign_handover_to_non_member_is_403() {
+    final Long taskId = 1535L;
+    final UUID taskUuid = UUID.randomUUID();
+    givenForeignExit(taskId, taskUuid);
+    final UUID target = UUID.randomUUID();
+    when(membershipGuard.isWriteMember(taskId, target, PROVIDER_ID)).thenReturn(false);
+
+    assertThatThrownBy(
+            () ->
+                service.exit(
+                    taskUuid, new ExitInput(ExitKind.HANDOVER, List.of(target), false)))
+        .isInstanceOf(PermissionDeniedException.class);
+    verify(membershipGuard).isWriteMember(taskId, target, PROVIDER_ID);
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+    verify(handoverRepository, never()).save(any(TaskHandover.class));
+    verify(taskRepository, never()).save(any(Task.class));
+  }
 }
