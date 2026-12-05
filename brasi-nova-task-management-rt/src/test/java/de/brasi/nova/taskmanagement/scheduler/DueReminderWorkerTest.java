@@ -223,6 +223,12 @@ class DueReminderWorkerTest {
     NotificationMuteFilter notificationMuteFilter() {
       return mock(NotificationMuteFilter.class);
     }
+
+    /** Intake #153, Thema 5 Teil 2: Leser fremder Empfaenger; der Worker injiziert ihn. */
+    @Bean
+    de.brasi.nova.taskmanagement.notification.ForeignRecipientReader foreignRecipientReader() {
+      return mock(de.brasi.nova.taskmanagement.notification.ForeignRecipientReader.class);
+    }
   }
 
   // ---- Intake #153, Thema 5 Teil 2: Verdrahtung fremder Empfaenger (B4b) ----

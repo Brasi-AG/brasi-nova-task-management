@@ -1042,6 +1042,33 @@ class HandoverConcurrencyIT {
       };
     }
 
+    /**
+     * Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die Inbox- und
+     * Benachrichtigungs-Dienste dieses ITs.
+     */
+    @Bean
+    PersonalScope personalScope(
+        final FirmReadRepository firmReadRepository,
+        final InboxGenerationService inboxGenerationService,
+        final de.brasi.nova.taskmanagement.inbox.InboxSignalService inboxSignalService,
+        final NotificationService notificationService) {
+      return new PersonalScope(
+          firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
+    }
+
+    /** Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen. */
+    @Bean
+    ForeignRecipientReader foreignRecipientReader(
+        final TaskParticipantQueryRepository participantQueryRepository,
+        final TaskUserStateQueryRepository userStateQueryRepository,
+        final PersonalScope personalScope) {
+      return new ForeignRecipientReader(
+          participantQueryRepository,
+          userStateQueryRepository,
+          new ForeignParticipantPolicy(List.of()),
+          personalScope);
+    }
+
     @Bean
     TestAssigneeService testAssigneeService(
         final BaseTaskRepository taskRepository,
