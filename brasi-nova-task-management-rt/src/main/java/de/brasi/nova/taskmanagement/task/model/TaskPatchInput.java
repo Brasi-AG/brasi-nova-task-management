@@ -19,9 +19,14 @@ import java.util.UUID;
  * bedeutet: Feld auf den angegebenen Wert setzen. {@link PatchValue#ofNull()} bedeutet: Feld
  * explizit auf null setzen (nur wenn nullable).
  *
- * <p>{@code tagIds}: absent = Tag-Menge unberuehrt; present(Set) = PUT-Set-Semantik, die aktuelle
- * Ziel-Menge ersetzt die aktuellen aktiven Assignments exakt (R-PATCH). Unbekannte/inaktive
- * Tag-UUIDs fuehren zu HTTP 400 (keine Teil-Anwendung).
+ * <p>{@code tagIds}: absent = Tag-Menge unberuehrt; present(Set) = Wunschmenge der EIGENEN
+ * Zuordnungen der handelnden Firma (eigener Pfad: Mandant der Aufgabe; fremder Teilnehmer: Firma
+ * seiner Beteiligung). Jede Zuordnung gehoert der setzenden Firma; Zuordnungen anderer Firmen
+ * bleiben immer unberuehrt. Die UUID eines sichtbaren, von einer anderen Firma gesetzten Tags (etwa
+ * Verbund-Tag des Dienstleisters, schon gesetzter globaler Tag) ist ein No-op. Unbekannte oder
+ * inaktive Tag-UUIDs sowie die UUID eines fuer die handelnde Firma unsichtbaren oder nicht
+ * waehlbaren Verbund-Tags fuehren zu HTTP 400 (keine Teil-Anwendung). Fremde Teilnehmer setzen nur
+ * Verbund-Tags ihres eigenen Verbunds und globale Tags; nach Ende der Beziehung gibt der PATCH 404.
  *
  * <p>{@code startDate} (BE-5): absent = unveraendert; present(date) = setzen; present(null) =
  * Startdatum loeschen (Spalte nullable). Keine Datumsreihenfolge-Pruefung gegen {@code dueDate}
@@ -57,7 +62,8 @@ import java.util.UUID;
  * @param title neuer Titel (oder absent)
  * @param dueDate neues Faelligkeitsdatum (oder absent/null)
  * @param statusCode neuer STATUS-CODE (z.B. "DONE"; oder absent)
- * @param tagIds neue Tag-UUID-Menge (PUT-Set; oder absent = unberuehrt)
+ * @param tagIds Wunschmenge der eigenen Tag-Zuordnungen der handelnden Firma (oder absent =
+ *     unberuehrt); Zuordnungen anderer Firmen bleiben unberuehrt
  * @param startDate neues Startdatum (oder absent/null)
  * @param description neue Beschreibung (oder absent/null)
  * @param priorityCode neuer Prioritaets-CODE (LOW, NORMAL, HIGH, URGENT; oder absent =
@@ -94,9 +100,15 @@ public record TaskPatchInput(
                     description = "UUID eines zugewiesenen Tags."))
         @Schema(
             description =
-                "Neue Tag-UUID-Menge (PUT-Set-Semantik; absent = unberuehrt). Zulaessig sind"
-                    + " globale Tags und fuer den aktiven Mandanten waehlbare Verbund-Tags;"
-                    + " Zuordnungen zu nicht sichtbaren Verbund-Tags bleiben unberuehrt.")
+                "Wunschmenge der eigenen Tag-Zuordnungen der handelnden Firma (absent ="
+                    + " unberuehrt; eigener Pfad: Mandant der Aufgabe, fremder Teilnehmer: Firma"
+                    + " seiner Beteiligung). Zuordnungen anderer Firmen bleiben immer unberuehrt;"
+                    + " die UUID eines sichtbaren, von einer anderen Firma gesetzten Tags (z. B."
+                    + " Verbund-Tag des Dienstleisters, schon gesetzter globaler Tag) ist ein"
+                    + " No-op. Die UUID eines fuer die handelnde Firma unsichtbaren oder nicht"
+                    + " waehlbaren Verbund-Tags ergibt 400 wie eine unbekannte UUID. Fremde"
+                    + " Teilnehmer setzen nur Verbund-Tags ihres eigenen Verbunds und globale"
+                    + " Tags; nach Ende der Beziehung gibt der PATCH 404.")
         PatchValue<Set<UUID>> tagIds,
     @Schema(
             nullable = true,

@@ -152,10 +152,18 @@ public class TaskDetailService {
    * Baut das Detail einer bereits geprueften Aufgabe im aktuellen Kontext-Mandanten.
    *
    * <p>Fremder Teilnehmer ({@code foreign != null}, Rumpf von {@link ForeignTaskAccess#call}):
-   * {@code tenantId}/{@code tenantUuid} sind der Mandant der Aufgabe (D). Tags werden so gezeigt,
-   * wie D sie sieht (nur lesend, Entscheid 8b); der Quell-Verweis entfaellt ({@code source = null},
-   * Entscheid 8c); keine persoenliche Zeile des Anfragers wird gelesen (Marker {@code false}, kein
-   * Gesehen-Zeitpunkt); {@code removable} der Anhaenge kommt aus seiner fremden Teilnehmerzeile.
+   * {@code tenantId}/{@code tenantUuid} sind der Mandant der Aufgabe (D). Betrachter der Tags ist
+   * die Firma seiner Beteiligung (X, {@code foreign.participation().firmTenantId()}, ein Wert des
+   * Zugangs, nicht aus dem Kontext gelesen, der im Rumpf D ist): eine Verbund-Zuordnung ist
+   * sichtbar, wenn X den Tag waehlen darf oder D ihn gesetzt hat und selbst sieht (Intake #153,
+   * Thema 6; X sieht genau, was D sieht, plus eigene Zuordnungen); globale Tags sind immer
+   * sichtbar. Der Quell-Verweis entfaellt ({@code source = null}, Entscheid 8c); keine persoenliche
+   * Zeile des Anfragers wird gelesen (Marker {@code false}, kein Gesehen-Zeitpunkt); {@code
+   * removable} der Anhaenge kommt aus seiner fremden Teilnehmerzeile.
+   *
+   * <p>{@code removable} je Tag ist in beiden Pfaden wahr genau dann, wenn der Betrachter (eigener
+   * Pfad: Mandant der Aufgabe, Fremdpfad: X) die setzende Firma der Zuordnung ist; Altbestand ohne
+   * setzende Firma zaehlt als vom Mandanten der Aufgabe gesetzt.
    *
    * <p>In beiden Pfaden enthalten {@code assignees} und {@code participantIds} auch aktive fremde
    * Teilnehmer der Aufgabe (je UUID einmal). {@code exit} kommt im eigenen Pfad aus der
@@ -225,10 +233,16 @@ public class TaskDetailService {
     // Parameter (plus auto-:tenantId) -> kein SQL-Parameterlimit-Risiko bei vielen Zuordnungen.
     // Verbund-Tags (Intake #153, Thema 4): Zuordnungen, die fuer den aktiven Mandanten unsichtbar
     // sind, werden ausgeblendet; globale und deaktivierte Tags bleiben wie bisher sichtbar.
+    // Thema 6: Betrachter ist im eigenen Pfad der Mandant der Aufgabe, im Fremdpfad die Firma der
+    // Beteiligung (aus dem Zugang, nicht aus dem Kontext, der im Rumpf D ist). Mandant der Aufgabe
+    // ist in beiden Pfaden tenantId.
+    final Long tagViewerFirmId =
+        foreignActor ? foreign.participation().firmTenantId() : Long.valueOf(tenantId);
     final Set<UUID> hiddenTagUuids =
         GroupTagAssignmentVisibility.hiddenTagUuidsByTask(
                 tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(task.getId())),
                 tagVisibilityPolicy,
+                tagViewerFirmId,
                 tenantId)
             .getOrDefault(task.getId(), Set.of());
     final List<UUID> tagIds =
@@ -244,10 +258,17 @@ public class TaskDetailService {
     // unsichtbare Verbund-Zuordnungen sind oben ausgeblendet -> kein runWithTenant noetig (analog
     // zu
     // findActiveTagUuidsByTaskId). Stabil nach id sortiert (deckungsgleich mit tagIds).
+    // removable (Thema 6): wahr, wenn der Betrachter die Zuordnung gesetzt hat.
     final List<TagRefModel> tags =
         tagAssignmentQueryRepository.findActiveTagRefsByTaskId(task.getId()).stream()
             .filter(row -> !hiddenTagUuids.contains(row.uuid()))
-            .map(row -> new TagRefModel(row.uuid(), row.name(), row.color()))
+            .map(
+                row ->
+                    new TagRefModel(
+                        row.uuid(),
+                        row.name(),
+                        row.color(),
+                        isTagRemovable(row.settingFirmId(), tenantId, tagViewerFirmId)))
             .sorted(Comparator.comparing(ref -> ref.id().toString()))
             .toList();
 
@@ -413,5 +434,24 @@ public class TaskDetailService {
       return;
     }
     userStateService.markRead(task.getId(), userRef);
+  }
+
+  /**
+   * Ob der Betrachter eine Tag-Zuordnung entfernen darf (Intake #153, Thema 6): genau dann, wenn er
+   * die setzende Firma ist. Altbestand ohne setzende Firma zaehlt als vom Mandanten der Aufgabe
+   * gesetzt; fehlt der Betrachter, ist nichts entfernbar (fail-closed).
+   *
+   * @param settingFirmId setzende Firma der Zuordnung oder {@code null} (Altbestand)
+   * @param taskTenantId Mandant der Aufgabe
+   * @param viewerFirmId betrachtende Firma oder {@code null}, wenn unbekannt
+   * @return {@code true}, wenn der Betrachter die Zuordnung gesetzt hat
+   */
+  private static boolean isTagRemovable(
+      final Long settingFirmId, final long taskTenantId, final Long viewerFirmId) {
+    if (viewerFirmId == null) {
+      return false;
+    }
+    final long settingFirm = settingFirmId != null ? settingFirmId : taskTenantId;
+    return settingFirm == viewerFirmId;
   }
 }

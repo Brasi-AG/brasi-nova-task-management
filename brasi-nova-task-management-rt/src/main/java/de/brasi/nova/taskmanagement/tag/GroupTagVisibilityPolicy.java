@@ -85,15 +85,34 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
     return readService.shareTopParent(ownerRef.get(), firmRef.get(), today());
   }
 
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Ebene 2: {@code settingFirmId} wird nicht ausgewertet (vorgesehen fuer Thema 6).
-   */
   @Override
   public boolean isAssignmentVisible(
-      final long ownerTenantId, final long settingFirmId, final long viewerFirmId) {
-    return isSelectable(ownerTenantId, viewerFirmId);
+      final long ownerTenantId,
+      final long settingFirmId,
+      final long viewerFirmId,
+      final long taskTenantId) {
+    return assignmentVisible(this, ownerTenantId, settingFirmId, viewerFirmId, taskTenantId);
+  }
+
+  /**
+   * Gemeinsame Umsetzung der Zuordnungsregel fuer die Regel selbst und ihre Aufruf-Variante: {@code
+   * isSelectable(O, V) || (S == T && isSelectable(O, T))}. Die zweite Frage wird nur gestellt, wenn
+   * die erste verneint ist, die Zuordnung vom Mandanten der Aufgabe stammt und der Betrachter nicht
+   * selbst dieser Mandant ist (sonst gleiche Antwort); die setzende Firma wird dabei nie
+   * nachgelesen.
+   */
+  private static boolean assignmentVisible(
+      final TagVisibilityPolicy rule,
+      final long ownerTenantId,
+      final long settingFirmId,
+      final long viewerFirmId,
+      final long taskTenantId) {
+    if (rule.isSelectable(ownerTenantId, viewerFirmId)) {
+      return true;
+    }
+    return settingFirmId == taskTenantId
+        && viewerFirmId != taskTenantId
+        && rule.isSelectable(ownerTenantId, taskTenantId);
   }
 
   @Override
@@ -157,8 +176,12 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
 
     @Override
     public boolean isAssignmentVisible(
-        final long ownerTenantId, final long settingFirmId, final long viewerFirmId) {
-      return isSelectable(ownerTenantId, viewerFirmId);
+        final long ownerTenantId,
+        final long settingFirmId,
+        final long viewerFirmId,
+        final long taskTenantId) {
+      // Beide Fragen nutzen denselben Index und dieselben UUIDs dieses Aufrufs.
+      return assignmentVisible(this, ownerTenantId, settingFirmId, viewerFirmId, taskTenantId);
     }
 
     @Override
