@@ -58,6 +58,9 @@ import org.springframework.web.context.WebApplicationContext;
  * Integration-Test fuer die Zuordnung und Anzeige von Verbund-Tags an Aufgaben (Intake #153, Thema
  * 4, Ebene 2) gegen echtes MSSQL: Anlage und PATCH-Set ueber /api/v1/tasks, Anzeige im Detail GET
  * /api/v1/tasks/{id} und im Inbox-Snapshot GET /api/v1/tasks ({@code _embedded.tasks[].tagIds}).
+ * Dazu die Archivsuche {@code GET /api/v1/tasks/archive/search} ueber Tag-Namen: sie trifft globale
+ * Tags und Verbund-Tags des eigenen Konzerns, nicht die eines fremden; Austritt und Rueckkehr
+ * wirken wie bei der Anzeige. Erledigt wird per JdbcTemplate gesetzt (Status {@code DONE}).
  *
  * <p>Verbuende: Konzern A (Mutter M mit den Toechtern T, T2 und TL, die im Test austritt und
  * zurueckkehrt) und Konzern B (M2 allein). Die Kanten liegen per JdbcTemplate in {@code
@@ -102,11 +105,14 @@ class GroupTagAssignmentIT {
   private static final String TEST_KID = "group-tag-assignment-it-key";
 
   private static final String GROUP_TAGS = "/api/v1/group-tags";
+  private static final String TAGS = "/api/v1/tags";
   private static final String TASKS = "/api/v1/tasks";
+  private static final String ARCHIVE_SEARCH = TASKS + "/archive/search";
 
   private static final String TASK_READ = "task-management:TASK_READ";
   private static final String TASK_WRITE = "task-management:TASK_WRITE";
   private static final String GROUP_TAG_ADMIN = "task-management:GROUP_TAG_ADMIN";
+  private static final String TAG_ADMIN = "task-management:TAG_ADMIN";
 
   /** Firma mit eigenem Nutzer (PROD_FIRMA.ID = TENANT_ID, UUID = EXTERNALID). */
   private record TestFirm(long id, UUID uuid, long userId, UUID userRef, String login) {
@@ -371,6 +377,73 @@ class GroupTagAssignmentIT {
     assertThat(settingFirmIds(task, tag)).as("Zuordnung bleibt").containsExactly(T2.id());
   }
 
+  // ---- 7: Archivsuche ueber Tag-Namen --------------------------------------------------------
+
+  @Test
+  @DisplayName(
+      "archivsuche_trifft_verbundTag_der_mutter_und_globalen_tag_nicht_den_fremden_konzern:"
+          + " erledigte Aufgaben von T; GET /tasks/archive/search?query=Tag-Name -> Treffer fuer"
+          + " Verbund-Tag von M und fuer globalen Tag, keiner fuer Verbund-Tag von M2")
+  void archivsuche_trifft_verbundTag_der_mutter_und_globalen_tag_nicht_den_fremden_konzern()
+      throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID visible = createGroupTag(mvc, groupAdmin(M), "Saphirblau");
+    final UUID foreign = createGroupTag(mvc, groupAdmin(M2), "Rubinrot");
+    final UUID global = createGlobalTag(mvc, tagAdmin(T), "Smaragdgruen");
+    final String writerT = writer(T);
+    final UUID taskVisible =
+        createTaskWithTags(mvc, writerT, "GTA-Archiv-Sichtbar", List.of(visible));
+    final UUID taskGlobal = createTaskWithTags(mvc, writerT, "GTA-Archiv-Global", List.of(global));
+    final UUID taskForeign = createTaskWithTags(mvc, writerT, "GTA-Archiv-Fremd", List.of());
+    // Die API lehnt den Verbund-Tag eines fremden Konzerns mit 400 ab: direkt in der DB zuordnen.
+    insertAssignment(taskForeign, foreign, T.id(), T.id());
+    markDone(taskVisible, taskGlobal, taskForeign);
+
+    assertThat(archiveSearchIds(mvc, writerT, "GTA-Archiv-Fremd"))
+        .as("Vorbedingung: die erledigte Aufgabe mit fremdem Tag ist im Archiv auffindbar")
+        .containsExactly(taskForeign.toString());
+    assertThat(archiveSearchIds(mvc, writerT, "Saphirblau"))
+        .as("Verbund-Tag von M (Konzern von T)")
+        .containsExactly(taskVisible.toString());
+    assertThat(archiveSearchIds(mvc, writerT, "Smaragdgruen"))
+        .as("globaler Tag")
+        .containsExactly(taskGlobal.toString());
+    assertThat(archiveSearchIds(mvc, writerT, "Rubinrot"))
+        .as("Verbund-Tag von M2 (fremder Konzern)")
+        .isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "archivsuche_verbundTag_austritt_blendet_treffer_aus_rueckkehr_zeigt_ihn_wieder:"
+          + " TL verlaesst Konzern A -> Tag-Name trifft nicht mehr, der Titel weiter; neue Kante ->"
+          + " Tag-Name trifft wieder")
+  void archivsuche_verbundTag_austritt_blendet_treffer_aus_rueckkehr_zeigt_ihn_wieder()
+      throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID tag = createGroupTag(mvc, groupAdmin(M), "Bernsteingelb");
+    final String writerTl = writer(TL);
+    final UUID task = createTaskWithTags(mvc, writerTl, "GTA-Archiv-Austritt", List.of(tag));
+    markDone(task);
+    assertThat(archiveSearchIds(mvc, writerTl, "Bernsteingelb"))
+        .as("vor Austritt")
+        .containsExactly(task.toString());
+
+    endOpenEdge(M, TL);
+
+    assertThat(archiveSearchIds(mvc, writerTl, "GTA-Archiv-Austritt"))
+        .as("Vorbedingung: die Aufgabe ist nach Austritt ueber den Titel weiter im Archiv")
+        .containsExactly(task.toString());
+    assertThat(archiveSearchIds(mvc, writerTl, "Bernsteingelb")).as("nach Austritt").isEmpty();
+
+    // Rueckkehr: neue Kante, gueltig seit gestern (alte bleibt beendet).
+    seedEdge(jdbcTemplate, M, TL, LocalDate.now().minusDays(1));
+
+    assertThat(archiveSearchIds(mvc, writerTl, "Bernsteingelb"))
+        .as("nach Rueckkehr")
+        .containsExactly(task.toString());
+  }
+
   // ---- Hilfsmethoden -------------------------------------------------------------------------
 
   private MockMvc buildMvc() {
@@ -397,6 +470,19 @@ class GroupTagAssignmentIT {
       throws Exception {
     final String response =
         perform(mvc, post(GROUP_TAGS), token, OM.writeValueAsString(Map.of("name", name)))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(OM.readTree(response).path("id").asText());
+  }
+
+  /** POST /api/v1/tags (globaler Katalog), erwartet 201, liefert die UUID aus {@code $.id}. */
+  private static UUID createGlobalTag(final MockMvc mvc, final String token, final String name)
+      throws Exception {
+    final String body = OM.writeValueAsString(Map.of("name", name, "severityCode", "DANGER"));
+    final String response =
+        perform(mvc, post(TAGS), token, body)
             .andExpect(status().isCreated())
             .andReturn()
             .getResponse()
@@ -459,6 +545,20 @@ class GroupTagAssignmentIT {
     return texts(item.path("tagIds"));
   }
 
+  /** Task-IDs der Treffer von GET /api/v1/tasks/archive/search?query=... (Filter {@code all}). */
+  private static List<String> archiveSearchIds(
+      final MockMvc mvc, final String token, final String query) throws Exception {
+    final String body =
+        perform(mvc, get(ARCHIVE_SEARCH).queryParam("query", query), token, null)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    final List<String> ids = new ArrayList<>();
+    OM.readTree(body).path("_embedded").path("tasks").forEach(n -> ids.add(n.path("id").asText()));
+    return ids;
+  }
+
   private static List<String> texts(final JsonNode array) {
     final List<String> values = new ArrayList<>();
     array.forEach(node -> values.add(node.asText()));
@@ -508,8 +608,35 @@ class GroupTagAssignmentIT {
     assertThat(settingFirmIds(taskId, tagId)).as("Seed-Zuordnung").containsExactly(settingFirmId);
   }
 
+  /** Setzt die Aufgaben direkt in der DB auf DONE (Archiv-Zweig "erledigt"). */
+  private void markDone(final UUID... taskIds) {
+    for (final UUID taskId : taskIds) {
+      final int updated =
+          jdbcTemplate.update(
+              "UPDATE [dbo].[TASK] SET TASK_STATUS_ID = (SELECT ID FROM [dbo].[DIC_TASK_STATUS]"
+                  + " WHERE CODE = 'DONE') WHERE EXTERNALID = ?",
+              taskId);
+      assertThat(updated).as("Aufgabe auf DONE gesetzt: " + taskId).isEqualTo(1);
+    }
+  }
+
+  /** Beendet die offene Kante Mutter -> Tochter (Austritt: gueltig bis vorgestern). */
+  private void endOpenEdge(final TestFirm mother, final TestFirm child) {
+    final int updated =
+        jdbcTemplate.update(
+            "UPDATE [dbo].[TASK_KONZERN_KANTE] SET GUELTIG_BIS = DATEADD(day, -2, CAST(GETDATE() AS"
+                + " DATE)) WHERE MUTTER_REF = ? AND TOCHTER_REF = ? AND GUELTIG_BIS IS NULL",
+            mother.uuid(),
+            child.uuid());
+    assertThat(updated).as("genau eine offene Kante beendet").isEqualTo(1);
+  }
+
   private static String groupAdmin(final TestFirm firm) {
     return token(firm, TASK_READ, GROUP_TAG_ADMIN);
+  }
+
+  private static String tagAdmin(final TestFirm firm) {
+    return token(firm, TASK_READ, TAG_ADMIN);
   }
 
   private static String writer(final TestFirm firm) {

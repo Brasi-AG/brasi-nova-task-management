@@ -46,11 +46,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /**
  * Unit-Tests fuer {@link InboxSnapshotService} (alle Abhaengigkeiten gemockt, kein DB).
@@ -683,6 +685,66 @@ class InboxSnapshotServiceTest {
             any(),
             eq(MAX_UUID),
             eq(11));
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_sichtbarer_verbund_eigentuemer_geht_mit_global_an_die_query")
+  void searchArchivePage_sichtbarer_verbund_eigentuemer_geht_mit_global_an_die_query() {
+    final long owner = 7L;
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIds()).thenReturn(List.of(owner));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
+
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.searchArchivePage(USER_REF, "abc", null, null, 10));
+
+    assertThat(searchedTagOwnerIds()).containsExactly(0L, owner);
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_unsichtbarer_verbund_eigentuemer_faellt_weg_nur_global_bleibt")
+  void searchArchivePage_unsichtbarer_verbund_eigentuemer_faellt_weg_nur_global_bleibt() {
+    final long owner = 7L;
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIds()).thenReturn(List.of(owner));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(false);
+
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.searchArchivePage(USER_REF, "abc", null, null, 10));
+
+    assertThat(searchedTagOwnerIds()).containsExactly(0L);
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_ohne_mandanten_kontext_nur_global_und_keine_policy_frage")
+  void searchArchivePage_ohne_mandanten_kontext_nur_global_und_keine_policy_frage() {
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIds()).thenReturn(List.of(7L));
+
+    service.searchArchivePage(USER_REF, "abc", null, null, 10);
+
+    assertThat(searchedTagOwnerIds()).containsExactly(0L);
+    verify(tagVisibilityPolicy, never()).isAssignmentVisible(anyLong(), anyLong(), anyLong());
+  }
+
+  /** Eigentuemer-Liste, mit der {@code findArchiveSearchPage} genau einmal aufgerufen wurde. */
+  private List<Long> searchedTagOwnerIds() {
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Collection<Long>> captor =
+        ArgumentCaptor.forClass((Class<Collection<Long>>) (Class<?>) Collection.class);
+    verify(taskQueryRepository)
+        .findArchiveSearchPage(
+            eq(USER_REF),
+            eq(DONE_ID),
+            eq(CANCELLED_ID),
+            anyInt(),
+            anyInt(),
+            any(),
+            captor.capture(),
+            any(),
+            any(),
+            any(),
+            anyInt());
+    return new ArrayList<>(captor.getValue());
   }
 
   @Test
