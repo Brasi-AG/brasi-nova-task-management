@@ -563,8 +563,8 @@ public class TaskCommandService {
 
   /**
    * Ob eine Tag-Aenderung der handelnden Firma einen Verlaufseintrag schreibt (Intake #153, Thema
-   * 6, Entscheid E1): im eigenen Pfad immer; im Fremdpfad nur, wenn der Mandant der Aufgabe die
-   * von der handelnden Firma gesetzte Zuordnung sieht. Globale Tags sind immer sichtbar.
+   * 6, Entscheid E1): im eigenen Pfad immer; im Fremdpfad nur, wenn der Mandant der Aufgabe die von
+   * der handelnden Firma gesetzte Zuordnung sieht. Globale Tags sind immer sichtbar.
    *
    * @param ownerTenantId Eigentuemer des Tags; 0 = global
    * @param actingFirmId handelnde (= setzende) Firma
@@ -601,8 +601,8 @@ public class TaskCommandService {
    * @param tagUuid gewuenschte Tag-UUID
    * @param actingFirmId handelnde Firma
    * @param changeableTagIds Tag-IDs der aenderbaren Zuordnungen
-   * @param visibleUntouchableTagIds Tag-IDs der unangetasteten, fuer die handelnde Firma
-   *     sichtbaren Zuordnungen
+   * @param visibleUntouchableTagIds Tag-IDs der unangetasteten, fuer die handelnde Firma sichtbaren
+   *     Zuordnungen
    * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
    * @return der aufgeloeste Tag
    * @throws EntityValidationException (400) bei unbekanntem, inaktivem neuem oder nicht waehlbarem

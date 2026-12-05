@@ -437,8 +437,8 @@ public class TaskDetailService {
   }
 
   /**
-   * Ob der Betrachter eine Tag-Zuordnung entfernen darf (Intake #153, Thema 6): genau dann, wenn
-   * er die setzende Firma ist. Altbestand ohne setzende Firma zaehlt als vom Mandanten der Aufgabe
+   * Ob der Betrachter eine Tag-Zuordnung entfernen darf (Intake #153, Thema 6): genau dann, wenn er
+   * die setzende Firma ist. Altbestand ohne setzende Firma zaehlt als vom Mandanten der Aufgabe
    * gesetzt; fehlt der Betrachter, ist nichts entfernbar (fail-closed).
    *
    * @param settingFirmId setzende Firma der Zuordnung oder {@code null} (Altbestand)

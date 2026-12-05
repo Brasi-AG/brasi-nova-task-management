@@ -16,11 +16,10 @@ import java.util.UUID;
  *
  * @param id externe UUID des Tags (TASK_TAG.EXTERNALID)
  * @param name Tag-Name (BEZEICHNUNG / entryValue)
- * <p>{@code removable} (Intake #153, Thema 6): wahr genau dann, wenn die betrachtende Firma die
- * setzende Firma der Zuordnung ist; Altbestand ohne setzende Firma zaehlt als vom Mandanten der
- * Aufgabe gesetzt. Im eigenen Pfad ist die betrachtende Firma der Mandant der Aufgabe, im Fremdpfad
- * die Firma der Beteiligung des fremden Teilnehmers.
- *
+ *     <p>{@code removable} (Intake #153, Thema 6): wahr genau dann, wenn die betrachtende Firma die
+ *     setzende Firma der Zuordnung ist; Altbestand ohne setzende Firma zaehlt als vom Mandanten der
+ *     Aufgabe gesetzt. Im eigenen Pfad ist die betrachtende Firma der Mandant der Aufgabe, im
+ *     Fremdpfad die Firma der Beteiligung des fremden Teilnehmers.
  * @param id externe UUID des Tags (TASK_TAG.EXTERNALID)
  * @param name Tag-Name (BEZEICHNUNG / entryValue)
  * @param color UI-Farbe als Hex-String ({@code #RRGGBB}/{@code #RGB}) oder {@code null}

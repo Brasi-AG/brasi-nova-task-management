@@ -638,8 +638,7 @@ class TaskDetailServiceTest {
               return List.of(tag.toString());
             });
     when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
-        .thenReturn(
-            List.of(new TaskTagRefRow(tag, "D-Tag", "#F87171", FOREIGN_TASK_TENANT_ID)));
+        .thenReturn(List.of(new TaskTagRefRow(tag, "D-Tag", "#F87171", FOREIGN_TASK_TENANT_ID)));
 
     TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
     try {
@@ -647,8 +646,7 @@ class TaskDetailServiceTest {
 
       assertThat(detail.tagIds()).containsExactly(tag);
       // Thema 6: X sieht den Tag von D, darf ihn aber nicht entfernen (setzende Firma D)
-      assertThat(detail.tags())
-          .containsExactly(new TagRefModel(tag, "D-Tag", "#F87171", false));
+      assertThat(detail.tags()).containsExactly(new TagRefModel(tag, "D-Tag", "#F87171", false));
       assertThat(detail.source()).isNull();
       assertThat(detail.isPinned()).isFalse();
       assertThat(tenantInside.get()).isEqualTo(FOREIGN_TASK_TENANT_ID);
@@ -901,10 +899,8 @@ class TaskDetailServiceTest {
 
   private void givenTags(final long taskId, final TaskTagRefRow... rows) {
     when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
-        .thenReturn(
-            java.util.Arrays.stream(rows).map(row -> row.uuid().toString()).toList());
-    when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
-        .thenReturn(List.of(rows));
+        .thenReturn(java.util.Arrays.stream(rows).map(row -> row.uuid().toString()).toList());
+    when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId)).thenReturn(List.of(rows));
   }
 
   private TaskDetailModel loadForeignDetail(final UUID taskUuid) {
