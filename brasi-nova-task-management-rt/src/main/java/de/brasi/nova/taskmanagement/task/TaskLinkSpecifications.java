@@ -181,6 +181,48 @@ public final class TaskLinkSpecifications {
   }
 
   /**
+   * Bedingung {@link TaskHateoas.Specs#IS_OWN_WRITE_MEMBER}: wie {@link TaskWriteMembershipSpec},
+   * aber nur fuer Aufgaben des Kontext-Mandanten (Intake #153, Thema 5, Entscheid 8a). Ein fremder
+   * Teilnehmer erfuellt {@link TaskWriteMembershipSpec}, sieht aber keine Marker-Links
+   * (pin/flag/mute): Marker brauchen einen UserState im Mandanten des Akteurs (Folgethema Inbox),
+   * {@code MarkerService.applyMarker} antwortet im Fremdpfad mit 403. Delegiert an die injizierte
+   * {@link TaskWriteMembershipSpec} (gleicher Request-Cache, gleiche Fail-safe-Logik).
+   */
+  @Component
+  public static final class TaskOwnWriteMembershipSpec implements LinkSpecification {
+
+    private final TaskWriteMembershipSpec membershipSpec;
+
+    /** Konstruktor-Injektion der Mitgliedschafts-Spec. */
+    public TaskOwnWriteMembershipSpec(final TaskWriteMembershipSpec membershipSpec) {
+      this.membershipSpec = membershipSpec;
+    }
+
+    @Override
+    public String getName() {
+      return TaskHateoas.Specs.IS_OWN_WRITE_MEMBER;
+    }
+
+    @Override
+    public boolean isSatisfiedBy(
+        final RepresentationModel<?> dto,
+        final Optional<NovaEntity<?>> entityOpt,
+        final PermissionEvaluator evaluator) {
+      return isTaskInContextTenant(entityOpt)
+          && membershipSpec.isSatisfiedBy(dto, entityOpt, evaluator);
+    }
+  }
+
+  /** Aufgabe liegt im Kontext-Mandanten; fail-safe, Fehler ergeben {@code false}. */
+  static boolean isTaskInContextTenant(final Optional<NovaEntity<?>> entityOpt) {
+    try {
+      return entityOpt.orElse(null) instanceof Task task && isContextTenant(task.getTenantId());
+    } catch (final RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
    * Prueft, ob {@code taskTenant} der im {@link TenantContextHolder} gebundene Mandant ist. Ohne
    * gebundenen Mandanten {@code false} (fail-closed).
    */
@@ -286,15 +328,6 @@ public final class TaskLinkSpecifications {
       return authoritySpec.isSatisfiedBy(dto, entityOpt, evaluator)
           && isTaskInContextTenant(entityOpt)
           && membershipSpec.isSatisfiedBy(dto, entityOpt, evaluator);
-    }
-
-    /** Aufgabe liegt im Kontext-Mandanten; fail-safe, Fehler ergeben {@code false}. */
-    private static boolean isTaskInContextTenant(final Optional<NovaEntity<?>> entityOpt) {
-      try {
-        return entityOpt.orElse(null) instanceof Task task && isContextTenant(task.getTenantId());
-      } catch (final RuntimeException e) {
-        return false;
-      }
     }
   }
 }
