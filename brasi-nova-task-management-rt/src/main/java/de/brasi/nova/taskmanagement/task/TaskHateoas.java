@@ -172,12 +172,6 @@ public final class TaskHateoas {
      */
     public static final String IS_WRITE_MEMBER = "task.isWriteMember";
 
-    /**
-     * Bedingung: der Akteur ist WRITE-Member einer Aufgabe des Kontext-Mandanten (wie {@link
-     * #IS_WRITE_MEMBER}, aber nie fuer fremde Teilnehmer; fuer pin/flag/mute, Entscheid 8a).
-     */
-    public static final String IS_OWN_WRITE_MEMBER = "task.isOwnWriteMember";
-
     /** Bedingung: der Anfrager traegt die exakte Authority {@code task-management:TASK_WRITE}. */
     public static final String HAS_WRITE_AUTHORITY = "task.hasWriteAuthority";
 
