@@ -2127,6 +2127,207 @@ class CommentServiceTest {
     verify(commentRepository, never()).save(any());
   }
 
+  // ---- Intake #153, Thema 5 Teil 2: Benachrichtigungen an fremde Empfaenger in Firma X ----
+
+  private static final long FIRM_X = 888L;
+  private static final UUID X_ASSIGNEE = UUID.fromString("00000059-0000-0059-0000-0000000005c1");
+  private static final UUID X_LOUD = UUID.fromString("00000059-0000-0059-0000-0000000005c2");
+  private static final UUID X_PARENT_AUTHOR =
+      UUID.fromString("00000059-0000-0059-0000-0000000005c3");
+  private static final UUID X_MEMBER = UUID.fromString("00000059-0000-0059-0000-0000000005c4");
+
+  @Test
+  @DisplayName("#153 COMMENT an fremden Assignee landet in seiner Firma X, Bump und Signal dort")
+  void i153_comment_to_foreign_assignee_lands_in_firm_x() {
+    final Long taskId = 5920L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final List<String> emitted = captureEmitTenants();
+    when(foreignRecipientReader.assigneeRecipients(taskId, TENANT_ID))
+        .thenReturn(
+            foreignRecipients(
+                java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE)), java.util.Map.of()));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE)));
+
+    service.createComment(taskUuid, input("Hallo."));
+
+    assertThat(emitted)
+        .containsExactly(FIRM_X + "/" + X_ASSIGNEE + "/" + NotificationTypeCodes.COMMENT);
+    verify(notificationService, times(1))
+        .emit(
+            eq(X_ASSIGNEE),
+            eq(taskId),
+            eq(NotificationTypeCodes.COMMENT),
+            eq(NotificationSeverityCodes.INFO),
+            eq("Neuer Kommentar bei der dir zugewiesenen Aufgabe."),
+            eq("Testtitel"),
+            eq(ACTOR_REF));
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+  }
+
+  @Test
+  @DisplayName("#153 COMMENT: fremd stummer Assignee bekommt nichts, bleibt aber im Signal")
+  void i153_comment_muted_foreign_assignee_is_suppressed_but_signalled() {
+    final Long taskId = 5924L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final List<String> emitted = captureEmitTenants();
+    when(foreignRecipientReader.assigneeRecipients(taskId, TENANT_ID))
+        .thenReturn(
+            foreignRecipients(
+                java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE, X_LOUD)),
+                java.util.Map.of(FIRM_X, Set.of(X_ASSIGNEE))));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE, X_LOUD)));
+
+    service.createComment(taskUuid, input("Hallo."));
+
+    assertThat(emitted)
+        .containsExactly(FIRM_X + "/" + X_LOUD + "/" + NotificationTypeCodes.COMMENT);
+    verify(notificationService, never())
+        .emit(eq(X_ASSIGNEE), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(FIRM_X),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(X_ASSIGNEE) && c.contains(X_LOUD)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(FIRM_X),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(X_ASSIGNEE) && c.contains(X_LOUD)));
+  }
+
+  @Test
+  @DisplayName("#153 REPLY an fremden Elternautor landet in seiner Firma X")
+  void i153_reply_to_foreign_parent_author_lands_in_firm_x() {
+    final Long taskId = 5921L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final UUID parentUuid = UUID.randomUUID();
+    when(commentRepository.findByUuid(parentUuid.toString()))
+        .thenReturn(Optional.of(commentWithId(5922L, taskId, X_PARENT_AUTHOR, parentUuid)));
+    when(membershipGuard.isWriteMember(eq(taskId), eq(X_PARENT_AUTHOR), eq(TENANT_ID)))
+        .thenReturn(false);
+    when(foreignParticipationService.check(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(activeInFirmX(false));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Antwort.", parentUuid, List.of(), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(FIRM_X + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY);
+    verify(notificationService, times(1))
+        .emit(
+            eq(X_PARENT_AUTHOR),
+            eq(taskId),
+            eq(NotificationTypeCodes.REPLY),
+            eq(NotificationSeverityCodes.INFO),
+            eq("Es gibt eine neue Antwort auf deinen Kommentar."),
+            eq("Testtitel"),
+            eq(ACTOR_REF));
+  }
+
+  @Test
+  @DisplayName("#153 REPLY: Beziehung beendet oder Elternautor ausgetreten -> nichts fuer X")
+  void i153_reply_to_ended_or_exited_foreign_parent_author_notifies_nobody() {
+    final Long taskId = 5925L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final UUID parentUuid = UUID.randomUUID();
+    when(commentRepository.findByUuid(parentUuid.toString()))
+        .thenReturn(Optional.of(commentWithId(5926L, taskId, X_PARENT_AUTHOR, parentUuid)));
+    when(membershipGuard.isWriteMember(eq(taskId), eq(X_PARENT_AUTHOR), eq(TENANT_ID)))
+        .thenReturn(false);
+    when(foreignParticipationService.check(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(endedInFirmX());
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Antwort.", parentUuid, List.of(), List.of()));
+
+    when(foreignParticipationService.check(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(activeInFirmX(true));
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Nochmal.", parentUuid, List.of(), List.of()));
+
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService, never()).bumpSorted(eq(FIRM_X), any());
+  }
+
+  @Test
+  @DisplayName("#153 MENTION an bestehendes fremdes Schreibmitglied landet in X, ohne Aufnahme")
+  void i153_mention_of_foreign_write_member_lands_in_firm_x_without_admission() {
+    final Long taskId = 5927L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    when(foreignParticipationService.check(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(activeInFirmX(false));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Hallo.", null, List.of(X_MEMBER), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(FIRM_X + "/" + X_MEMBER + "/" + NotificationTypeCodes.MENTION);
+    verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
+  }
+
+  @Test
+  @DisplayName("#153 MENTION an Fremde ohne Mitgliedschaft: keine Benachrichtigung, keine Aufnahme")
+  void i153_mention_of_foreign_non_member_is_dropped_and_not_admitted() {
+    final Long taskId = 5928L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    when(foreignParticipationService.check(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(de.brasi.nova.taskmanagement.participant.ForeignParticipation.none());
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Hallo.", null, List.of(X_MEMBER), List.of()));
+
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
+  }
+
+  /** Haelt je Benachrichtigung "Mandant/Empfaenger/Typ" fest (Mandant = Kontext beim Emit). */
+  private List<String> captureEmitTenants() {
+    final List<String> seen = new java.util.ArrayList<>();
+    when(notificationService.emit(any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              final Long tenant = TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+              seen.add(tenant + "/" + inv.getArgument(0) + "/" + inv.getArgument(2));
+              return UUID.randomUUID();
+            });
+    return seen;
+  }
+
+  private static de.brasi.nova.taskmanagement.notification.ForeignRecipients foreignRecipients(
+      final java.util.Map<Long, List<UUID>> recipients,
+      final java.util.Map<Long, Set<UUID>> muted) {
+    return new de.brasi.nova.taskmanagement.notification.ForeignRecipients(recipients, muted);
+  }
+
+  /** Laufende fremde Beteiligung in Firma X (Grund PROVIDER), optional ausgetreten. */
+  private static de.brasi.nova.taskmanagement.participant.ForeignParticipation activeInFirmX(
+      final boolean exited) {
+    return new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+        de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+        FIRM_X,
+        de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+        exited);
+  }
+
+  /** Beendete fremde Beteiligung in Firma X (ohne Grund). */
+  private static de.brasi.nova.taskmanagement.participant.ForeignParticipation endedInFirmX() {
+    return new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+        de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ENDED,
+        FIRM_X,
+        null,
+        false);
+  }
+
   /** Fremde Aufgabe in D, fuer den Akteur aus X per WRITE aufloesbar (laufende Beziehung). */
   private void givenForeignWrite() {
     final Task task = taskWithId(FOREIGN_TASK_ID, FOREIGN_TASK_UUID, 0);
