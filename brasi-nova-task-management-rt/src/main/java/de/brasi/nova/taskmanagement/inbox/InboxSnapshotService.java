@@ -324,6 +324,13 @@ public class InboxSnapshotService {
    * #loadArchivePage}; Sichtbarkeit und Suche stecken in derselben Keyset-Query, damit die
    * Seitengrenzen vollstaendig bleiben. Der Suchbegriff wird vor jedem DB-Zugriff validiert.
    *
+   * <p>Tag-Namen treffen nur bei globalen Tags und bei Verbund-Tags, deren Eigentuemer fuer den
+   * aktiven Mandanten sichtbar ist (dieselbe Regel wie die Anzeige der Zuordnungen, {@link
+   * GroupTagAssignmentVisibility#visibleOwnerIds}). Die Sichtbarkeit ist graphbasiert und wird je
+   * Aufruf in Java ermittelt und als Parameter in die Query gegeben; ohne Mandanten-Kontext trifft
+   * nur der globale Katalog (fail-closed). Eine Aenderung des Konzerngraphen zwischen zwei Seiten
+   * erhoeht keine Generation und kann Treffer verschieben (wie die Umbenennung eines Tags).
+   *
    * @param userRef UUID des Benutzers
    * @param query Suchbegriff (Pflicht; wird getrimmt, 1 bis 200 Zeichen)
    * @param filter {@code all} (Default/null) | {@code done} | {@code left}
@@ -348,6 +355,11 @@ public class InboxSnapshotService {
     final Long cancelledId = resolver.resolveTaskStatusCancelled();
     final int includeDone = FILTER_LEFT.equals(resolvedFilter) ? 0 : 1;
     final int includeLeft = FILTER_DONE.equals(resolvedFilter) ? 0 : 1;
+    final List<Long> visibleTagOwnerIds =
+        GroupTagAssignmentVisibility.visibleOwnerIds(
+            tagAssignmentQueryRepository.findGroupTagOwnerIds(),
+            tagVisibilityPolicy,
+            TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
     return readPage(
         userRef,
         cursor,
@@ -360,6 +372,7 @@ public class InboxSnapshotService {
                 includeDone,
                 includeLeft,
                 term.likePattern(),
+                visibleTagOwnerIds,
                 asOf,
                 lastActivityAt,
                 externalId,

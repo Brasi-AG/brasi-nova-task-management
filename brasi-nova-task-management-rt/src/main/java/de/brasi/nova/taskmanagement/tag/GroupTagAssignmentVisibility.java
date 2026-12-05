@@ -1,11 +1,14 @@
 package de.brasi.nova.taskmanagement.tag;
 
 import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -45,6 +48,42 @@ public final class GroupTagAssignmentVisibility {
       }
     }
     return hidden;
+  }
+
+  /**
+   * Ermittelt die Eigentuemer, deren Tags fuer den aktiven Mandanten sichtbar sind (Archivsuche).
+   * Gleiche Regel wie die Anzeige ({@link TagVisibilityPolicy#isAssignmentVisible}, ohne setzende
+   * Firma wie bei Altbestand: es gilt der aktive Mandant), damit Suchtreffer und angezeigte
+   * Zuordnungen zusammenpassen.
+   *
+   * <p>Ebene 2 wertet nur den Eigentuemer aus. Sobald die Regel die setzende Firma auswertet (Thema
+   * 6), reicht die Eigentuemer-Menge nicht mehr; dann braucht die Archivsuche eine Bedingung zur
+   * setzenden Firma.
+   *
+   * @param ownerIds Eigentuemer der Verbund-Tags ({@code findGroupTagOwnerIds}), darf leer sein
+   * @param policy Sichtbarkeitsregel; wird nur bei nicht leerer Menge und bekanntem Mandanten
+   *     gefragt
+   * @param viewerFirmId aktiver Mandant, {@code null} wenn unbekannt (dann nur globale Tags)
+   * @return aufsteigend sortierte Eigentuemer-IDs; enthaelt immer {@link
+   *     TagVisibilityPolicy#GLOBAL_OWNER}, ist also nie leer ({@code IN ()} ist auf MSSQL ein
+   *     Syntaxfehler)
+   */
+  public static List<Long> visibleOwnerIds(
+      final Collection<Long> ownerIds, final TagVisibilityPolicy policy, final Long viewerFirmId) {
+    final List<Long> visible = new ArrayList<>();
+    visible.add(TagVisibilityPolicy.GLOBAL_OWNER);
+    if (viewerFirmId == null || ownerIds == null || ownerIds.isEmpty()) {
+      return visible;
+    }
+    final TagVisibilityPolicy scoped = policy.scoped();
+    for (final Long ownerId : new TreeSet<>(ownerIds)) {
+      if (ownerId != null
+          && ownerId.longValue() != TagVisibilityPolicy.GLOBAL_OWNER
+          && scoped.isAssignmentVisible(ownerId, viewerFirmId, viewerFirmId)) {
+        visible.add(ownerId);
+      }
+    }
+    return visible;
   }
 
   private static boolean isVisible(

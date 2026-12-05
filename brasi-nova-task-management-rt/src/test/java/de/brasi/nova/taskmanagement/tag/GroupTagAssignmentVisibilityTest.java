@@ -85,4 +85,34 @@ class GroupTagAssignmentVisibilityTest {
     assertThat(hidden).containsOnlyKeys(1L, 2L);
     verify(policy, never()).isAssignmentVisible(anyLong(), anyLong(), anyLong());
   }
+
+  @Test
+  @DisplayName("visibleOwnerIds: nur sichtbare Eigentuemer plus global, aufsteigend, Regel einmal")
+  void visibleOwnerIdsKeepsVisibleOwnersAndGlobal() {
+    when(policy.isAssignmentVisible(OWNER, VIEWER, VIEWER)).thenReturn(true);
+    when(policy.isAssignmentVisible(OTHER_FIRM, VIEWER, VIEWER)).thenReturn(false);
+
+    final List<Long> visible =
+        GroupTagAssignmentVisibility.visibleOwnerIds(
+            List.of(OTHER_FIRM, OWNER, OWNER), policy, VIEWER);
+
+    assertThat(visible).containsExactly(TagVisibilityPolicy.GLOBAL_OWNER, OWNER);
+    verify(policy).scoped();
+  }
+
+  @Test
+  @DisplayName("visibleOwnerIds: ohne Eigentuemer nur global, Policy nicht gefragt")
+  void visibleOwnerIdsWithoutOwnersIsGlobalOnly() {
+    assertThat(GroupTagAssignmentVisibility.visibleOwnerIds(List.of(), policy, VIEWER))
+        .containsExactly(TagVisibilityPolicy.GLOBAL_OWNER);
+    verify(policy, never()).isAssignmentVisible(anyLong(), anyLong(), anyLong());
+  }
+
+  @Test
+  @DisplayName("visibleOwnerIds: ohne aktiven Mandanten nur global (fail-closed)")
+  void visibleOwnerIdsWithoutViewerIsGlobalOnly() {
+    assertThat(GroupTagAssignmentVisibility.visibleOwnerIds(List.of(OWNER), policy, null))
+        .containsExactly(TagVisibilityPolicy.GLOBAL_OWNER);
+    verify(policy, never()).isAssignmentVisible(anyLong(), anyLong(), anyLong());
+  }
 }

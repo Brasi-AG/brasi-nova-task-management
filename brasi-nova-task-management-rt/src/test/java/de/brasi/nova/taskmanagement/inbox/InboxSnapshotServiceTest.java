@@ -643,6 +643,7 @@ class InboxSnapshotServiceTest {
             eq("%50!%%"),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11)))
         .thenReturn(buildTasks(1));
@@ -665,6 +666,7 @@ class InboxSnapshotServiceTest {
             eq("%abc%"),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11));
     service.searchArchivePage(USER_REF, "abc", "left", null, 10);
@@ -676,6 +678,7 @@ class InboxSnapshotServiceTest {
             eq(0),
             eq(1),
             eq("%abc%"),
+            any(),
             any(),
             any(),
             eq(MAX_UUID),
@@ -703,6 +706,7 @@ class InboxSnapshotServiceTest {
             eq(1),
             eq(1),
             eq("%abc%"),
+            any(),
             eq(asOf),
             eq(lastActivity),
             eq(lastExternal),

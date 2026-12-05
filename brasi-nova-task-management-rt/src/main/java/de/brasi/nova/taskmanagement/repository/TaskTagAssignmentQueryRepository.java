@@ -193,6 +193,30 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
   List<GroupTagAssignmentRow> findGroupTagRowsByTaskIds(@Param("taskIds") Collection<Long> taskIds);
 
   /**
+   * Liefert die verschiedenen Eigentuemer ({@code TASK_TAG.TENANT_ID}) der Verbund-Tags, die an
+   * aktiven Zuordnungen des aktiven Mandanten haengen (Intake #153, Thema 4). Grundlage der
+   * Archivsuche: aus dieser kleinen Menge bestimmt der Service in Java (graphbasiert, {@code
+   * TagVisibilityPolicy}), welche Eigentuemer fuer den aktiven Mandanten sichtbar sind, und gibt sie
+   * an {@code TaskKeysetQueryRepository#findArchiveSearchPage}.
+   *
+   * <p>Wie {@link #findGroupTagRowsByTaskIds}: Assignment-Seite tenant-scoped ({@code a.TENANT_ID =
+   * :tenantId}), ohne Statusfilter auf {@code tag}; globale Tags sind nicht enthalten. Die Menge ist
+   * durch die Zahl der Verbuende begrenzt (ein Eigentuemer je Konzern), nicht durch die der Tags.
+   *
+   * @return Eigentuemer-IDs der Verbund-Tags, die der aktive Mandant aktiv zugeordnet hat
+   */
+  @NovaQuery(
+      value =
+          "SELECT DISTINCT tag.TENANT_ID FROM TASK_TAG_ASSIGNMENT a"
+              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
+              + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId",
+      mssql =
+          "SELECT DISTINCT tag.TENANT_ID FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
+              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
+              + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId")
+  List<Long> findGroupTagOwnerIds();
+
+  /**
    * Zaehlt ALLE aktiven Assignments eines globalen Tags ueber ALLE Mandanten (Intake #138, Slice
    * 138-3): Grundlage der fail-closed DELETE-Pruefung ({@code TagCatalogService.delete}).
    *
