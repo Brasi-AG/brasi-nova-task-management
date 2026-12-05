@@ -33,10 +33,10 @@ public interface TagVisibilityPolicy {
    *
    * <p>Globale Tags sind immer sichtbar. Eine Verbund-Zuordnung (Eigentuemer O, setzende Firma S)
    * auf einer Aufgabe des Mandanten T ist fuer den Betrachter V sichtbar, wenn {@code
-   * isSelectable(O, V) || (S == T && isSelectable(O, T))}: der Betrachter sieht Tags seines
-   * eigenen Verbunds, und ein fremder Teilnehmer sieht zusaetzlich die Verbund-Tags, die der
-   * Mandant der Aufgabe selbst gesetzt hat und noch sehen darf. Fuer {@code V == T} (eigener Pfad,
-   * Inbox, Archiv) ist das genau {@link #isSelectable} mit dem Betrachter.
+   * isSelectable(O, V) || (S == T && isSelectable(O, T))}: der Betrachter sieht Tags seines eigenen
+   * Verbunds, und ein fremder Teilnehmer sieht zusaetzlich die Verbund-Tags, die der Mandant der
+   * Aufgabe selbst gesetzt hat und noch sehen darf. Fuer {@code V == T} (eigener Pfad, Inbox,
+   * Archiv) ist das genau {@link #isSelectable} mit dem Betrachter.
    *
    * @param ownerTenantId Eigentuemer des Tags; 0 = global
    * @param settingFirmId Firma, die die Zuordnung gesetzt hat ({@code SETZENDE_FIRMA_ID}); bei

@@ -40,8 +40,7 @@ class GroupTagAssignmentVisibilityTest {
   @Test
   @DisplayName("Leere Zeilen: nichts ausgeblendet, Policy nicht gefragt")
   void emptyRowsHideNothing() {
-    assertThat(
-            GroupTagAssignmentVisibility.hiddenTagUuidsByTask(List.of(), policy, VIEWER, VIEWER))
+    assertThat(GroupTagAssignmentVisibility.hiddenTagUuidsByTask(List.of(), policy, VIEWER, VIEWER))
         .isEmpty();
     verify(policy, never()).isAssignmentVisible(anyLong(), anyLong(), anyLong(), anyLong());
   }

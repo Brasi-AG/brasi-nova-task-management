@@ -95,11 +95,11 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
   }
 
   /**
-   * Gemeinsame Umsetzung der Zuordnungsregel fuer die Regel selbst und ihre Aufruf-Variante:
-   * {@code isSelectable(O, V) || (S == T && isSelectable(O, T))}. Die zweite Frage wird nur
-   * gestellt, wenn die erste verneint ist, die Zuordnung vom Mandanten der Aufgabe stammt und der
-   * Betrachter nicht selbst dieser Mandant ist (sonst gleiche Antwort); die setzende Firma wird
-   * dabei nie nachgelesen.
+   * Gemeinsame Umsetzung der Zuordnungsregel fuer die Regel selbst und ihre Aufruf-Variante: {@code
+   * isSelectable(O, V) || (S == T && isSelectable(O, T))}. Die zweite Frage wird nur gestellt, wenn
+   * die erste verneint ist, die Zuordnung vom Mandanten der Aufgabe stammt und der Betrachter nicht
+   * selbst dieser Mandant ist (sonst gleiche Antwort); die setzende Firma wird dabei nie
+   * nachgelesen.
    */
   private static boolean assignmentVisible(
       final TagVisibilityPolicy rule,

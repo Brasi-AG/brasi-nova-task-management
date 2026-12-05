@@ -61,10 +61,9 @@ public final class GroupTagAssignmentVisibility {
    * Suchtreffer und angezeigte Zuordnungen zusammenpassen.
    *
    * <p>Das Archiv listet nur Aufgaben mit eigener Beteiligung im aktiven Mandanten; Betrachter und
-   * Mandant der Aufgabe fallen dort zusammen, die Eigentuemer-Menge ist fuer diesen Pfad exakt.
-   * Die Archivsuche fremder Teilnehmer (Betrachter ungleich Mandant der Aufgabe) braucht dagegen
-   * eine Bedingung zur setzenden Firma und gehoert ins Folgethema {@code
-   * tm-foreign-participants-inbox}.
+   * Mandant der Aufgabe fallen dort zusammen, die Eigentuemer-Menge ist fuer diesen Pfad exakt. Die
+   * Archivsuche fremder Teilnehmer (Betrachter ungleich Mandant der Aufgabe) braucht dagegen eine
+   * Bedingung zur setzenden Firma und gehoert ins Folgethema {@code tm-foreign-participants-inbox}.
    *
    * @param ownerIds Eigentuemer der Verbund-Tags ({@code findGroupTagOwnerIds}), darf leer sein
    * @param policy Sichtbarkeitsregel; wird nur bei nicht leerer Menge und bekanntem Mandanten
