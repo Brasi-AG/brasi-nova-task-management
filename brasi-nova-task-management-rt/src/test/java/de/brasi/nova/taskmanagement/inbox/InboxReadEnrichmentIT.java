@@ -341,7 +341,8 @@ class InboxReadEnrichmentIT {
               public ForeignOwners resolve(final UUID userRef) {
                 return new ForeignOwners(NONE, NONE);
               }
-            });
+            },
+            null);
   }
 
   @AfterEach

@@ -498,4 +498,36 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
               + "AND p.PARTICIPANT_KIND = 'PERSON' "
               + "AND p.ENTITY_STATUS = 'ACTIVE'")
   List<Long> findForeignTaskTenantIds(@Param("participantRef") UUID participantRef);
+
+  /**
+   * Fremde aktive PERSON-Zeilen der Aufgaben einer Inbox-Seite (Intake #153, Thema 5 Teil 2):
+   * Batch-Gegenstueck zu {@link #findActiveForeignByTaskId}, auch ausgetretene Zeilen ({@code
+   * EXIT_KIND} bleibt dem Assembler).
+   *
+   * <p>Die Inbox ruft sie unter dem Mandanten D der fremden Aufgaben auf. Zeilen des Anfragers aus
+   * anderen Firmen als seinem Kontext-Mandanten filtert der Aufrufer heraus (wie das Detail).
+   * {@code taskIds} nie leer (MSSQL {@code IN ()}); {@code :tenantId} bindet der KSF aus dem
+   * Kontext.
+   *
+   * @param taskIds interne Aufgaben-IDs der Seite im Mandanten D (nicht leer)
+   * @return fremde Zeilen dieser Aufgaben
+   */
+  @NovaQuery(
+      value =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM TASK_PARTICIPANT "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID IN (:taskIds) "
+              + "AND ENTITY_STATUS = 'ACTIVE'",
+      mssql =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM [dbo].[TASK_PARTICIPANT] "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID IN (:taskIds) "
+              + "AND ENTITY_STATUS = 'ACTIVE'")
+  List<TaskParticipant> findActiveForeignByTaskIds(@Param("taskIds") Collection<Long> taskIds);
 }

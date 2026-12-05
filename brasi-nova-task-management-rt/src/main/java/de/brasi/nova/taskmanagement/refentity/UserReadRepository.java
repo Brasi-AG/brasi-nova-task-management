@@ -145,4 +145,37 @@ public interface UserReadRepository extends NovaRepository<User> {
               + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " ORDER BY b.EXTERNALID ASC")
   List<User> findActiveParticipantsForTasks(@Param("taskIds") Collection<Long> taskIds);
+
+  /**
+   * Fremde aktive Teilnehmer der Seiten-Aufgaben (Intake #153, Thema 5 Teil 2): Gegenstueck zu
+   * {@link #findActiveParticipantsForTasks} fuer PERSON-Zeilen mit {@code PARTICIPANT_TENANT_ID}
+   * ungleich dem Mandanten der Aufgabe. Die Person steht im Benutzerstamm ihrer Firma, daher
+   * {@code b.TENANT_ID = p.PARTICIPANT_TENANT_ID}; die Teilnehmerzeile bleibt an {@code :tenantId}
+   * (Mandant D der Aufgaben) gebunden. {@code taskIds} nie leer (MSSQL {@code IN ()}).
+   *
+   * @param taskIds interne Aufgaben-IDs im Kontext-Mandanten (nicht leer)
+   * @return distinkte aktive fremde Teilnehmer-Benutzer, geordnet nach EXTERNALID ASC
+   */
+  @NovaQuery(
+      value =
+          "SELECT DISTINCT b.* FROM PROD_BENUTZER b"
+              + " JOIN TASK_PARTICIPANT p ON p.PARTICIPANT_REF = b.EXTERNALID"
+              + " AND b.TENANT_ID = p.PARTICIPANT_TENANT_ID"
+              + " WHERE p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID <> :tenantId"
+              + " AND p.PARTICIPANT_KIND = 'PERSON'"
+              + " AND p.TASK_ID IN (:taskIds)"
+              + " AND p.EXIT_KIND IS NULL AND p.ENTITY_STATUS = 'ACTIVE'"
+              + " AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " ORDER BY b.EXTERNALID ASC",
+      mssql =
+          "SELECT DISTINCT b.* FROM [dbo].[PROD_BENUTZER] b"
+              + " JOIN [dbo].[TASK_PARTICIPANT] p ON p.PARTICIPANT_REF = b.EXTERNALID"
+              + " AND b.TENANT_ID = p.PARTICIPANT_TENANT_ID"
+              + " WHERE p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID <> :tenantId"
+              + " AND p.PARTICIPANT_KIND = 'PERSON'"
+              + " AND p.TASK_ID IN (:taskIds)"
+              + " AND p.EXIT_KIND IS NULL AND p.ENTITY_STATUS = 'ACTIVE'"
+              + " AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " ORDER BY b.EXTERNALID ASC")
+  List<User> findActiveForeignParticipantsForTasks(@Param("taskIds") Collection<Long> taskIds);
 }

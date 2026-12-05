@@ -24,6 +24,8 @@ import de.brasi.nova.taskmanagement.notification.model.NotificationPage;
 import de.brasi.nova.taskmanagement.paging.CursorCollectionModel;
 import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.model.ParticipantSummary;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
@@ -48,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -64,6 +67,8 @@ import org.mockito.ArgumentCaptor;
 class InboxSnapshotServiceTest {
 
   private static final long TENANT_ID = 500L;
+  private static final long FOREIGN_TENANT_ID = 600L;
+  private static final UUID FOREIGN_TENANT_UUID = UUID.randomUUID();
   private static final UUID USER_REF = UUID.randomUUID();
   private static final long OPEN_ID = 1L;
   private static final long DONE_ID = 2L;
@@ -85,6 +90,7 @@ class InboxSnapshotServiceTest {
   private InboxGenerationService inboxGenerationService;
   private TagVisibilityPolicy tagVisibilityPolicy;
   private ForeignInboxScope foreignInboxScope;
+  private FirmReadRepository firmReadRepository;
   private InboxSnapshotService service;
 
   @BeforeEach
@@ -108,6 +114,7 @@ class InboxSnapshotServiceTest {
     when(foreignInboxScope.resolve(any()))
         .thenReturn(
             new ForeignInboxScope.ForeignOwners(ForeignInboxScope.NONE, ForeignInboxScope.NONE));
+    firmReadRepository = mock(FirmReadRepository.class);
 
     service =
         new InboxSnapshotService(
@@ -124,7 +131,8 @@ class InboxSnapshotServiceTest {
             auditTimeConverter,
             inboxGenerationService,
             tagVisibilityPolicy,
-            foreignInboxScope);
+            foreignInboxScope,
+            firmReadRepository);
 
     when(resolver.resolveTaskStatusOpen()).thenReturn(OPEN_ID);
     when(resolver.resolveTaskStatusDone()).thenReturn(DONE_ID);
@@ -1231,6 +1239,220 @@ class InboxSnapshotServiceTest {
    * de.brasi.nova.taskmanagement.paging.KeysetPage}-Record). Diese Hilfsmethode haelt die
    * Test-Lesbarkeit analog zum alten Record-Stil.
    */
+  // ---- Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): Anreicherung je Mandant --------------
+
+  @Test
+  @DisplayName("Fremde Aufgabe: Batch je Mandant, fremde Batch unter D, State in X, Map vereint")
+  void loadActivePage_fremde_aufgabe_batch_je_mandant_unter_d() {
+    final long ownTask = 1000L;
+    final long foreignTask = 1001L;
+    final UUID ownAssignee = UUID.randomUUID();
+    final UUID providerAssignee = UUID.randomUUID();
+    final UUID colleagueInX = UUID.randomUUID();
+    final UUID visibleTag = UUID.randomUUID();
+    final UUID hiddenTag = UUID.randomUUID();
+    final String d = String.valueOf(FOREIGN_TENANT_ID);
+    final List<String> calls = new ArrayList<>();
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+        .thenReturn(ownAndForeignTasks());
+    when(firmReadRepository.findUuidByTenantId(FOREIGN_TENANT_ID))
+        .thenReturn(Optional.of(FOREIGN_TENANT_UUID));
+    when(participantQueryRepository.findActiveByTaskIds(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("participants@" + tenantNow() + inv.getArgument(0));
+              return d.equals(tenantNow())
+                  ? List.of(
+                      participant(
+                          foreignTask, providerAssignee, ParticipantKind.PERSON, true, true,
+                          false, null))
+                  : List.of(
+                      participant(
+                          ownTask, ownAssignee, ParticipantKind.PERSON, true, true, false, null));
+            });
+    // Zeilen des Anfragers aus einer dritten Firma (700) gehoeren nicht zu ihm im Kontext X.
+    when(participantQueryRepository.findActiveForeignByTaskIds(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("foreignParticipants@" + tenantNow() + inv.getArgument(0));
+              return List.of(
+                  foreignParticipant(foreignTask, USER_REF, TENANT_ID, false, true),
+                  foreignParticipant(foreignTask, colleagueInX, TENANT_ID, false, true),
+                  foreignParticipant(foreignTask, USER_REF, 700L, true, false));
+            });
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("tags@" + tenantNow() + inv.getArgument(0));
+              return d.equals(tenantNow())
+                  ? List.of(
+                      new TaskTagUuidRow(foreignTask, visibleTag),
+                      new TaskTagUuidRow(foreignTask, hiddenTag))
+                  : List.of();
+            });
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(any()))
+        .thenAnswer(
+            inv ->
+                d.equals(tenantNow())
+                    ? List.of(
+                        new GroupTagAssignmentRow(
+                            foreignTask, 5L, visibleTag, 8L, FOREIGN_TENANT_ID),
+                        new GroupTagAssignmentRow(
+                            foreignTask, 6L, hiddenTag, 7L, FOREIGN_TENANT_ID))
+                    : List.of());
+    // Thema 6: Betrachter ist X, Mandant der Aufgabe D.
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            8L, FOREIGN_TENANT_ID, TENANT_ID, FOREIGN_TENANT_ID))
+        .thenReturn(true);
+    when(userStateQueryRepository.findByTaskIdsAndUserRef(any(), eq(USER_REF)))
+        .thenAnswer(
+            inv -> {
+              calls.add("state@" + tenantNow() + inv.getArgument(0));
+              return List.of(userState(foreignTask, USER_REF, true, false, false, null));
+            });
+    when(handoverQueryRepository.findVisibleHandoverTargets(any(), eq(USER_REF), any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("handover@" + tenantNow() + inv.getArgument(0));
+              return List.of();
+            });
+
+    final List<TaskSummaryModel> items =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> items(service.loadActivePage(USER_REF, null, 10)));
+
+    assertThat(calls)
+        .containsExactlyInAnyOrder(
+            "participants@500[1000]",
+            "participants@600[1001]",
+            "foreignParticipants@600[1001]",
+            "tags@500[1000]",
+            "tags@600[1001]",
+            "state@500[1000, 1001]",
+            "handover@500[1000]",
+            "handover@600[1001]");
+    assertThat(items).hasSize(2);
+    assertThat(items.get(0).assigneeIds()).containsExactly(ownAssignee);
+    assertThat(items.get(0).isPinned()).isFalse();
+    final TaskSummaryModel foreign = items.get(1);
+    assertThat(foreign.createdById()).isEqualTo(providerAssignee);
+    assertThat(foreign.assigneeIds()).containsExactly(providerAssignee);
+    assertThat(foreign.participantIds()).containsExactlyInAnyOrder(USER_REF, colleagueInX);
+    assertThat(foreign.tagIds()).containsExactly(visibleTag);
+    assertThat(foreign.isPinned()).isTrue();
+    assertThat(foreign.exit()).isNull();
+  }
+
+  @Test
+  @DisplayName("Nur eigene Aufgaben: keine Firmenlesung, keine fremde Batch (leere Teilmenge)")
+  void loadActivePage_nur_eigene_aufgaben_ohne_fremde_abfragen() {
+    final List<Task> tasks = buildTasks(2);
+    tasks.forEach(t -> t.setTenantId(TENANT_ID));
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+        .thenReturn(tasks);
+
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.loadActivePage(USER_REF, null, 10));
+
+    verify(participantQueryRepository, times(1)).findActiveByTaskIds(any());
+    verify(participantQueryRepository, never()).findActiveForeignByTaskIds(any());
+    verify(firmReadRepository, never()).findUuidByTenantId(any());
+    verify(handoverQueryRepository, times(1))
+        .findVisibleHandoverTargets(any(), eq(USER_REF), any());
+  }
+
+  @Test
+  @DisplayName("Fremde Firma unbekannt: keine Lesung unter D, ohne Anreicherung, kein Fehler")
+  void loadActivePage_fremde_firma_unbekannt_ohne_d_abfragen() {
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+        .thenReturn(ownAndForeignTasks());
+    when(firmReadRepository.findUuidByTenantId(FOREIGN_TENANT_ID)).thenReturn(Optional.empty());
+
+    final List<TaskSummaryModel> items =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> items(service.loadActivePage(USER_REF, null, 10)));
+
+    assertThat(items).hasSize(2);
+    assertThat(items.get(1).assigneeIds()).isEmpty();
+    verify(participantQueryRepository, times(1)).findActiveByTaskIds(List.of(1000L));
+    verify(participantQueryRepository, never()).findActiveForeignByTaskIds(any());
+  }
+
+  @Test
+  @DisplayName("Snapshot: Teilnehmer je Mandant, fremde Personen unter D, je Person einmal")
+  void loadSnapshot_participantSummaries_je_mandant_mit_fremden_personen() {
+    final User own = buildUser("x@brasi.de", "Eigene");
+    final User provider = buildUser("d@brasi.de", "Dienstleister");
+    final User foreignPerson = buildUser("f@brasi.de", "Fremd");
+    final String d = String.valueOf(FOREIGN_TENANT_ID);
+    final List<String> calls = new ArrayList<>();
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+        .thenReturn(ownAndForeignTasks());
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any()))
+        .thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
+    when(firmReadRepository.findUuidByTenantId(FOREIGN_TENANT_ID))
+        .thenReturn(Optional.of(FOREIGN_TENANT_UUID));
+    when(userReadRepository.findActiveParticipantsForTasks(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("users@" + tenantNow() + inv.getArgument(0));
+              return d.equals(tenantNow()) ? List.of(provider) : List.of(own);
+            });
+    when(userReadRepository.findActiveForeignParticipantsForTasks(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("foreignUsers@" + tenantNow() + inv.getArgument(0));
+              return List.of(foreignPerson, own);
+            });
+
+    final InboxSnapshotModel snapshot =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> service.loadSnapshot(USER_REF, TENANT_ID, true));
+
+    assertThat(calls)
+        .containsExactlyInAnyOrder(
+            "users@500[1000]", "users@600[1001]", "foreignUsers@600[1001]");
+    assertThat(snapshot.participantSummaries())
+        .extracting(ParticipantSummary::loginName)
+        .containsExactly("x@brasi.de", "d@brasi.de", "f@brasi.de");
+  }
+
+  /** Kontext-Mandant als Text fuer Aufrufprotokolle ({@code -} ohne Mandant). */
+  private static String tenantNow() {
+    return TenantContextHolder.getTenant().map(t -> String.valueOf(t.id())).orElse("-");
+  }
+
+  /** Zwei Aufgaben: 1000 im Kontext-Mandanten X, 1001 im Mandanten D des Dienstleisters. */
+  private List<Task> ownAndForeignTasks() {
+    final List<Task> tasks = buildTasks(2);
+    tasks.get(0).setTenantId(TENANT_ID);
+    tasks.get(1).setTenantId(FOREIGN_TENANT_ID);
+    return tasks;
+  }
+
+  /** Fremde Personenzeile einer Firma ({@code PARTICIPANT_TENANT_ID}) an einer Aufgabe in D. */
+  private static TaskParticipant foreignParticipant(
+      final long taskId,
+      final UUID ref,
+      final long firm,
+      final boolean assignee,
+      final boolean participant) {
+    final TaskParticipant p =
+        participant(taskId, ref, ParticipantKind.PERSON, false, assignee, participant, null);
+    p.setParticipantTenantId(firm);
+    return p;
+  }
+
   private static List<TaskSummaryModel> items(final CursorCollectionModel<TaskSummaryModel> page) {
     return new ArrayList<>(page.getContent());
   }

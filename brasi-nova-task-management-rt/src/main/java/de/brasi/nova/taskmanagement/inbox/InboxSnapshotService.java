@@ -16,6 +16,7 @@ import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.paging.KeysetPage;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantSummary;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.HandoverTargetRow;
@@ -38,9 +39,13 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -57,7 +62,9 @@ import org.springframework.stereotype.Service;
  * <p><b>BE-1 Read-Enrichment (keyset-then-enrich):</b> Nach der geordneten Keyset-Seite wird die
  * Seite EINMALIG per Batch-Querys angereichert (Ersteller/Erstellzeit/Beschreibung,
  * Assignees/Teilnehmer/Tags pro Zeile, persoenliche Marker, {@code isDone}, Archiv-{@code exit}) -
- * konstante Query-Zahl pro Seite, kein N+1. Die Anreicherung laeuft INNERHALB des
+ * Query-Zahl pro Seite = konstant x Zahl der Mandanten der Seite (eigener Mandant plus je fremdem
+ * Mandanten D eine Gruppe, Intake #153 Thema 5 Teil 2), kein N+1. Die Anreicherung laeuft INNERHALB
+ * des
  * Generation-Brackets VOR dem abschliessenden Generation-Read, damit das asOf-gebundene {@code
  * exit}-Praedikat des Anfragers unter derselben Invariante wie die Seiten-Sichtbarkeit ermittelt
  * wird (SPEC O-1/O-2).
@@ -133,6 +140,7 @@ public class InboxSnapshotService {
   private final InboxGenerationService inboxGenerationService;
   private final TagVisibilityPolicy tagVisibilityPolicy;
   private final ForeignInboxScope foreignInboxScope;
+  private final FirmReadRepository firmReadRepository;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public InboxSnapshotService(
@@ -149,7 +157,8 @@ public class InboxSnapshotService {
       final AuditTimeConverter auditTimeConverter,
       final InboxGenerationService inboxGenerationService,
       final TagVisibilityPolicy tagVisibilityPolicy,
-      final ForeignInboxScope foreignInboxScope) {
+      final ForeignInboxScope foreignInboxScope,
+      final FirmReadRepository firmReadRepository) {
     this.taskQueryRepository = taskQueryRepository;
     this.participantQueryRepository = participantQueryRepository;
     this.tagAssignmentQueryRepository = tagAssignmentQueryRepository;
@@ -164,6 +173,7 @@ public class InboxSnapshotService {
     this.inboxGenerationService = inboxGenerationService;
     this.tagVisibilityPolicy = tagVisibilityPolicy;
     this.foreignInboxScope = foreignInboxScope;
+    this.firmReadRepository = firmReadRepository;
   }
 
   /**
@@ -573,9 +583,17 @@ public class InboxSnapshotService {
   }
 
   /**
-   * Fuehrt die drei Batch-Anreicherungs-Querys EINMALIG fuer die (fixe) Seite aus und delegiert an
-   * den {@link InboxEnrichmentAssembler}. Leere Seite -> KEINE Query (schuetzt vor MSSQL {@code IN
-   * ()}-Syntaxfehler), leere Map. Konstante Query-Zahl pro Seite (kein N+1).
+   * Fuehrt die Batch-Anreicherungs-Querys EINMALIG fuer die (fixe) Seite aus und delegiert an den
+   * {@link InboxEnrichmentAssembler}. Leere Seite oder leere Mandanten-Gruppe -> KEINE Query
+   * (schuetzt vor MSSQL {@code IN ()}-Syntaxfehler).
+   *
+   * <p>Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): Die Seite wird nach {@code
+   * Task.getTenantId()} gruppiert. Die eigene Gruppe liest wie bisher im Kontext-Mandanten X; je
+   * fremdem Mandanten D laufen Teilnehmer (eigene und fremde Zeilen), Tags (Sicht von X auf eine
+   * Aufgabe in D, Thema 6) und Uebergabeziele unter {@code runWithTenant(D)}, denn diese Daten
+   * gehoeren D. Der persoenliche State gehoert X und wird mit EINER Abfrage ueber alle Seiten-IDs
+   * ausserhalb des D-Scopes gelesen. Query-Zahl je Seite = konstant x Zahl der Mandanten (kein
+   * N+1 je Aufgabe).
    */
   private Map<Long, TaskEnrichment> enrich(
       final List<Task> pageTasks, final UUID userRef, final LocalDateTime asOf) {
@@ -583,37 +601,152 @@ public class InboxSnapshotService {
       return Map.of();
     }
     final List<Long> taskIds = pageTasks.stream().map(Task::getId).toList();
-    final List<TaskParticipant> participantRows =
-        participantQueryRepository.findActiveByTaskIds(taskIds);
-    final List<TaskTagUuidRow> tagRows =
-        visibleTagRows(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(taskIds), taskIds);
+    final Long contextTenantId = contextTenantId();
+    final PageRows rows = new PageRows();
+    final List<Long> ownIds = ownTaskIds(pageTasks, contextTenantId);
+    if (!ownIds.isEmpty()) {
+      rows.participants().addAll(participantQueryRepository.findActiveByTaskIds(ownIds));
+      rows.tags()
+          .addAll(
+              visibleTagRows(
+                  tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(ownIds),
+                  ownIds,
+                  contextTenantId,
+                  contextTenantId));
+      // BE-7 (A6): Handover-Ziel-Batch INNERHALB des Generation-Brackets (Archiv, asOf-gebunden).
+      rows.handovers()
+          .addAll(handoverQueryRepository.findVisibleHandoverTargets(ownIds, userRef, asOf));
+    }
+    for (final Map.Entry<Long, List<Long>> group :
+        foreignTaskIdsByTenant(pageTasks, contextTenantId).entrySet()) {
+      readForeignGroup(group.getKey(), group.getValue(), contextTenantId, userRef, asOf, rows);
+    }
     final List<TaskUserState> actorStateRows =
         userStateQueryRepository.findByTaskIdsAndUserRef(taskIds, userRef);
-    // BE-7 (A6): Handover-Ziel-Batch INNERHALB des Generation-Brackets (Archiv, asOf-gebunden).
-    // EINE
-    // tenant-/actor-gebundene Query ueber ALLE Seiten-taskIds (kein N+1).
-    final List<HandoverTargetRow> handoverRows =
-        handoverQueryRepository.findVisibleHandoverTargets(taskIds, userRef, asOf);
     return enrichmentAssembler.assemble(
-        taskIds, participantRows, tagRows, actorStateRows, handoverRows, userRef, asOf);
+        taskIds,
+        rows.participants(),
+        rows.tags(),
+        actorStateRows,
+        rows.handovers(),
+        userRef,
+        asOf);
   }
 
   /**
-   * Blendet Verbund-Tag-Zuordnungen aus, die fuer den aktiven Mandanten unsichtbar sind (Intake
-   * #153, Thema 4). Globale und deaktivierte Tags bleiben wie bisher sichtbar. Ohne Verbund-Zeilen
-   * bleibt die Liste unveraendert; ohne Mandanten-Kontext werden alle Verbund-Zuordnungen
-   * ausgeblendet (fail-closed). Die Inbox listet Aufgaben des aktiven Mandanten: Betrachter und
-   * Mandant der Aufgabe sind beide der Kontext-Mandant (Thema 6 ohne neue Wirkung).
+   * Liest die Anreicherung der Aufgaben EINES fremden Mandanten D unter {@code runWithTenant(D)}.
+   * Fremde Zeilen des Anfragers zaehlen nur aus seiner Firma im Kontext (X), wie im Detail; seine
+   * Zeilen in anderen Firmen bleiben aussen vor. Ist D nicht (mehr) als aktive Firma aufloesbar,
+   * bleibt die Gruppe ohne Anreicherung (fail-closed, kein Fehler fuer die ganze Seite).
+   */
+  private void readForeignGroup(
+      final long taskTenantId,
+      final List<Long> ids,
+      final Long viewerTenantId,
+      final UUID userRef,
+      final LocalDateTime asOf,
+      final PageRows rows) {
+    final Optional<TenantInfo> tenant = taskTenant(taskTenantId);
+    if (tenant.isEmpty()) {
+      return;
+    }
+    TenantContextHolder.runWithTenant(
+        tenant.get(),
+        () -> {
+          rows.participants().addAll(participantQueryRepository.findActiveByTaskIds(ids));
+          participantQueryRepository.findActiveForeignByTaskIds(ids).stream()
+              .filter(
+                  p ->
+                      !userRef.equals(p.getParticipantRef())
+                          || Objects.equals(viewerTenantId, p.getParticipantTenantId()))
+              .forEach(rows.participants()::add);
+          rows.tags()
+              .addAll(
+                  visibleTagRows(
+                      tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(ids),
+                      ids,
+                      viewerTenantId,
+                      taskTenantId));
+          rows.handovers()
+              .addAll(handoverQueryRepository.findVisibleHandoverTargets(ids, userRef, asOf));
+          return null;
+        });
+  }
+
+  /** Gesammelte Batch-Zeilen aller Mandanten-Gruppen einer Seite. */
+  private record PageRows(
+      List<TaskParticipant> participants,
+      List<TaskTagUuidRow> tags,
+      List<HandoverTargetRow> handovers) {
+    PageRows() {
+      this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+    }
+  }
+
+  /** Interne ID des Kontext-Mandanten, {@code null} ohne Mandanten-Kontext. */
+  private static Long contextTenantId() {
+    return TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+  }
+
+  /**
+   * Ob die Aufgabe einem anderen Mandanten als dem Kontext gehoert. Ohne Kontext oder ohne
+   * Mandanten an der Aufgabe zaehlt sie als eigen (bisheriges Verhalten).
+   */
+  private static boolean isForeign(final Task task, final Long contextTenantId) {
+    return contextTenantId != null
+        && task.getTenantId() != null
+        && !contextTenantId.equals(task.getTenantId());
+  }
+
+  /** IDs der eigenen Aufgaben der Seite in Seitenreihenfolge. */
+  private static List<Long> ownTaskIds(final List<Task> pageTasks, final Long contextTenantId) {
+    return pageTasks.stream()
+        .filter(t -> !isForeign(t, contextTenantId))
+        .map(Task::getId)
+        .toList();
+  }
+
+  /** IDs der fremden Aufgaben der Seite je Mandant D, Mandanten aufsteigend. */
+  private static Map<Long, List<Long>> foreignTaskIdsByTenant(
+      final List<Task> pageTasks, final Long contextTenantId) {
+    final Map<Long, List<Long>> byTenant = new TreeMap<>();
+    for (final Task task : pageTasks) {
+      if (isForeign(task, contextTenantId)) {
+        byTenant.computeIfAbsent(task.getTenantId(), id -> new ArrayList<>()).add(task.getId());
+      }
+    }
+    return byTenant;
+  }
+
+  /**
+   * Mandant D einer fremden Aufgabe mit UUID ({@link FirmReadRepository#findUuidByTenantId} unter
+   * {@code runAsSystem}, wie {@code ForeignTaskAccess}); leer, wenn die Firma nicht aktiv ist.
+   */
+  private Optional<TenantInfo> taskTenant(final long taskTenantId) {
+    return TenantContextHolder.runAsSystem(
+            () -> firmReadRepository.findUuidByTenantId(taskTenantId))
+        .map(uuid -> new TenantInfo(uuid, taskTenantId));
+  }
+
+  /**
+   * Blendet Verbund-Tag-Zuordnungen aus, die fuer den Betrachter unsichtbar sind (Intake #153,
+   * Thema 4/6, {@link TagVisibilityPolicy#isAssignmentVisible}). Globale und deaktivierte Tags
+   * bleiben wie bisher sichtbar. Ohne Verbund-Zeilen bleibt die Liste unveraendert; ohne
+   * Mandanten-Kontext werden alle Verbund-Zuordnungen ausgeblendet (fail-closed). Eigene Aufgaben:
+   * Betrachter und Mandant der Aufgabe sind der Kontext-Mandant X; fremde Aufgaben: Betrachter X,
+   * Mandant der Aufgabe D (Aufruf unter D).
    */
   private List<TaskTagUuidRow> visibleTagRows(
-      final List<TaskTagUuidRow> tagRows, final List<Long> taskIds) {
-    final Long contextTenantId = TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+      final List<TaskTagUuidRow> tagRows,
+      final List<Long> taskIds,
+      final Long viewerTenantId,
+      final Long taskTenantId) {
     final Map<Long, Set<UUID>> hidden =
         GroupTagAssignmentVisibility.hiddenTagUuidsByTask(
             tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(taskIds),
             tagVisibilityPolicy,
-            contextTenantId,
-            contextTenantId);
+            viewerTenantId,
+            taskTenantId);
     if (hidden.isEmpty()) {
       return tagRows;
     }
@@ -791,18 +924,47 @@ public class InboxSnapshotService {
   }
 
   /**
-   * Loest die distinkten (LIVE-)Teilnehmer der Seiten-Aufgaben auf. Leere Seite -> leere Liste
-   * (schuetzt vor MSSQL {@code IN ()}-Syntaxfehler). Bewusst ausserhalb der Generation-Invariante.
+   * Loest die distinkten (LIVE-)Teilnehmer der Seiten-Aufgaben auf. Leere Seite oder leere
+   * Mandanten-Gruppe -> keine Query (schuetzt vor MSSQL {@code IN ()}-Syntaxfehler). Bewusst
+   * ausserhalb der Generation-Invariante.
+   *
+   * <p>Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): eigene Aufgaben wie bisher; je fremdem
+   * Mandanten D unter {@code runWithTenant(D)} die Personen von D und die fremden Personen (aus
+   * dem Benutzerstamm ihrer Firma). Jede Person erscheint einmal, in der Reihenfolge eigene
+   * Gruppe, dann D aufsteigend.
    */
   private List<ParticipantSummary> participantSummariesFor(final List<Task> pageTasks) {
     if (pageTasks.isEmpty()) {
       return List.of();
     }
-    final List<Long> taskIds = pageTasks.stream().map(Task::getId).toList();
-    final List<User> users = userReadRepository.findActiveParticipantsForTasks(taskIds);
-    return users.stream()
-        .map(u -> new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName()))
-        .toList();
+    final Long contextTenantId = contextTenantId();
+    final List<User> users = new ArrayList<>();
+    final List<Long> ownIds = ownTaskIds(pageTasks, contextTenantId);
+    if (!ownIds.isEmpty()) {
+      users.addAll(userReadRepository.findActiveParticipantsForTasks(ownIds));
+    }
+    for (final Map.Entry<Long, List<Long>> group :
+        foreignTaskIdsByTenant(pageTasks, contextTenantId).entrySet()) {
+      taskTenant(group.getKey())
+          .ifPresent(
+              tenant ->
+                  TenantContextHolder.runWithTenant(
+                      tenant,
+                      () -> {
+                        users.addAll(
+                            userReadRepository.findActiveParticipantsForTasks(group.getValue()));
+                        users.addAll(
+                            userReadRepository.findActiveForeignParticipantsForTasks(
+                                group.getValue()));
+                        return null;
+                      }));
+    }
+    final Map<UUID, ParticipantSummary> byRef = new LinkedHashMap<>();
+    for (final User u : users) {
+      byRef.putIfAbsent(
+          u.getUuid(), new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName()));
+    }
+    return List.copyOf(byRef.values());
   }
 
   /** Aktuelles Wasserzeichen in der Persistenz-Zone (konsistent mit AuditTimeConverter). */
