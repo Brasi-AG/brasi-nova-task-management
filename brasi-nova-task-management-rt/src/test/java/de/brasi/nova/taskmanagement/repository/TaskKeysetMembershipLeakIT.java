@@ -865,6 +865,7 @@ class TaskKeysetMembershipLeakIT {
         includeLeft,
         ARCHIVE_SEARCH_PATTERN,
         List.of(0L),
+        List.of("-1:-1"),
         T0,
         CURSOR_LAST_ACTIVITY,
         CURSOR_EXT_ID,

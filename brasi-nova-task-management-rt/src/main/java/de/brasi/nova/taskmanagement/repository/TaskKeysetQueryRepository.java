@@ -262,7 +262,12 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * @param pattern LIKE-Muster (klein, escaped, mit {@code %} aussen)
    * @param visibleTagOwnerIds Eigentuemer ({@code TASK_TAG.TENANT_ID}), deren Tags fuer den aktiven
    *     Mandanten sichtbar sind; enthaelt immer {@code 0} (globale Tags), darf also nie leer sein
-   *     (MSSQL {@code IN ()})
+   *     (MSSQL {@code IN ()}); im fremden Zweig die sichtbaren Eigentuemer des Kontext-Mandanten
+   * @param taskTenantOwnerPairs nur fremder Zweig: Paare {@code "D:Eigentuemer"} je laufendem oder
+   *     beendetem Eigentuemer-Mandanten D mit den fuer D sichtbaren Verbund-Eigentuemern; greift
+   *     nur fuer Zuordnungen, die D gesetzt hat ({@code COALESCE(SETZENDE_FIRMA_ID, D) = D}). Paritaet
+   *     mit {@code TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer,
+   *     taskTenant)}; leer Sentinel {@code '-1:-1'}
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
    * @param lastActivityAt Keyset-Cursor
    * @param externalId Keyset-Cursor Tie-Break
@@ -280,6 +285,7 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
       int includeLeft,
       String pattern,
       Collection<Long> visibleTagOwnerIds,
+      @Param("taskTenantOwnerPairs") Collection<String> taskTenantOwnerPairs,
       LocalDateTime asOf,
       LocalDateTime lastActivityAt,
       UUID externalId,

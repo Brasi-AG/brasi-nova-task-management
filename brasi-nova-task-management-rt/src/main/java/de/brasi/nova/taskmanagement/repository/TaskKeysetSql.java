@@ -18,6 +18,14 @@ package de.brasi.nova.taskmanagement.repository;
  * „done“. Der persoenliche Stand ({@code TASK_USER_STATE}) liegt in beiden Zweigen im
  * Kontext-Mandanten.
  *
+ * <p>Tag-Suche im fremden Zweig (Thema 6, Paritaet mit {@code
+ * TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer, taskTenant)}): ein Tag
+ * trifft, wenn er global ist, sein Eigentuemer fuer den Kontext-Mandanten sichtbar ist ({@code
+ * :visibleTagOwnerIds}) oder der Aufgaben-Mandant ihn gesetzt hat ({@code SETZENDE_FIRMA_ID},
+ * Altbestand {@code NULL} zaehlt als Aufgaben-Mandant) und ihn sieht ({@code
+ * :taskTenantOwnerPairs}, Strings {@code "D:Eigentuemer"}, leer Sentinel {@code '-1:-1'}). Der
+ * eigene Zweig bleibt bei {@code :visibleTagOwnerIds} (Betrachter gleich Aufgaben-Mandant).
+ *
  * <p>{@link Std} und {@link Ms} sind textgleich bis auf die Tabellennamen ({@code [dbo].[...]} in
  * {@link Ms}); {@code TaskKeysetSqlTest} prueft das. Wer einen Baustein aendert, aendert beide.
  */
@@ -144,8 +152,11 @@ final class TaskKeysetSql {
             + " a"
             + " JOIN "
             + TAG
-            + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " tag ON a.TAG_ID = tag.ID"
             + " WHERE a.TASK_ID = t.ID AND a.TENANT_ID = t.TENANT_ID AND a.ENTITY_STATUS = 'ACTIVE'"
+            + " AND (tag.TENANT_ID = 0 OR tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " OR (COALESCE(a.SETZENDE_FIRMA_ID, t.TENANT_ID) = t.TENANT_ID"
+            + " AND CONCAT(t.TENANT_ID, ':', tag.TENANT_ID) IN (:taskTenantOwnerPairs)))"
             + " AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
             + " OR EXISTS (SELECT 1 FROM "
             + PARTICIPANT
@@ -398,8 +409,11 @@ final class TaskKeysetSql {
             + " a"
             + " JOIN "
             + TAG
-            + " tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " tag ON a.TAG_ID = tag.ID"
             + " WHERE a.TASK_ID = t.ID AND a.TENANT_ID = t.TENANT_ID AND a.ENTITY_STATUS = 'ACTIVE'"
+            + " AND (tag.TENANT_ID = 0 OR tag.TENANT_ID IN (:visibleTagOwnerIds)"
+            + " OR (COALESCE(a.SETZENDE_FIRMA_ID, t.TENANT_ID) = t.TENANT_ID"
+            + " AND CONCAT(t.TENANT_ID, ':', tag.TENANT_ID) IN (:taskTenantOwnerPairs)))"
             + " AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
             + " OR EXISTS (SELECT 1 FROM "
             + PARTICIPANT

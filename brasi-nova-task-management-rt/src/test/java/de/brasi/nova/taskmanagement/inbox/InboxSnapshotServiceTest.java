@@ -720,6 +720,7 @@ class InboxSnapshotServiceTest {
             any(),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11)))
         .thenReturn(buildTasks(1));
@@ -745,6 +746,7 @@ class InboxSnapshotServiceTest {
             any(),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11));
     service.searchArchivePage(USER_REF, "abc", "left", null, 10);
@@ -758,6 +760,7 @@ class InboxSnapshotServiceTest {
             eq(0),
             eq(1),
             eq("%abc%"),
+            any(),
             any(),
             any(),
             any(),
@@ -807,6 +810,46 @@ class InboxSnapshotServiceTest {
         .isAssignmentVisible(anyLong(), anyLong(), anyLong(), anyLong());
   }
 
+  @Test
+  @DisplayName("searchArchivePage_leerer_fremd_scope_gibt_sentinel_paar_ohne_db_abfrage")
+  void searchArchivePage_leerer_fremd_scope_gibt_sentinel_paar_ohne_db_abfrage() {
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.searchArchivePage(USER_REF, "abc", null, null, 10));
+
+    assertThat(searchedTaskTenantOwnerPairs()).containsExactly("-1:-1");
+    verify(tagAssignmentQueryRepository, never()).findGroupTagOwnerIdsOfForeignTasks(any(), any());
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_paare_je_laufendem_und_beendetem_eigentuemer_mit_seiner_sicht")
+  void searchArchivePage_paare_je_laufendem_und_beendetem_eigentuemer_mit_seiner_sicht() {
+    final long activeD = 801L;
+    final long endedD = 803L;
+    final long ownerOfActive = 7L;
+    final long ownerOfX = 8L;
+    when(foreignInboxScope.resolve(USER_REF))
+        .thenReturn(new ForeignInboxScope.ForeignOwners(List.of(activeD), List.of(endedD)));
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIdsOfForeignTasks(
+            USER_REF, List.of(activeD, endedD)))
+        .thenReturn(List.of(ownerOfActive, ownerOfX));
+    when(tagVisibilityPolicy.isAssignmentVisible(ownerOfActive, activeD, activeD, activeD))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(ownerOfX, endedD, endedD, endedD))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(ownerOfX, TENANT_ID, TENANT_ID, TENANT_ID))
+        .thenReturn(true);
+
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.searchArchivePage(USER_REF, "abc", null, null, 10));
+
+    // X sieht den eigenen Verbund-Eigentuemer auch an fremden Aufgaben (:visibleTagOwnerIds)
+    assertThat(searchedTagOwnerIds()).containsExactly(0L, ownerOfX);
+    // je D nur die Eigentuemer, die D sieht; global (0) steckt schon in der ersten Bedingung
+    assertThat(searchedTaskTenantOwnerPairs()).containsExactly("801:7", "803:8");
+  }
+
   /** Eigentuemer-Liste, mit der {@code findArchiveSearchPage} genau einmal aufgerufen wurde. */
   private List<Long> searchedTagOwnerIds() {
     @SuppressWarnings("unchecked")
@@ -821,6 +864,31 @@ class InboxSnapshotServiceTest {
             eq(CANCELLED_ID),
             anyInt(),
             anyInt(),
+            any(),
+            captor.capture(),
+            any(),
+            any(),
+            any(),
+            any(),
+            anyInt());
+    return new ArrayList<>(captor.getValue());
+  }
+
+  /** Paarliste "D:Eigentuemer", mit der {@code findArchiveSearchPage} aufgerufen wurde. */
+  private List<String> searchedTaskTenantOwnerPairs() {
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Collection<String>> captor =
+        ArgumentCaptor.forClass((Class<Collection<String>>) (Class<?>) Collection.class);
+    verify(taskQueryRepository)
+        .findArchiveSearchPage(
+            eq(USER_REF),
+            any(),
+            any(),
+            eq(DONE_ID),
+            eq(CANCELLED_ID),
+            anyInt(),
+            anyInt(),
+            any(),
             any(),
             captor.capture(),
             any(),

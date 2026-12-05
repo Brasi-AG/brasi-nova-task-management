@@ -37,9 +37,11 @@ import io.keel.framework.api.validation.EntityValidationException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -105,6 +107,9 @@ public class InboxSnapshotService {
   private static final String FILTER_ALL = "all";
   private static final String FILTER_DONE = "done";
   private static final String FILTER_LEFT = "left";
+
+  /** Sentinel fuer eine leere Paarliste {@code :taskTenantOwnerPairs}; trifft kein Paar. */
+  static final List<String> NO_OWNER_PAIRS = List.of("-1:-1");
 
   /**
    * Sentinel-Obergrenze fuer die First-Page (kein Cursor): maximaler {@code uniqueidentifier}. Alle
@@ -368,7 +373,11 @@ public class InboxSnapshotService {
    * aktiven Mandanten sichtbar ist (dieselbe Regel wie die Anzeige der Zuordnungen, {@link
    * GroupTagAssignmentVisibility#visibleOwnerIds}). Die Sichtbarkeit ist graphbasiert und wird je
    * Aufruf in Java ermittelt und als Parameter in die Query gegeben; ohne Mandanten-Kontext trifft
-   * nur der globale Katalog (fail-closed). Eine Aenderung des Konzerngraphen zwischen zwei Seiten
+   * nur der globale Katalog (fail-closed). Im fremden Zweig gilt die Regel aus Thema 6 (Paritaet
+   * mit {@code TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer, taskTenant)}):
+   * zusaetzlich treffen Tags, die der Aufgaben-Mandant D gesetzt hat und selbst sieht; dafuer gehen
+   * je laufendem oder beendetem D die Paare {@code "D:Eigentuemer"} in die Query ({@link
+   * #taskTenantOwnerPairs}). Eine Aenderung des Konzerngraphen zwischen zwei Seiten
    * erhoeht keine Generation und kann Treffer verschieben (wie die Umbenennung eines Tags).
    *
    * @param userRef UUID des Benutzers
@@ -395,14 +404,27 @@ public class InboxSnapshotService {
     final Long cancelledId = resolver.resolveTaskStatusCancelled();
     final int includeDone = FILTER_LEFT.equals(resolvedFilter) ? 0 : 1;
     final int includeLeft = FILTER_DONE.equals(resolvedFilter) ? 0 : 1;
-    final List<Long> visibleTagOwnerIds =
-        GroupTagAssignmentVisibility.visibleOwnerIds(
-            tagAssignmentQueryRepository.findGroupTagOwnerIds(),
-            tagVisibilityPolicy,
-            TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
     final ForeignInboxScope.ForeignOwners owners = foreignInboxScope.resolve(userRef);
     final List<Long> foreignOwnerIds = owners.activeOwnerIds();
     final List<Long> endedOwnerIds = owners.endedOwnerIds();
+    final List<Long> taskTenantIds = foreignTaskTenantIds(owners);
+    final List<Long> foreignTagOwnerIds =
+        taskTenantIds.isEmpty()
+            ? List.of()
+            : tagAssignmentQueryRepository.findGroupTagOwnerIdsOfForeignTasks(
+                userRef, taskTenantIds);
+    // Kandidaten des Kontext-Mandanten: eigene Zuordnungen und die an fremden Aufgaben (Tags des
+    // eigenen Verbunds an einer D-Aufgabe); fuer den eigenen Zweig aendert das nichts.
+    final Set<Long> viewerCandidates =
+        new TreeSet<>(tagAssignmentQueryRepository.findGroupTagOwnerIds());
+    viewerCandidates.addAll(foreignTagOwnerIds);
+    final List<Long> visibleTagOwnerIds =
+        GroupTagAssignmentVisibility.visibleOwnerIds(
+            viewerCandidates,
+            tagVisibilityPolicy,
+            TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+    final List<String> taskTenantOwnerPairs =
+        taskTenantOwnerPairs(taskTenantIds, foreignTagOwnerIds, tagVisibilityPolicy);
     return readPage(
         userRef,
         cursor,
@@ -418,11 +440,50 @@ public class InboxSnapshotService {
                 includeLeft,
                 term.likePattern(),
                 visibleTagOwnerIds,
+                taskTenantOwnerPairs,
                 asOf,
                 lastActivityAt,
                 externalId,
                 effLimit + 1),
         term.cursorScope(resolvedFilter));
+  }
+
+  /** Laufende und beendete Eigentuemer-Mandanten ohne Sentinel, aufsteigend und eindeutig. */
+  private static List<Long> foreignTaskTenantIds(final ForeignInboxScope.ForeignOwners owners) {
+    final Set<Long> ids = new TreeSet<>(owners.activeOwnerIds());
+    ids.addAll(owners.endedOwnerIds());
+    ids.removeAll(ForeignInboxScope.NONE);
+    return List.copyOf(ids);
+  }
+
+  /**
+   * Paare {@code "D:Eigentuemer"} fuer den fremden Zweig der Archivsuche: je Aufgaben-Mandant D die
+   * Verbund-Eigentuemer, die D sieht ({@link GroupTagAssignmentVisibility#visibleOwnerIds} mit D
+   * als Betrachter). Zusammen mit {@code COALESCE(SETZENDE_FIRMA_ID, D) = D} in SQL ist das der
+   * Teil {@code settingFirm == taskTenant && isSelectable(owner, taskTenant)} von {@code
+   * TagVisibilityPolicy#isAssignmentVisible}. Globale Tags (0) fehlen, sie trifft die Query schon
+   * vorher. Leer wird der Sentinel {@link #NO_OWNER_PAIRS} uebergeben (MSSQL kennt kein {@code IN
+   * ()}).
+   *
+   * @param taskTenantIds laufende und beendete Eigentuemer-Mandanten ohne Sentinel
+   * @param ownerIds Eigentuemer der Verbund-Tags an den fremden Aufgaben des Nutzers
+   * @param policy Sichtbarkeitsregel der Verbund-Tags
+   * @return Paare, nie leer
+   */
+  static List<String> taskTenantOwnerPairs(
+      final List<Long> taskTenantIds,
+      final List<Long> ownerIds,
+      final TagVisibilityPolicy policy) {
+    final List<String> pairs = new ArrayList<>();
+    for (final Long taskTenantId : taskTenantIds) {
+      for (final Long ownerId :
+          GroupTagAssignmentVisibility.visibleOwnerIds(ownerIds, policy, taskTenantId)) {
+        if (ownerId.longValue() != TagVisibilityPolicy.GLOBAL_OWNER) {
+          pairs.add(taskTenantId + ":" + ownerId);
+        }
+      }
+    }
+    return pairs.isEmpty() ? NO_OWNER_PAIRS : List.copyOf(pairs);
   }
 
   // ---- intern ---------------------------------------------------------------------------------

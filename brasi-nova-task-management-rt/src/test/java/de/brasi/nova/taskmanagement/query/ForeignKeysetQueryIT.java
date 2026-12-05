@@ -6,6 +6,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
+import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItDb;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnv;
@@ -14,6 +15,7 @@ import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.persistence.autoconfigure.KsfPersistenceAutoConfiguration;
 import io.keel.framework.persistence.factory.EnableNovaRepositories;
+import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +39,7 @@ import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -118,6 +121,29 @@ class ForeignKeysetQueryIT {
 
   private static final String SEARCH_TITLE = "Fremdsuche-Zielaufgabe";
 
+  /** Tag-Suche (Thema 6): erledigte D-Aufgabe mit Verbund-Tags verschiedener Eigentuemer. */
+  private static final UUID USER_TAG = UUID.fromString("f0000000-0000-0000-0000-000000000010");
+
+  private static final long TASK_TAG = 80007L;
+
+  /** Eigentuemer eines Verbund-Tags, den D waehlen darf, X nicht. */
+  private static final long OWNER_D_GROUP = 811L;
+
+  /** Eigentuemer eines Verbund-Tags, den X waehlen darf, D nicht. */
+  private static final long OWNER_X_GROUP = 812L;
+
+  /** Eigentuemer eines Verbund-Tags, den weder D noch X waehlen darf. */
+  private static final long OWNER_FOREIGN_GROUP = 813L;
+
+  /** Sichtbare Eigentuemer fuer X (wie {@code visibleOwnerIds(..., X)}): global und X-Verbund. */
+  private static final List<Long> VIEWER_OWNERS = List.of(0L, OWNER_X_GROUP);
+
+  /** Paare "D:Eigentuemer" (wie {@code visibleOwnerIds(..., D)}): nur der D-Verbund. */
+  private static final List<String> D_PAIRS = List.of(TENANT_D + ":" + OWNER_D_GROUP);
+
+  /** Sentinel fuer eine leere Paarliste. */
+  private static final List<String> NO_PAIRS = List.of("-1:-1");
+
   private static HikariDataSource master;
   private static String dbName;
   private static long nextRowId = 81000L;
@@ -170,6 +196,14 @@ class ForeignKeysetQueryIT {
     // (f) Archivsuche: erledigte D-Aufgabe mit eindeutigem Titel
     foreignTask(jt, TASK_SEARCH, SEARCH_TITLE, DONE, BASE, USER_SEARCH, true);
 
+    // (h) Archivsuche ueber Tags (Thema 6): Verbund-Tags an einer D-Aufgabe
+    foreignTask(jt, TASK_TAG, "Tag-Zielaufgabe", DONE, BASE, USER_TAG, true);
+    tagOnTask(jt, 80031L, "tagdverbund", OWNER_D_GROUP, TASK_TAG, TENANT_D);
+    tagOnTask(jt, 80032L, "tagdaltbestand", OWNER_D_GROUP, TASK_TAG, null);
+    tagOnTask(jt, 80033L, "tagxverbund", OWNER_X_GROUP, TASK_TAG, TENANT_X);
+    tagOnTask(jt, 80034L, "tagfremdvonx", OWNER_D_GROUP, TASK_TAG, TENANT_X);
+    tagOnTask(jt, 80035L, "tagfremdvond", OWNER_FOREIGN_GROUP, TASK_TAG, TENANT_D);
+
     // (d)/(g) Keyset: eigene und fremde Aufgaben mit verschraenktem LAST_ACTIVITY_AT
     ownTask(jt, OWN_1, "Eigen 1", BASE.plusMinutes(6), USER_KEYSET);
     foreignTask(jt, FOREIGN_1, "Fremd 1", OPEN, BASE.plusMinutes(5), USER_KEYSET, true);
@@ -182,6 +216,8 @@ class ForeignKeysetQueryIT {
   @Autowired private TaskKeysetQueryRepository repo;
 
   @Autowired private TaskParticipantQueryRepository participantRepo;
+
+  @Autowired private TaskTagAssignmentQueryRepository tagAssignmentRepo;
 
   @BeforeEach
   void setTenantX() {
@@ -294,6 +330,46 @@ class ForeignKeysetQueryIT {
     assertThat(search(USER_SEARCH, NONE, NONE)).isEmpty();
   }
 
+  // ---- (h) Archivsuche ueber Tags: Regel aus Thema 6 -----------------------------------------
+
+  @Test
+  @DisplayName("archivsuche_findet_verbund_tag_von_d_den_x_nicht_waehlen_darf_von_d_gesetzt")
+  void archivsuche_findet_verbund_tag_von_d_den_x_nicht_waehlen_darf_von_d_gesetzt() {
+    assertThat(ids(searchTag("%tagdverbund%", VIEWER_OWNERS, D_PAIRS))).containsExactly(TASK_TAG);
+    // Altbestand ohne setzende Firma zaehlt als vom Aufgaben-Mandanten gesetzt
+    assertThat(ids(searchTag("%tagdaltbestand%", VIEWER_OWNERS, D_PAIRS)))
+        .containsExactly(TASK_TAG);
+    // ohne Paar fuer D (Sentinel) bleibt der D-Verbund unsichtbar
+    assertThat(searchTag("%tagdverbund%", VIEWER_OWNERS, NO_PAIRS)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("archivsuche_findet_verbund_tag_von_x_an_der_d_aufgabe")
+  void archivsuche_findet_verbund_tag_von_x_an_der_d_aufgabe() {
+    assertThat(ids(searchTag("%tagxverbund%", VIEWER_OWNERS, D_PAIRS))).containsExactly(TASK_TAG);
+    assertThat(ids(searchTag("%tagxverbund%", VIEWER_OWNERS, NO_PAIRS)))
+        .containsExactly(TASK_TAG);
+  }
+
+  @Test
+  @DisplayName("archivsuche_findet_keinen_verbund_tag_den_weder_x_waehlen_darf_noch_d_gesetzt_hat")
+  void archivsuche_findet_keinen_verbund_tag_den_weder_x_waehlen_darf_noch_d_gesetzt_hat() {
+    // D-Verbund, aber von X gesetzt: X darf ihn nicht waehlen, D hat ihn nicht gesetzt
+    assertThat(searchTag("%tagfremdvonx%", VIEWER_OWNERS, D_PAIRS)).isEmpty();
+    // von D gesetzt, aber weder fuer X noch fuer D sichtbar
+    assertThat(searchTag("%tagfremdvond%", VIEWER_OWNERS, D_PAIRS)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("findGroupTagOwnerIdsOfForeignTasks_liefert_eigentuemer_der_fremden_aufgaben")
+  void findGroupTagOwnerIdsOfForeignTasks_liefert_eigentuemer_der_fremden_aufgaben() {
+    assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_TAG, ONLY_D))
+        .containsExactlyInAnyOrder(OWNER_D_GROUP, OWNER_X_GROUP, OWNER_FOREIGN_GROUP);
+    assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_TAG, NONE)).isEmpty();
+    assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_SEARCH, ONLY_D))
+        .isEmpty();
+  }
+
   // ---- (g) NONE/NONE -> nur eigene Aufgaben --------------------------------------------------
 
   @Test
@@ -336,6 +412,28 @@ class ForeignKeysetQueryIT {
         1,
         "%fremdsuche%",
         List.of(0L),
+        NO_PAIRS,
+        asOf,
+        asOf,
+        MAX_UUID,
+        10);
+  }
+
+  /** Archivsuche des Tag-Nutzers ueber D mit vorgegebenen Sichtbarkeitslisten. */
+  private List<Task> searchTag(
+      final String pattern, final List<Long> visibleTagOwnerIds, final List<String> pairs) {
+    final LocalDateTime asOf = asOf();
+    return repo.findArchiveSearchPage(
+        USER_TAG,
+        ONLY_D,
+        NONE,
+        DONE,
+        CANCELLED,
+        1,
+        1,
+        pattern,
+        visibleTagOwnerIds,
+        pairs,
         asOf,
         asOf,
         MAX_UUID,
@@ -426,6 +524,35 @@ class ForeignKeysetQueryIT {
         taskId,
         userRef,
         TENANT_X);
+  }
+
+  /**
+   * Verbund-Tag des Eigentuemers {@code ownerId} und aktive Zuordnung an der D-Aufgabe; {@code
+   * settingFirmId = null} ist Altbestand.
+   */
+  private static void tagOnTask(
+      final JdbcTemplate jt,
+      final long tagId,
+      final String name,
+      final long ownerId,
+      final long taskId,
+      final Long settingFirmId) {
+    jt.update(
+        "INSERT INTO [dbo].[TASK_TAG]"
+            + " (ID, ENTITY_STATUS, BEZEICHNUNG, ENTRY_TYPE, EXTERNALID, VERSION, TENANT_ID)"
+            + " VALUES (?, 'ACTIVE', ?, 'SYSTEM_PUBLIC', NEWID(), 1, ?)",
+        tagId,
+        name,
+        ownerId);
+    jt.update(
+        "INSERT INTO [dbo].[TASK_TAG_ASSIGNMENT]"
+            + " (ID, ENTITY_STATUS, TENANT_ID, TASK_ID, TAG_ID, SETZENDE_FIRMA_ID)"
+            + " VALUES (?, 'ACTIVE', ?, ?, ?, ?)",
+        nextRowId++,
+        TENANT_D,
+        taskId,
+        tagId,
+        new SqlParameterValue(Types.BIGINT, settingFirmId));
   }
 
   /** State-Zeile des Nutzers aus X; {@code tenantId} ist der Mandant der Zeile. */

@@ -5,6 +5,7 @@ import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.data.repository.query.Param;
 
 /**
@@ -222,6 +223,47 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
               + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId")
   List<Long> findGroupTagOwnerIds();
+
+  /**
+   * Liefert die verschiedenen Eigentuemer ({@code TASK_TAG.TENANT_ID}) der Verbund-Tags, die an
+   * aktiven Zuordnungen der fremden Aufgaben des Nutzers haengen (Intake #153, Thema 5 Teil 2):
+   * Aufgaben der Eigentuemer-Mandanten {@code foreignOwnerIds}, an denen der Nutzer des aktiven
+   * Mandanten eine aktive fremde PERSON-Zeile hat (wie {@code FOREIGN_READ_MEMBER} der
+   * Archivsuche). Grundlage der Tag-Regel im fremden Zweig von {@code
+   * TaskKeysetQueryRepository#findArchiveSearchPage}: aus dieser kleinen Menge bestimmt der Service
+   * in Java, welche Eigentuemer der Kontext-Mandant und welche der jeweilige Aufgaben-Mandant
+   * sieht.
+   *
+   * <p>Der aktive Mandant selbst ist ausgeschlossen (seine Zuordnungen liefert {@link
+   * #findGroupTagOwnerIds}); globale Tags sind nicht enthalten. Die Menge ist durch die Zahl der
+   * Verbuende begrenzt, die Liste {@code foreignOwnerIds} durch die Zahl der Eigentuemer-Mandanten
+   * mit fremder Beteiligung des Nutzers.
+   *
+   * @param userRef UUID des Nutzers
+   * @param foreignOwnerIds laufende und beendete Eigentuemer-Mandanten (Sentinel {@code -1})
+   * @return Eigentuemer-IDs der Verbund-Tags an den fremden Aufgaben des Nutzers
+   */
+  @NovaQuery(
+      value =
+          "SELECT DISTINCT tag.TENANT_ID FROM TASK_TAG_ASSIGNMENT a"
+              + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
+              + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID IN (:foreignOwnerIds)"
+              + " AND a.TENANT_ID <> :tenantId"
+              + " AND EXISTS (SELECT 1 FROM TASK_PARTICIPANT pm"
+              + " WHERE pm.TASK_ID = a.TASK_ID AND pm.PARTICIPANT_REF = :userRef"
+              + " AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
+              + " AND pm.TENANT_ID = a.TENANT_ID AND pm.PARTICIPANT_TENANT_ID = :tenantId)",
+      mssql =
+          "SELECT DISTINCT tag.TENANT_ID FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
+              + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID <> 0"
+              + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID IN (:foreignOwnerIds)"
+              + " AND a.TENANT_ID <> :tenantId"
+              + " AND EXISTS (SELECT 1 FROM [dbo].[TASK_PARTICIPANT] pm"
+              + " WHERE pm.TASK_ID = a.TASK_ID AND pm.PARTICIPANT_REF = :userRef"
+              + " AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
+              + " AND pm.TENANT_ID = a.TENANT_ID AND pm.PARTICIPANT_TENANT_ID = :tenantId)")
+  List<Long> findGroupTagOwnerIdsOfForeignTasks(
+      @Param("userRef") UUID userRef, @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds);
 
   /**
    * Zaehlt ALLE aktiven Assignments eines globalen Tags ueber ALLE Mandanten (Intake #138, Slice
