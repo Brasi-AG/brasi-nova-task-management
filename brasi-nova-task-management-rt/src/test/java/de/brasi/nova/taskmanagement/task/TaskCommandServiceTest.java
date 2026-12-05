@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -24,6 +25,7 @@ import de.brasi.nova.taskmanagement.entity.dictionary.code.TaskPriorityCodes;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.TaskStatusCodes;
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipients;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
@@ -46,6 +48,7 @@ import de.brasi.nova.taskmanagement.task.model.TaskPatchInput;
 import de.brasi.nova.taskmanagement.task.model.TaskSourceInput;
 import io.keel.framework.api.exception.EntityNotFoundException;
 import io.keel.framework.api.model.EntityState;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.security.user.AuthUser;
 import io.keel.framework.api.security.user.UserAccessor;
@@ -55,6 +58,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -2223,6 +2227,159 @@ class TaskCommandServiceTest {
     state.setUserRef(userRef);
     state.setMuted(true);
     return state;
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: DONE/CANCELLED an fremde Mitglieder in ihrer Firma X ------
+
+  private static final long FIRM_X = 888L;
+  private static final UUID X_MEMBER = UUID.fromString("00000059-0000-0059-0000-0000000005d1");
+  private static final UUID X_LOUD = UUID.fromString("00000059-0000-0059-0000-0000000005d2");
+
+  @Test
+  @DisplayName("#153 DONE an fremdes Mitglied landet in seiner Firma X, Bump und Signal dort")
+  void i153_done_to_foreign_member_lands_in_firm_x() {
+    verifyStatusLandsInFirmX(
+        5301L, TaskStatusCodes.DONE, NotificationTypeCodes.DONE, "Die Aufgabe wurde erledigt.");
+  }
+
+  @Test
+  @DisplayName("#153 CANCELLED an fremdes Mitglied landet in seiner Firma X, Bump und Signal dort")
+  void i153_cancelled_to_foreign_member_lands_in_firm_x() {
+    verifyStatusLandsInFirmX(
+        5302L,
+        TaskStatusCodes.CANCELLED,
+        NotificationTypeCodes.CANCELLED,
+        "Die Aufgabe wurde abgebrochen.");
+  }
+
+  @Test
+  @DisplayName("#153 DONE: fremd stummes Mitglied bekommt nichts, bleibt aber in Bump und Signal")
+  void i153_done_muted_foreign_member_is_suppressed_but_signalled() {
+    verifyMutedForeignMemberSuppressed(5303L, TaskStatusCodes.DONE, NotificationTypeCodes.DONE);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 CANCELLED: fremd stummes Mitglied bekommt nichts, bleibt aber in Bump und Signal")
+  void i153_cancelled_muted_foreign_member_is_suppressed_but_signalled() {
+    verifyMutedForeignMemberSuppressed(
+        5304L, TaskStatusCodes.CANCELLED, NotificationTypeCodes.CANCELLED);
+  }
+
+  @Test
+  @DisplayName("#153 DONE: steht der Akteur in der fremden Liste, bekommt er in X nichts")
+  void i153_done_does_not_notify_actor_listed_among_foreign_members() {
+    final Long taskId = 5305L;
+    final Task task = taskWithStatus(taskId, STATUS_ID_OPEN);
+    final List<String> emitted = captureEmitTenants();
+    when(foreignRecipientReader.memberRecipients(taskId, TENANT_ID))
+        .thenReturn(new ForeignRecipients(Map.of(FIRM_X, List.of(USER_REF, X_MEMBER)), Map.of()));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(Map.of(FIRM_X, List.of(USER_REF, X_MEMBER)));
+
+    service.patch(task.getUuid(), statusPatch(TaskStatusCodes.DONE));
+
+    assertThat(emitted)
+        .containsExactly(FIRM_X + "/" + X_MEMBER + "/" + NotificationTypeCodes.DONE);
+    verify(notificationService, never())
+        .emit(eq(USER_REF), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 PATCH ohne Statuswechsel (nur Titel) liest keine fremden Mitglieder")
+  void i153_patch_without_status_change_does_not_read_foreign_members() {
+    final Long taskId = 5306L;
+    final Task task = taskWithStatus(taskId, STATUS_ID_OPEN);
+    stubCreatorAndActor();
+
+    service.patch(task.getUuid(), titlePatch("Neuer Titel"));
+
+    verify(taskRepository).save(task);
+    verify(foreignRecipientReader, never()).memberRecipients(anyLong(), anyLong());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 DONE -> DONE ist kein Uebergang: keine fremden Mitglieder gelesen")
+  void i153_done_to_done_does_not_read_foreign_members() {
+    final Long taskId = 5307L;
+    final Task task = taskWithStatus(taskId, STATUS_ID_DONE);
+    stubCreatorAndActor();
+
+    service.patch(task.getUuid(), statusPatch(TaskStatusCodes.DONE));
+
+    verify(foreignRecipientReader, never()).memberRecipients(anyLong(), anyLong());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  /**
+   * Ein fremdes Mitglied in Firma X: Benachrichtigung unter Mandant X (Akteur = aktueller
+   * Benutzer), Bump und Signal in X, nichts davon im Mandanten der Aufgabe.
+   */
+  private void verifyStatusLandsInFirmX(
+      final Long taskId, final String statusCode, final String typeCode, final String text) {
+    final Task task = taskWithStatus(taskId, STATUS_ID_OPEN);
+    final List<String> emitted = captureEmitTenants();
+    when(foreignRecipientReader.memberRecipients(taskId, TENANT_ID))
+        .thenReturn(new ForeignRecipients(Map.of(FIRM_X, List.of(X_MEMBER)), Map.of()));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(Map.of(FIRM_X, List.of(X_MEMBER)));
+
+    service.patch(task.getUuid(), statusPatch(statusCode));
+
+    assertThat(emitted).containsExactly(FIRM_X + "/" + X_MEMBER + "/" + typeCode);
+    verify(notificationService, times(1))
+        .emit(
+            eq(X_MEMBER),
+            eq(taskId),
+            eq(typeCode),
+            eq(NotificationSeverityCodes.INFO),
+            eq(text),
+            eq("Jahresabschluss"),
+            eq(USER_REF));
+    verify(inboxGenerationService).bumpSorted(eq(FIRM_X), argThat(c -> c.contains(X_MEMBER)));
+    verify(inboxSignalService).invalidate(eq(FIRM_X), argThat(c -> c.contains(X_MEMBER)));
+    verify(inboxGenerationService, never()).bumpSorted(eq(TENANT_ID), any());
+    verify(inboxSignalService, never()).invalidate(eq(TENANT_ID), any());
+  }
+
+  /**
+   * Zwei fremde Mitglieder in X, eines stumm: nur das laute bekommt die Benachrichtigung, beide
+   * bleiben in Bump und Signal.
+   */
+  private void verifyMutedForeignMemberSuppressed(
+      final Long taskId, final String statusCode, final String typeCode) {
+    final Task task = taskWithStatus(taskId, STATUS_ID_OPEN);
+    final List<String> emitted = captureEmitTenants();
+    when(foreignRecipientReader.memberRecipients(taskId, TENANT_ID))
+        .thenReturn(
+            new ForeignRecipients(
+                Map.of(FIRM_X, List.of(X_MEMBER, X_LOUD)), Map.of(FIRM_X, Set.of(X_MEMBER))));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(Map.of(FIRM_X, List.of(X_MEMBER, X_LOUD)));
+
+    service.patch(task.getUuid(), statusPatch(statusCode));
+
+    assertThat(emitted).containsExactly(FIRM_X + "/" + X_LOUD + "/" + typeCode);
+    verify(notificationService, never())
+        .emit(eq(X_MEMBER), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService)
+        .bumpSorted(eq(FIRM_X), argThat(c -> c.contains(X_MEMBER) && c.contains(X_LOUD)));
+    verify(inboxSignalService)
+        .invalidate(eq(FIRM_X), argThat(c -> c.contains(X_MEMBER) && c.contains(X_LOUD)));
+  }
+
+  /** Haelt je Benachrichtigung "Mandant/Empfaenger/Typ" fest (Mandant = Kontext beim Emit). */
+  private List<String> captureEmitTenants() {
+    final List<String> seen = new ArrayList<>();
+    when(notificationService.emit(any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              final Long tenant = TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+              seen.add(tenant + "/" + inv.getArgument(0) + "/" + inv.getArgument(2));
+              return UUID.randomUUID();
+            });
+    return seen;
   }
 
   // ---- Surrogat-sichere Truncation (Codex Re-Gate 93781f4, Finding #1) --------------------
