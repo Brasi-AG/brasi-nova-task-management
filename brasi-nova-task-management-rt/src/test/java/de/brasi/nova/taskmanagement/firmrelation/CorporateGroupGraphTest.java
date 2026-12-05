@@ -355,6 +355,37 @@ class CorporateGroupGraphTest {
     return rows;
   }
 
+  @Test
+  @DisplayName("Index je Stichtag: dieselben Ergebnisse wie die Einzelpruefung, je Firma gemerkt")
+  void top_parent_index_matches_single_checks_and_memoizes() {
+    final LocalDate end = LocalDate.of(2026, 12, 31);
+    final CorporateGroupGraph graph =
+        CorporateGroupGraph.of(
+            List.of(
+                edge(EDGE_1, GRAND, MOTHER, null, null),
+                edge(EDGE_2, MOTHER, GRANDCHILD, null, null),
+                edge(EDGE_3, OTHER_MOTHER, GRANDCHILD, null, end)));
+    final List<UUID> firms = List.of(GRAND, MOTHER, GRANDCHILD, OTHER_MOTHER, LONELY);
+
+    for (final LocalDate day : List.of(DAY, end, end.plusDays(1))) {
+      final CorporateGroupGraph.TopParentIndex index = graph.topParentIndex(day);
+      for (final UUID firm : firms) {
+        assertThat(index.topParents(firm))
+            .as(firm + " am " + day)
+            .isEqualTo(graph.topParents(firm, day));
+        for (final UUID other : firms) {
+          assertThat(index.shareTopParent(firm, other))
+              .as(firm + " und " + other + " am " + day)
+              .isEqualTo(graph.shareTopParent(firm, other, day));
+        }
+      }
+    }
+
+    final CorporateGroupGraph.TopParentIndex index = graph.topParentIndex(DAY);
+    assertThat(index.topParents(GRANDCHILD)).containsExactlyInAnyOrder(GRAND, OTHER_MOTHER);
+    assertThat(index.topParents(GRANDCHILD)).isSameAs(index.topParents(GRANDCHILD));
+  }
+
   private static Edge edge(
       final UUID edgeRef,
       final UUID parent,

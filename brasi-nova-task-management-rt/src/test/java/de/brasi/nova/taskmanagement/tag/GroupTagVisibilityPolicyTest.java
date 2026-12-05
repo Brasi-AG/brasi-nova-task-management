@@ -3,6 +3,7 @@ package de.brasi.nova.taskmanagement.tag;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -198,6 +199,36 @@ class GroupTagVisibilityPolicyTest {
     verify(firms, times(1)).findUuidByTenantId(FIRM_ID);
     verify(firms, times(1)).findUuidByTenantId(VIEWER_ID);
     verify(firms, times(1)).findUuidByTenantId(FOREIGN_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "scoped(): Index der obersten Muetter je Aufruf einmal gebaut, Ergebnis wie die"
+          + " Einzelpruefung des Graphen")
+  void scopedBuildsTopParentIndexOnceAndMatchesSingleChecks() {
+    final CorporateGroupGraph plain = CorporateGroupGraph.of(ownerGraph());
+    final CorporateGroupGraph graph = spy(CorporateGroupGraph.of(ownerGraph()));
+    when(readService.graph()).thenReturn(graph);
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    final TagVisibilityPolicy scoped = policy.scoped();
+    final long[] ids = {OWNER_ID, FIRM_ID, VIEWER_ID, FOREIGN_ID};
+    final UUID[] uuids = {OWNER_UUID, FIRM_UUID, VIEWER_UUID, FOREIGN_UUID};
+
+    // Viele Pruefungen (wie eine Liste mit vielen Tags) ueber wenige Firmen, alle Paare.
+    for (int round = 0; round < 25; round++) {
+      for (int owner = 0; owner < ids.length; owner++) {
+        for (int viewer = 0; viewer < ids.length; viewer++) {
+          assertThat(scoped.isSelectable(ids[owner], ids[viewer]))
+              .as("Eigentuemer " + ids[owner] + ", Betrachter " + ids[viewer])
+              .isEqualTo(plain.shareTopParent(uuids[owner], uuids[viewer], TODAY));
+        }
+      }
+    }
+
+    verify(readService, times(1)).graph();
+    verify(graph, times(1)).topParentIndex(TODAY);
+    verify(graph, never()).topParents(any(), any());
+    verify(graph, never()).shareTopParent(any(), any(), any());
   }
 
   @Test

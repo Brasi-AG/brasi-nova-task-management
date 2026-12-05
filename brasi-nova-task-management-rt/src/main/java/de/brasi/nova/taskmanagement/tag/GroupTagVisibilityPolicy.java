@@ -125,13 +125,15 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
 
   /**
    * Regel fuer einen Aufruf: liest den Graphen der Projektion hoechstens einmal (bei der ersten
-   * Verbund-Pruefung) und die UUID je Firma hoechstens einmal, statt je Tag oder Zuordnung neu zu
-   * lesen. Kein Cache ueber den Aufruf hinaus, nicht thread-sicher.
+   * Verbund-Pruefung), baut daraus den Index der obersten Muetter einmal auf (ein Stichtag je
+   * Aufruf) und liest die UUID je Firma hoechstens einmal, statt je Tag oder Zuordnung neu zu
+   * lesen oder die Kanten neu zuzuordnen. Eine Liste kostet so {@code O(Tags + Kanten)}. Kein Cache
+   * ueber den Aufruf hinaus, nicht thread-sicher.
    */
   private final class ScopedPolicy implements TagVisibilityPolicy {
 
     private final Map<Long, Optional<UUID>> refs = new HashMap<>();
-    private CorporateGroupGraph graph;
+    private CorporateGroupGraph.TopParentIndex index;
 
     @Override
     public boolean isSelectable(final long ownerTenantId, final long firmId) {
@@ -147,10 +149,10 @@ public class GroupTagVisibilityPolicy implements TagVisibilityPolicy {
       if (ownerRef.isEmpty() || firmRef.isEmpty()) {
         return false;
       }
-      if (graph == null) {
-        graph = readService.graph();
+      if (index == null) {
+        index = readService.graph().topParentIndex(today());
       }
-      return graph.shareTopParent(ownerRef.get(), firmRef.get(), today());
+      return index.shareTopParent(ownerRef.get(), firmRef.get());
     }
 
     @Override

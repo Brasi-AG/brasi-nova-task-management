@@ -131,37 +131,7 @@ public final class CorporateGroupGraph {
    */
   public Set<UUID> topParents(final UUID firmRef, final LocalDate day) {
     Objects.requireNonNull(firmRef, "firmRef");
-    Objects.requireNonNull(day, "day");
-    final Map<UUID, List<UUID>> parentsByChild = new HashMap<>();
-    for (final Edge edge : effective.values()) {
-      if (edge.isEffectiveAt(day)) {
-        parentsByChild
-            .computeIfAbsent(edge.childRef(), key -> new ArrayList<>())
-            .add(edge.parentRef());
-      }
-    }
-    final Set<UUID> tops = new TreeSet<>();
-    final Set<UUID> visited = new HashSet<>();
-    final Deque<UUID> pending = new ArrayDeque<>();
-    pending.push(firmRef);
-    visited.add(firmRef);
-    while (!pending.isEmpty()) {
-      final UUID current = pending.pop();
-      final List<UUID> parents = parentsByChild.getOrDefault(current, List.of());
-      if (parents.isEmpty()) {
-        tops.add(current);
-        continue;
-      }
-      for (final UUID parent : parents) {
-        if (visited.add(parent)) {
-          pending.push(parent);
-        }
-      }
-    }
-    if (tops.isEmpty()) {
-      return Set.of(firmRef);
-    }
-    return Collections.unmodifiableSet(tops);
+    return topParentIndex(day).topParents(firmRef);
   }
 
   /**
@@ -173,13 +143,100 @@ public final class CorporateGroupGraph {
    * @return {@code true} bei gemeinsamer oberster Mutter
    */
   public boolean shareTopParent(final UUID firmA, final UUID firmB, final LocalDate day) {
-    final Set<UUID> topsOfA = topParents(firmA, day);
-    for (final UUID top : topParents(firmB, day)) {
-      if (topsOfA.contains(top)) {
-        return true;
+    return topParentIndex(day).shareTopParent(firmA, firmB);
+  }
+
+  /**
+   * Baut die Zuordnung Tochter -> wirksame Muetter fuer einen Stichtag einmal auf. Aufrufer mit
+   * vielen Pruefungen am selben Stichtag (Listen) fragen den Index wiederholt, statt die Kanten je
+   * Pruefung neu zuzuordnen; die Regeln sind dieselben wie bei {@link #topParents} und {@link
+   * #shareTopParent}.
+   *
+   * @param day Stichtag
+   * @return der Index fuer den Stichtag
+   */
+  public TopParentIndex topParentIndex(final LocalDate day) {
+    Objects.requireNonNull(day, "day");
+    final Map<UUID, List<UUID>> parentsByChild = new HashMap<>();
+    for (final Edge edge : effective.values()) {
+      if (edge.isEffectiveAt(day)) {
+        parentsByChild
+            .computeIfAbsent(edge.childRef(), key -> new ArrayList<>())
+            .add(edge.parentRef());
       }
     }
-    return false;
+    return new TopParentIndex(parentsByChild);
+  }
+
+  /**
+   * Oberste Muetter am festen Stichtag, mit einmal aufgebauter Kantenzuordnung. Die obersten
+   * Muetter je Firma werden beim ersten Abruf berechnet und gemerkt; eine Liste kostet so {@code
+   * O(Kanten + Pruefungen)} plus je verschiedener Firma einmal deren Vorfahrensuche. Nicht
+   * thread-sicher, nur fuer einen Aufruf gedacht.
+   */
+  public static final class TopParentIndex {
+
+    private final Map<UUID, List<UUID>> parentsByChild;
+    private final Map<UUID, Set<UUID>> topsByFirm = new HashMap<>();
+
+    private TopParentIndex(final Map<UUID, List<UUID>> parentsByChild) {
+      this.parentsByChild = parentsByChild;
+    }
+
+    /**
+     * Oberste Muetter einer Firma, siehe {@link CorporateGroupGraph#topParents}. Wiederholte Abrufe
+     * derselben Firma liefern dieselbe Menge.
+     *
+     * @param firmRef UUID der Firma
+     * @return die obersten Muetter, nie leer
+     */
+    public Set<UUID> topParents(final UUID firmRef) {
+      Objects.requireNonNull(firmRef, "firmRef");
+      return topsByFirm.computeIfAbsent(firmRef, this::searchTopParents);
+    }
+
+    /**
+     * Ob zwei Firmen mindestens eine oberste Mutter teilen, siehe {@link
+     * CorporateGroupGraph#shareTopParent}.
+     *
+     * @param firmA erste Firma
+     * @param firmB zweite Firma
+     * @return {@code true} bei gemeinsamer oberster Mutter
+     */
+    public boolean shareTopParent(final UUID firmA, final UUID firmB) {
+      final Set<UUID> topsOfA = topParents(firmA);
+      for (final UUID top : topParents(firmB)) {
+        if (topsOfA.contains(top)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private Set<UUID> searchTopParents(final UUID firmRef) {
+      final Set<UUID> tops = new TreeSet<>();
+      final Set<UUID> visited = new HashSet<>();
+      final Deque<UUID> pending = new ArrayDeque<>();
+      pending.push(firmRef);
+      visited.add(firmRef);
+      while (!pending.isEmpty()) {
+        final UUID current = pending.pop();
+        final List<UUID> parents = parentsByChild.getOrDefault(current, List.of());
+        if (parents.isEmpty()) {
+          tops.add(current);
+          continue;
+        }
+        for (final UUID parent : parents) {
+          if (visited.add(parent)) {
+            pending.push(parent);
+          }
+        }
+      }
+      if (tops.isEmpty()) {
+        return Set.of(firmRef);
+      }
+      return Collections.unmodifiableSet(tops);
+    }
   }
 
   /**
