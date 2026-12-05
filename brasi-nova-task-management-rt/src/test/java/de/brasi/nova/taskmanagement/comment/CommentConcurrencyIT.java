@@ -17,6 +17,8 @@ import de.brasi.nova.taskmanagement.division.DivisionMentionResolver;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.AssigneeService;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipantPolicy;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.MarkerService;
 import de.brasi.nova.taskmanagement.participant.UserStateService;
@@ -24,6 +26,7 @@ import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NotificationPushEnvelope;
 import de.brasi.nova.taskmanagement.push.NotificationPushPort;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskCommentRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
@@ -1032,7 +1035,10 @@ class CommentConcurrencyIT {
         final BaseTaskHandoverTargetRepository handoverTargetRepository,
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
-        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator) {
+        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
+        final ForeignParticipantPolicy foreignParticipantPolicy,
+        final ForeignParticipationService foreignParticipationService,
+        final FirmReadRepository firmReadRepository) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -1047,7 +1053,10 @@ class CommentConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
     }
 
     void armOrderBarrier() {
@@ -1292,7 +1301,13 @@ class CommentConcurrencyIT {
         final BaseTaskHandoverTargetRepository handoverTargetRepository,
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
-        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator) {
+        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
+        final FirmReadRepository firmReadRepository) {
+      // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
+      final ForeignParticipantPolicy foreignParticipantPolicy =
+          new ForeignParticipantPolicy(List.of());
+      final ForeignParticipationService foreignParticipationService =
+          new ForeignParticipationService(participantQueryRepository, foreignParticipantPolicy);
       return new TestAssigneeService(
           taskRepository,
           participantQueryRepository,
@@ -1307,7 +1322,10 @@ class CommentConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
     }
 
     /**

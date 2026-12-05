@@ -118,21 +118,21 @@ import org.springframework.web.bind.annotation.RestController;
           linkTo = TaskHateoas.Targets.PIN,
           controller = UserStateController.class,
           title = TaskHateoas.Titles.PIN,
-          conditions = {TaskHateoas.Specs.IS_WRITE_MEMBER},
+          conditions = {TaskHateoas.Specs.IS_OWN_WRITE_MEMBER},
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TaskHateoas.Rels.FLAG,
           linkTo = TaskHateoas.Targets.FLAG,
           controller = UserStateController.class,
           title = TaskHateoas.Titles.FLAG,
-          conditions = {TaskHateoas.Specs.IS_WRITE_MEMBER},
+          conditions = {TaskHateoas.Specs.IS_OWN_WRITE_MEMBER},
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TaskHateoas.Rels.MUTE,
           linkTo = TaskHateoas.Targets.MUTE,
           controller = UserStateController.class,
           title = TaskHateoas.Titles.MUTE,
-          conditions = {TaskHateoas.Specs.IS_WRITE_MEMBER},
+          conditions = {TaskHateoas.Specs.IS_OWN_WRITE_MEMBER},
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TaskHateoas.Rels.ATTACHMENTS,
@@ -374,7 +374,10 @@ public class TaskFacadeController {
               + " wird, erhaelt nur die MENTION. Alles oder nichts: eine"
               + " unbekannte, nicht aktive oder mandantenfremde Abteilung oder mehr als 200"
               + " Personen in den erwaehnten Abteilungen (Vorgabe) ergeben 400, und nichts wird"
-              + " geaendert, auch die Beschreibung nicht.")
+              + " geaendert, auch die Beschreibung nicht."
+              + " Fremde Teilnehmer (Nutzer einer betreuten Firma, die an einer Aufgabe ihres"
+              + " Dienstleisters mitarbeiten): tagIds wird ignoriert, die Tags der Aufgabe gehoeren"
+              + " dem Dienstleister und bleiben unveraendert.")
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Aufgabe erfolgreich aktualisiert."),
     @ApiResponse(
@@ -532,7 +535,13 @@ public class TaskFacadeController {
       summary = "Aufgabe laden",
       description =
           "Liefert alle Details einer Aufgabe inkl. Historieneintraegen."
-              + " Setzt READ_AT fuer den angemeldeten Benutzer (Best-Effort).")
+              + " Setzt READ_AT fuer den angemeldeten Benutzer (Best-Effort)."
+              + " assignees und participantIds enthalten auch aktive fremde Teilnehmer (Nutzer"
+              + " betreuter Firmen), je Benutzer einmal; exit zeigt den Austritt des Aufrufers aus"
+              + " seiner eigenen Zeile."
+              + " Fremde Teilnehmer (Nutzer einer betreuten Firma, die an einer Aufgabe ihres"
+              + " Dienstleisters mitarbeiten): READ_AT wird fuer sie nicht gesetzt, und source ist"
+              + " fuer sie null.")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",

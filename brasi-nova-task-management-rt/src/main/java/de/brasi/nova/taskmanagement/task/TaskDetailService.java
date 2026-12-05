@@ -17,6 +17,7 @@ import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.tag.GroupTagAssignmentVisibility;
 import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
@@ -27,12 +28,14 @@ import de.brasi.nova.taskmanagement.task.model.TaskSourceModel;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
 /**
@@ -96,6 +99,11 @@ public class TaskDetailService {
    * (arch-v2 §8; konsistent zu {@code TaskCommandService.requireTask}). Die Meldung enthaelt
    * bewusst KEINE UUID und unterscheidet die beiden Faelle NICHT.
    *
+   * <p>Fremder Teilnehmer (Intake #153, Thema 5): fehlt die Aufgabe im Kontext-Mandanten, loest
+   * {@link TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang
+   * auf; das Detail wird dann im Mandanten der Aufgabe gebaut ({@link ForeignTaskAccess#call}).
+   * Ohne passende fremde Beteiligung bleibt es bei derselben neutralen 404.
+   *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId aktueller Mandanten-Schluessel (Plausibilitaetspruefung)
    * @param userRef UUID des Anfragers (Actor) fuer persoenliche Marker + Austritt
@@ -107,7 +115,20 @@ public class TaskDetailService {
       final UUID taskExternalId, final long tenantId, final UUID tenantUuid, final UUID userRef) {
     final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
     if (opt.isEmpty()) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      // Fremder Teilnehmer: eigene Lesung leer -> Fremdpfad; Akteurdaten kommen als Parameter aus
+      // dem Kontext X, der Rumpf laeuft im Mandanten der Aufgabe (D).
+      final ForeignTaskAccess foreign =
+          membershipGuard
+              .resolveForeign(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.READ)
+              .orElseThrow(() -> new EntityNotFoundException("Aufgabe nicht gefunden."));
+      return foreign.call(
+          () ->
+              buildDetail(
+                  foreign.task(),
+                  foreign.taskTenantId(),
+                  foreign.taskTenant().uuid(),
+                  userRef,
+                  foreign));
     }
     final Task task = opt.get();
     if (!Objects.equals(tenantId, task.getTenantId())) {
@@ -123,6 +144,38 @@ public class TaskDetailService {
     // (inkl. Archiv) lesen; Non-Member -> neutrale 404 (identisch zu fremd/nicht-gefunden). Der
     // Guard laeuft NACH Tenant-/ACTIVE-Check und VOR dem History-/Anreicherungs-Read.
     membershipGuard.requireReadMember(task.getId(), userRef, tenantId);
+
+    return buildDetail(task, tenantId, tenantUuid, userRef, null);
+  }
+
+  /**
+   * Baut das Detail einer bereits geprueften Aufgabe im aktuellen Kontext-Mandanten.
+   *
+   * <p>Fremder Teilnehmer ({@code foreign != null}, Rumpf von {@link ForeignTaskAccess#call}):
+   * {@code tenantId}/{@code tenantUuid} sind der Mandant der Aufgabe (D). Tags werden so gezeigt,
+   * wie D sie sieht (nur lesend, Entscheid 8b); der Quell-Verweis entfaellt ({@code source = null},
+   * Entscheid 8c); keine persoenliche Zeile des Anfragers wird gelesen (Marker {@code false}, kein
+   * Gesehen-Zeitpunkt); {@code removable} der Anhaenge kommt aus seiner fremden Teilnehmerzeile.
+   *
+   * <p>In beiden Pfaden enthalten {@code assignees} und {@code participantIds} auch aktive fremde
+   * Teilnehmer der Aufgabe (je UUID einmal). {@code exit} kommt im eigenen Pfad aus der
+   * mandantengleichen, im Fremdpfad aus der fremden Zeile des Anfragers (Firma seiner Beteiligung).
+   *
+   * @param task gepruefte Aufgabe
+   * @param tenantId Mandant, in dem gelesen wird (eigener Pfad: Kontext; fremd: Mandant der
+   *     Aufgabe)
+   * @param tenantUuid UUID dieses Mandanten (Quell-Verweis)
+   * @param userRef UUID des Anfragers
+   * @param foreign fremder Zugang oder {@code null} im eigenen Pfad
+   * @return aufgebautes {@link TaskDetailModel}
+   */
+  private TaskDetailModel buildDetail(
+      final Task task,
+      final long tenantId,
+      final UUID tenantUuid,
+      final UUID userRef,
+      final ForeignTaskAccess foreign) {
+    final boolean foreignActor = foreign != null;
 
     // Dictionary-IDs auf CODEs aufloesen
     final String statusCode = resolver.resolveTaskStatusCode(task.getTaskStatusId());
@@ -147,9 +200,19 @@ public class TaskDetailService {
     // Aktuelle Assignee-GUIDs (faithful: alle aktiven Assignee-Assignments, stabil sortiert) -
     // Read-before-edit fuer PUT /assignees. Resubmit bestehender Assignees ist clean (PUT validiert
     // nur toAdd), daher kein User-ACTIVE-Filter noetig.
+    // Fremde Teilnehmer (Intake #153, Thema 5): auch aktive fremde Assignees (andere
+    // PARTICIPANT_TENANT_ID im Mandanten der Aufgabe) gehoeren dazu, je UUID einmal - sonst
+    // wuerde ein PUT auf Basis dieses Details sie nicht kennen. Eine Abfrage liefert alle fremden
+    // Zeilen; Assignees, Beteiligte und der Austritt eines fremden Anfragers werden daraus
+    // abgeleitet.
+    final List<TaskParticipant> foreignRows =
+        participantQueryRepository.findActiveForeignByTaskId(task.getId());
     final List<UUID> assignees =
-        participantQueryRepository.findActiveAssigneesByTaskId(task.getId()).stream()
+        Stream.concat(
+                participantQueryRepository.findActiveAssigneesByTaskId(task.getId()).stream(),
+                foreignRows.stream().filter(p -> p.isAssigneeFlag() && p.getExitKind() == null))
             .map(TaskParticipant::getParticipantRef)
+            .distinct()
             .sorted(Comparator.comparing(UUID::toString))
             .toList();
 
@@ -194,10 +257,25 @@ public class TaskDetailService {
     // Assembler. Nicht-Teilnehmer-Actor -> EMPTY-Anreicherung (Marker false, exit null), waehrend
     // createdById/participantIds den Ersteller/Teilnehmer der Aufgabe spiegeln.
     final List<Long> taskIds = List.of(task.getId());
+    // Fremde Zeilen kommen zur Anzeige (Beteiligte) hinzu. Der Austritt gehoert dem Anfrager nur
+    // aus seiner Zeile im Kontext: im eigenen Pfad die mandantengleiche, im Fremdpfad die fremde
+    // Zeile der Firma seiner Beteiligung (Kontext-Mandant); fremde Zeilen desselben Nutzers in
+    // anderen Firmen bleiben aussen vor.
+    final Long actorFirmTenantId = foreignActor ? foreign.participation().firmTenantId() : null;
     final List<TaskParticipant> participantRows =
-        participantQueryRepository.findActiveByTaskIds(taskIds);
+        new ArrayList<>(participantQueryRepository.findActiveByTaskIds(taskIds));
+    foreignRows.stream()
+        .filter(
+            p ->
+                !userRef.equals(p.getParticipantRef())
+                    || (actorFirmTenantId != null
+                        && actorFirmTenantId.equals(p.getParticipantTenantId())))
+        .forEach(participantRows::add);
+    // Fremder Teilnehmer: keine persoenliche Zeile im Mandanten der Aufgabe (Folgethema Inbox).
     final List<TaskUserState> actorStateRows =
-        userStateQueryRepository.findByTaskIdsAndUserRef(taskIds, userRef);
+        foreignActor
+            ? List.of()
+            : userStateQueryRepository.findByTaskIdsAndUserRef(taskIds, userRef);
     final LocalDateTime asOf = LocalDateTime.now(auditTimeConverter.zone());
     // BE-7: Uebergabeziele des sichtbaren Austritts-Handover-Ereignisses des Anfragers. LIVE-Read
     // (asOf=now, KEIN Generation-Bracket - PA7): das juengste SHOULD_STAY=false-Ereignis <=now.
@@ -216,8 +294,10 @@ public class TaskDetailService {
                 enrichment.handedOverToIds(),
                 auditTimeConverter.toInstant(enrichment.exitedAt()));
 
+    // Entscheid 8c: fremder Teilnehmer sieht keinen Quell-Verweis (Ziel liegt im Mandanten D).
     final TaskSourceModel source;
-    if (task.getSourceModule() != null
+    if (!foreignActor
+        && task.getSourceModule() != null
         && task.getSourceEntityType() != null
         && task.getSourceEntityRef() != null) {
       source =
@@ -276,7 +356,10 @@ public class TaskDetailService {
     // Intake #152: Aufgaben-Anhaenge (ohne Kommentar-Anhaenge), erst nach dem READ-Guard oben.
     // Ohne eigenen Guard und ohne isWriteMember: removable kommt aus der Teilnehmerzeile des
     // Anfragers, damit das Detail die Schreib-Mitgliedschaft nur einmal (Link-Bedingung) prueft.
-    model.attachments(attachmentQueryService.taskAttachmentsForDetail(task, userRef, tenantId));
+    model.attachments(
+        foreignActor
+            ? attachmentQueryService.foreignTaskAttachmentsForDetail(foreign, userRef)
+            : attachmentQueryService.taskAttachmentsForDetail(task, userRef, task.getTenantId()));
 
     model.setEntity(task);
     model.setModelState(
@@ -299,6 +382,9 @@ public class TaskDetailService {
    * Fremd-Tenant-Pfad). Im reaelen Request-Fluss hat {@code loadDetail} fuer einen Non-Member
    * bereits 404 geworfen, sodass diese Methode dann gar nicht mehr erreicht wird
    * (Defense-in-Depth).
+   *
+   * <p>Fremder Teilnehmer (Intake #153, Thema 5): die Aufgabe liegt nicht im Kontext-Mandanten und
+   * wird hier nicht gefunden; es wird bewusst nichts geschrieben (keine persoenliche Zeile in D).
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId aktueller Mandant

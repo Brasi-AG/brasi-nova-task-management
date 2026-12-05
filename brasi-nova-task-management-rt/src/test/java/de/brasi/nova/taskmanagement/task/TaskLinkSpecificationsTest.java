@@ -25,6 +25,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -42,7 +44,6 @@ class TaskLinkSpecificationsTest {
   @Mock private PermissionEvaluator evaluator;
   @Mock private TaskMembershipGuard membershipGuard;
   @Mock private UserAccessor userAccessor;
-  @Mock private TenantInfo tenantInfo;
   @Mock private AuthUser authUser;
 
   private static final UUID ACTOR_REF = UUID.randomUUID();
@@ -358,7 +359,6 @@ class TaskLinkSpecificationsTest {
     when(authUser.id()).thenReturn(ACTOR_REF, otherActor, ACTOR_REF, ACTOR_REF);
     when(membershipGuard.isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID)).thenReturn(true);
     when(membershipGuard.isWriteMember(TASK_ID, otherActor, TASK_TENANT_ID)).thenReturn(false);
-    when(membershipGuard.isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID + 7)).thenReturn(false);
     final LinkSpecification spec =
         new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
 
@@ -367,19 +367,125 @@ class TaskLinkSpecificationsTest {
     // anderer Actor -> eigener Guard-Call, gecachtes true darf nicht greifen
     assertThat(spec.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator)).isFalse();
 
-    // anderer Kontext-Tenant, gleicher Actor/Task -> eigener Call (Guard liefert hier false)
+    // anderer Kontext-Tenant, gleicher Actor/Task -> eigener Call im Fremdpfad (Mock: false)
     bindContextTenant(TASK_TENANT_ID + 1);
-    spec.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator);
+    assertThat(spec.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator)).isFalse();
 
-    // anderer Task-Tenant -> eigener Call
+    // anderer Task-Tenant -> eigener Call im Fremdpfad (Mock: false)
     bindContextTenant(TASK_TENANT_ID);
     final Task foreign = task(TASK_ID, TASK_TENANT_ID + 7);
     assertThat(spec.isSatisfiedBy(taskDetailModel, Optional.of(foreign), evaluator)).isFalse();
 
     verify(membershipGuard, times(1)).isWriteMember(TASK_ID, otherActor, TASK_TENANT_ID);
-    verify(membershipGuard, times(1)).isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID + 7);
-    // ACTOR_REF/TASK_TENANT_ID: 1x unter Kontext-Tenant 510, 1x unter Kontext-Tenant 511
-    verify(membershipGuard, times(2)).isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID);
+    verify(membershipGuard, times(1)).isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID);
+    // gecachtes Eigenpfad-true darf unter Kontext-Tenant 511 nicht greifen
+    verify(membershipGuard, times(1)).isForeignWriteMember(TASK_ID, TASK_TENANT_ID, ACTOR_REF);
+    verify(membershipGuard, times(1)).isForeignWriteMember(TASK_ID, TASK_TENANT_ID + 7, ACTOR_REF);
+  }
+
+  // ---- Fremde Teilnehmer (Intake #153, Thema 5) -------------------------------------------------
+
+  private static final long FOREIGN_CONTEXT_TENANT_ID = 900L;
+
+  @Test
+  @DisplayName(
+      "Fremd ACTIVE (Kontext X, Aufgabe D): IS_WRITE_MEMBER true, Authority-and-Membership false")
+  void fremd_aktiv_write_member_ja_aufnahme_links_nein() {
+    bindRequest();
+    stubActor(ACTOR_REF, FOREIGN_CONTEXT_TENANT_ID);
+    when(evaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE)).thenReturn(true);
+    when(membershipGuard.isForeignWriteMember(TASK_ID, TASK_TENANT_ID, ACTOR_REF)).thenReturn(true);
+    final TaskLinkSpecifications.TaskWriteMembershipSpec membership =
+        new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
+    final TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec both =
+        new TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec(
+            new TaskLinkSpecifications.TaskWriteAuthoritySpec(), membership);
+
+    assertThat(membership.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator))
+        .isTrue();
+    assertThat(both.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator)).isFalse();
+    verify(membershipGuard, never()).isWriteMember(anyLong(), any(UUID.class), anyLong());
+  }
+
+  @Test
+  @DisplayName("Fremd ENDED (Kontext X, Aufgabe D): beide Specs false")
+  void fremd_beendet_beide_false() {
+    stubActor(ACTOR_REF, FOREIGN_CONTEXT_TENANT_ID);
+    when(evaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE)).thenReturn(true);
+    when(membershipGuard.isForeignWriteMember(TASK_ID, TASK_TENANT_ID, ACTOR_REF))
+        .thenReturn(false);
+    final TaskLinkSpecifications.TaskWriteMembershipSpec membership =
+        new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
+    final TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec both =
+        new TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec(
+            new TaskLinkSpecifications.TaskWriteAuthoritySpec(), membership);
+
+    assertThat(membership.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator))
+        .isFalse();
+    assertThat(both.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator)).isFalse();
+    verify(membershipGuard, never()).isWriteMember(anyLong(), any(UUID.class), anyLong());
+  }
+
+  @Test
+  @DisplayName("Gleicher Mandant: Eigenpfad unveraendert, isForeignWriteMember nie aufgerufen")
+  void gleicher_mandant_fremdpfad_nie_aufgerufen() {
+    bindRequest();
+    stubActor(ACTOR_REF, TASK_TENANT_ID);
+    when(evaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE)).thenReturn(true);
+    when(membershipGuard.isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID)).thenReturn(true);
+    final TaskLinkSpecifications.TaskWriteMembershipSpec membership =
+        new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
+    final TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec both =
+        new TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec(
+            new TaskLinkSpecifications.TaskWriteAuthoritySpec(), membership);
+
+    assertThat(membership.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator))
+        .isTrue();
+    assertThat(both.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator)).isTrue();
+    verify(membershipGuard, never()).isForeignWriteMember(anyLong(), anyLong(), any(UUID.class));
+  }
+
+  @Test
+  @DisplayName(
+      "8a Fremd ACTIVE (Kontext X, Aufgabe D): IS_OWN_WRITE_MEMBER false, IS_WRITE_MEMBER true")
+  void fremd_aktiv_own_write_member_nein() {
+    bindRequest();
+    stubActor(ACTOR_REF, FOREIGN_CONTEXT_TENANT_ID);
+    when(membershipGuard.isForeignWriteMember(TASK_ID, TASK_TENANT_ID, ACTOR_REF)).thenReturn(true);
+    final TaskLinkSpecifications.TaskWriteMembershipSpec membership =
+        new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
+    final TaskLinkSpecifications.TaskOwnWriteMembershipSpec own =
+        new TaskLinkSpecifications.TaskOwnWriteMembershipSpec(membership);
+
+    final boolean ownResult =
+        own.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator);
+    final boolean writeResult =
+        membership.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator);
+
+    assertThat(ownResult).isFalse();
+    assertThat(writeResult).isTrue();
+    assertThat(own.getName()).isEqualTo(TaskHateoas.Specs.IS_OWN_WRITE_MEMBER);
+  }
+
+  @ParameterizedTest(name = "Mitglied={0}")
+  @ValueSource(booleans = {true, false})
+  @DisplayName("8a Gleicher Mandant: IS_OWN_WRITE_MEMBER == IS_WRITE_MEMBER")
+  void gleicher_mandant_own_write_member_wie_write_member(final boolean member) {
+    stubActor(ACTOR_REF, TASK_TENANT_ID);
+    when(membershipGuard.isWriteMember(TASK_ID, ACTOR_REF, TASK_TENANT_ID)).thenReturn(member);
+    final TaskLinkSpecifications.TaskWriteMembershipSpec membership =
+        new TaskLinkSpecifications.TaskWriteMembershipSpec(membershipGuard, userAccessor);
+    final TaskLinkSpecifications.TaskOwnWriteMembershipSpec own =
+        new TaskLinkSpecifications.TaskOwnWriteMembershipSpec(membership);
+
+    final boolean ownResult =
+        own.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator);
+    final boolean writeResult =
+        membership.isSatisfiedBy(taskDetailModel, Optional.of(taskEntity), evaluator);
+
+    assertThat(ownResult).isEqualTo(writeResult);
+    assertThat(writeResult).isEqualTo(member);
+    verify(membershipGuard, never()).isForeignWriteMember(anyLong(), anyLong(), any(UUID.class));
   }
 
   @Test
@@ -419,16 +525,15 @@ class TaskLinkSpecificationsTest {
    * zurueck; TenantContextHolder wird real belegt (ThreadLocal), da CurrentActor.require() den
    * Tenant aus dem statischen Holder liest. Teardown in {@link #tearDown()} (via clear()).
    *
-   * <p>Hinweis: tenantInfo.id() wird NICHT gestubbt, da die Spec task.getTenantId() als tenant-
-   * Argument an isWriteMember uebergibt (nicht actor.tenant().id()).
+   * <p>Hinweis: {@code tenantId} wird als Kontext-Mandant gebunden. Gleich dem Task-Mandanten
+   * prueft die Spec den Eigenpfad ({@code isWriteMember}), sonst den Fremdpfad ({@code
+   * isForeignWriteMember}).
    */
   private void stubActor(final UUID actorRef, final long tenantId) {
     when(userAccessor.requireCurrentUser()).thenReturn(authUser);
     when(authUser.id()).thenReturn(actorRef);
     // TenantInfo ins ThreadLocal-Context setzen, damit CurrentActor.require() nicht wirft.
-    // tenantId wird hier als Kontext gesetzt; der Guard-Mock entscheidet ueber die tatsaechliche
-    // Membership-Pruefung (task.getTenantId() wird an isWriteMember uebergeben).
-    TenantContextHolder.setTenant(tenantInfo);
+    bindContextTenant(tenantId);
   }
 
   private TaskLinkSpecifications.TaskWriteAuthorityAndMembershipSpec

@@ -21,6 +21,39 @@ final class ParticipantApiExamples {
   /** Zweite Beispiel-UUID eines Benutzers. */
   static final String USER_REF_B = "6a1e2b3c-4d5e-4f60-8172-93a4b5c6d7e8";
 
+  /** Beispiel-UUID einer betreuten Firma (FIRMA.EXTERNALID), Intake #153, Thema 5. */
+  static final String FIRM_REF = "9b2d4f6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e";
+
+  /**
+   * Anfrage {@code PUT /assignees} mit Firmenfeld: Benutzer A eigener Mandant, Benutzer B aus der
+   * betreuten Firma {@link #FIRM_REF}.
+   */
+  static final String ASSIGNEES_WITH_FIRM =
+      "{\"assignees\":[\""
+          + USER_REF_A
+          + "\",\""
+          + USER_REF_B
+          + "\"],\"assigneeFirms\":{\""
+          + USER_REF_B
+          + "\":\""
+          + FIRM_REF
+          + "\"}}";
+
+  /**
+   * Anfrage {@code POST /participants} mit Firmenfeld: Benutzer A eigener Mandant, Benutzer B aus
+   * der betreuten Firma {@link #FIRM_REF}.
+   */
+  static final String PARTICIPANTS_WITH_FIRM =
+      "{\"participantIds\":[\""
+          + USER_REF_A
+          + "\",\""
+          + USER_REF_B
+          + "\"],\"participantFirms\":{\""
+          + USER_REF_B
+          + "\":\""
+          + FIRM_REF
+          + "\"}}";
+
   /** Pfad von {@code PUT /api/v1/tasks/{id}/mute} in den Fehlerbeispielen. */
   private static final String PATH_MUTE = "/api/v1/tasks/3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b/mute";
 

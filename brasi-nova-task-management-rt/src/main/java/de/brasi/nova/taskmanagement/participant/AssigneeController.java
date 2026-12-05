@@ -44,6 +44,23 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/tasks")
 public class AssigneeController {
 
+  /**
+   * Gemeinsamer OpenAPI-Hinweis: fremde Nutzer (aus einer betreuten Firma, Intake #153, Thema 5)
+   * erhalten bei Aufnahme, Zuweisung oder Entfernen keine Benachrichtigung.
+   */
+  private static final String FOREIGN_NO_NOTIFICATION =
+      " Fremde Nutzer (Nutzer einer betreuten Firma) erhalten bei Aufnahme, Zuweisung oder"
+          + " Entfernen keine Benachrichtigung (bis zu einem Folgethema); Verlauf und"
+          + " Teilnehmerzeile entstehen trotzdem.";
+
+  /**
+   * Gemeinsamer OpenAPI-Hinweis fuer den 403-Grund eines fremden Teilnehmers der Aufgabe (Intake
+   * #153, Thema 5).
+   */
+  private static final String FOREIGN_OWNER_ONLY_403 =
+      " Ebenfalls 403: der Aufrufer ist fremder Teilnehmer der Aufgabe (Nutzer einer betreuten"
+          + " Firma); nur die Eigentuemerseite nimmt auf, weist zu und entfernt.";
+
   private final AssigneeService assigneeService;
 
   /** Konstruktor-Injektion des {@link AssigneeService}. */
@@ -69,7 +86,8 @@ public class AssigneeController {
       summary = "Assignees aktualisieren",
       description =
           "Ersetzt die aktuelle Assignee-Menge durch die gewuenschte Ziel-Menge (PUT-Set-Semantik)."
-              + " Neu zugewiesene Benutzer erhalten eine ASSIGN-Notification."
+              + " Neu zugewiesene Benutzer des Mandanten der Aufgabe erhalten eine"
+              + " ASSIGN-Notification."
               + " Neu zugewiesene Benutzer werden fuer diese Aufgabe entstummt: eine zuvor gesetzte"
               + " Stummschaltung (PUT /api/v1/tasks/{id}/mute) wird aufgehoben; das gilt auch fuer"
               + " zuvor ausgetretene oder als reine Teilnehmer gefuehrte Benutzer, die jetzt"
@@ -81,7 +99,8 @@ public class AssigneeController {
               + " (kein Austritt)."
               + " Abgewaehlte Personen erhalten eine UNASSIGN-Benachrichtigung (auch ein"
               + " ausgelassener Ersteller), ausser der Akteur selbst. Sie ist von der"
-              + " Stummschaltung ausgenommen.")
+              + " Stummschaltung ausgenommen."
+              + FOREIGN_NO_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Assignees erfolgreich aktualisiert."),
     @ApiResponse(
@@ -102,7 +121,7 @@ public class AssigneeController {
                 examples = @ExampleObject(value = ParticipantApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
-        description = "Fehlende TASK_WRITE-Berechtigung.",
+        description = "Fehlende TASK_WRITE-Berechtigung." + FOREIGN_OWNER_ONLY_403,
         content =
             @Content(
                 mediaType = "application/json",
@@ -134,7 +153,8 @@ public class AssigneeController {
                 + " aktivem Benutzer) sind kein Konfliktgrund: sie werden reaktiviert."
                 + " (4) Sequenzkonflikt von Verlauf oder Benachrichtigung: jede neu zugewiesene und"
                 + " jede abgewaehlte Person schreibt einen Verlaufseintrag, jede abgewaehlte Person"
-                + " ausser dem Akteur zusaetzlich eine UNASSIGN-Benachrichtigung; daher kann auch"
+                + " ausser dem Akteur und ausser fremden Nutzern (betreute Firma, keine"
+                + " Benachrichtigung) zusaetzlich eine UNASSIGN-Benachrichtigung; daher kann auch"
                 + " ein PUT, der nur eine Zuweisung entfernt, mit 409 scheitern."
                 + LockConflictApiExamples.HISTORY_SEQUENCE_CONFLICT
                 + LockConflictApiExamples.DESCRIPTION_SUFFIX,
@@ -170,6 +190,15 @@ public class AssigneeController {
                                     + "\",\""
                                     + ParticipantApiExamples.USER_REF_B
                                     + "\"]}"),
+                        @ExampleObject(
+                            name = "mit-firma",
+                            summary = "Assignee aus einer betreuten Firma",
+                            description =
+                                "assigneeFirms nennt die Firma je Benutzer; nicht genannte"
+                                    + " Benutzer gehoeren zum Mandanten der Aufgabe. Ein Benutzer"
+                                    + " einer fremden Firma wird nur aufgenommen, wenn eine"
+                                    + " Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
+                            value = ParticipantApiExamples.ASSIGNEES_WITH_FIRM),
                         @ExampleObject(
                             name = "alle-abwaehlen",
                             summary = "Alle Nicht-Creator-Assignees abwaehlen",
@@ -324,8 +353,9 @@ public class AssigneeController {
               + " ein No-Op. Zuvor ausgetretene Personen oder solche mit deaktivierter Teilnehmerzeile"
               + " (der Benutzer selbst ist aktiv) werden als reine Teilnehmer"
               + " reaktiviert."
-              + " Jede Person, die dabei tatsaechlich neu hinzukommt oder reaktiviert wird, erhaelt"
-              + " eine Benachrichtigung vom Typ PARTICIPANT (gespeichert, abrufbar ueber"
+              + " Jede Person des Mandanten der Aufgabe, die dabei tatsaechlich neu hinzukommt oder"
+              + " reaktiviert wird, erhaelt eine Benachrichtigung vom Typ PARTICIPANT (gespeichert,"
+              + " abrufbar ueber"
               + " GET /api/v1/notifications; zusaetzlich nach dem Commit nach bestem Bemuehen"
               + " per WebSocket an offene Sitzungen mit Recht NOTIFICATION_READ); der aufrufende Benutzer selbst und bereits aktive Mitglieder"
               + " erhalten keine, ein wiederholter Aufruf loest keine weitere aus. PARTICIPANT ist"
@@ -333,13 +363,14 @@ public class AssigneeController {
               + " kommt auch bei einer stummgeschalteten Aufgabe an, das Hinzufuegen hebt die"
               + " Stummschaltung aber nicht auf (anders als eine neue Zuweisung). Alles oder"
               + " nichts: ist eine UUID kein aktiver Benutzer des Mandanten, wird niemand"
-              + " hinzugefuegt und niemand benachrichtigt (400).")
+              + " hinzugefuegt und niemand benachrichtigt (400)."
+              + FOREIGN_NO_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(
         responseCode = "204",
         description =
-            "Teilnehmer erfolgreich hinzugefuegt (oder No-Op); neu hinzugekommene Personen sind"
-                + " benachrichtigt."),
+            "Teilnehmer erfolgreich hinzugefuegt (oder No-Op); neu hinzugekommene Personen des"
+                + " Mandanten der Aufgabe sind benachrichtigt, fremde Nutzer nicht."),
     @ApiResponse(
         responseCode = "400",
         description =
@@ -370,7 +401,7 @@ public class AssigneeController {
                 examples = @ExampleObject(value = ParticipantApiExamples.UNAUTHORIZED))),
     @ApiResponse(
         responseCode = "403",
-        description = "Fehlende TASK_WRITE-Berechtigung.",
+        description = "Fehlende TASK_WRITE-Berechtigung." + FOREIGN_OWNER_ONLY_403,
         content =
             @Content(
                 mediaType = "application/json",
@@ -443,6 +474,15 @@ public class AssigneeController {
                                     + ParticipantApiExamples.USER_REF_B
                                     + "\"]}"),
                         @ExampleObject(
+                            name = "mit-firma",
+                            summary = "Teilnehmer aus einer betreuten Firma",
+                            description =
+                                "participantFirms nennt die Firma je Benutzer; nicht genannte"
+                                    + " Benutzer gehoeren zum Mandanten der Aufgabe. Ein Benutzer"
+                                    + " einer fremden Firma wird nur aufgenommen, wenn eine"
+                                    + " Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
+                            value = ParticipantApiExamples.PARTICIPANTS_WITH_FIRM),
+                        @ExampleObject(
                             name = "no-op",
                             summary = "Leeres Array",
                             description =
@@ -477,7 +517,8 @@ public class AssigneeController {
               + " 404. Die Person tritt mit der Austrittsart UNSUBSCRIBED aus, genau wie"
               + " beim Weglassen in PUT /api/v1/tasks/{id}/assignees; war sie Assignee, verliert sie"
               + " die Zuweisung. Sie behaelt den Lesezugriff auf das Archiv-Detail der Aufgabe und"
-              + " erhaelt eine Benachrichtigung vom Typ REMOVED (gespeichert, abrufbar ueber GET"
+              + " erhaelt, sofern sie zum Mandanten der Aufgabe gehoert, eine Benachrichtigung vom"
+              + " Typ REMOVED (gespeichert, abrufbar ueber GET"
               + " /api/v1/notifications; zusaetzlich nach dem Commit nach bestem Bemuehen per"
               + " WebSocket an offene Sitzungen mit Recht NOTIFICATION_READ). REMOVED ist direkt"
               + " persoenlich und von der Stummschaltung ausgenommen. Der aufrufende Benutzer"
@@ -485,13 +526,14 @@ public class AssigneeController {
               + " beteiligt gewesen oder bereits ausgetreten, antwortet der Aufruf mit 204 ohne"
               + " Aenderung und ohne Benachrichtigung. Der Ersteller kann nicht entfernt werden"
               + " (409); sich selbst entfernt man nicht hier, sondern ueber POST"
-              + " /api/v1/tasks/{id}/exit (400).")
+              + " /api/v1/tasks/{id}/exit (400)."
+              + FOREIGN_NO_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(
         responseCode = "204",
         description =
-            "Person entfernt und benachrichtigt, oder keine Aenderung, weil sie nicht (mehr)"
-                + " beteiligt ist."),
+            "Person entfernt und (ausser fremden Nutzern) benachrichtigt, oder keine Aenderung,"
+                + " weil sie nicht (mehr) beteiligt ist."),
     @ApiResponse(
         responseCode = "400",
         description =
@@ -515,7 +557,8 @@ public class AssigneeController {
         description =
             "Fehlende TASK_WRITE-Berechtigung (immer 403, auch fuer Nicht-Mitglieder), oder der"
                 + " aufrufende Benutzer hat TASK_WRITE und ist Mitglied der Aufgabe, aber weder"
-                + " ihr Ersteller noch ein aktiver Assignee; es wurde nichts geaendert.",
+                + " ihr Ersteller noch ein aktiver Assignee; es wurde nichts geaendert."
+                + FOREIGN_OWNER_ONLY_403,
         content =
             @Content(
                 mediaType = "application/json",

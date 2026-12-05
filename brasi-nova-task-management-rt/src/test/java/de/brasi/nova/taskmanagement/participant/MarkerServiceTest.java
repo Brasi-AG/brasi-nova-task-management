@@ -499,4 +499,84 @@ class MarkerServiceTest {
     state.setMuted(false);
     return state;
   }
+
+  // ---- Intake #153, Thema 5, Entscheid 8a: fremde Teilnehmer ----------------------------------
+
+  /** Mandant D des Dienstleisters, dem die Aufgabe gehoert. */
+  private static final long FOREIGN_TASK_TENANT_ID = 700L;
+
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("00000153-0005-4000-8000-0000000b4d01");
+
+  /** Aufgabe in D, fuer den Akteur aus dem Kontext-Mandanten per READ aufloesbar. */
+  private void givenForeignRead() {
+    final Task task = new Task();
+    task.setId(TASK_DB_ID);
+    task.setUuid(TASK_EXTERNAL_ID);
+    task.setTenantId(FOREIGN_TASK_TENANT_ID);
+    task.setEntityState(io.keel.framework.api.model.EntityState.ACTIVE);
+    when(taskRepository.findByUuid(TASK_EXTERNAL_ID.toString())).thenReturn(Optional.empty());
+    when(membershipGuard.resolveForeign(
+            TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.READ))
+        .thenReturn(
+            Optional.of(
+                new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
+                    task,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT_ID),
+                    new ForeignParticipation(
+                        ForeignParticipationStatus.ACTIVE,
+                        TENANT_ID,
+                        AdmissionReason.PROVIDER,
+                        false))));
+  }
+
+  @Test
+  @DisplayName("8a pin/flag/mute fremd: 403, kein ensure, keine State-Schreibung")
+  void foreign_marker_403() {
+    givenForeignRead();
+
+    assertThatThrownBy(() -> markerService.setPinned(TASK_EXTERNAL_ID, true))
+        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
+    assertThatThrownBy(() -> markerService.setFlagged(TASK_EXTERNAL_ID, true))
+        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
+    assertThatThrownBy(() -> markerService.setMuted(TASK_EXTERNAL_ID, true))
+        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
+
+    org.mockito.Mockito.verifyNoInteractions(
+        userStateService, userStateQueryRepository, inboxGenerationService, inboxSignalService);
+  }
+
+  @Test
+  @DisplayName("8a pin ohne Fremdzugang: weiter neutrale 404")
+  void foreign_marker_ohne_zugang_404() {
+    when(taskRepository.findByUuid(TASK_EXTERNAL_ID.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> markerService.setPinned(TASK_EXTERNAL_ID, true))
+        .isInstanceOf(EntityNotFoundException.class);
+    verify(membershipGuard)
+        .resolveForeign(TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.READ);
+    org.mockito.Mockito.verifyNoInteractions(userStateService);
+  }
+
+  @Test
+  @DisplayName("8a gesehen fremd: ohne Wirkung und ohne Fehler, kein userStateService-Aufruf")
+  void foreign_mark_seen_ohne_wirkung() {
+    givenForeignRead();
+
+    markerService.markSeen(TASK_EXTERNAL_ID);
+
+    org.mockito.Mockito.verifyNoInteractions(
+        userStateService, userStateQueryRepository, inboxGenerationService, inboxSignalService);
+    verify(taskRepository, never()).lockById(any());
+  }
+
+  @Test
+  @DisplayName("8a gesehen ohne Fremdzugang: weiter neutrale 404")
+  void foreign_mark_seen_ohne_zugang_404() {
+    when(taskRepository.findByUuid(TASK_EXTERNAL_ID.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> markerService.markSeen(TASK_EXTERNAL_ID))
+        .isInstanceOf(EntityNotFoundException.class);
+    org.mockito.Mockito.verifyNoInteractions(userStateService);
+  }
 }

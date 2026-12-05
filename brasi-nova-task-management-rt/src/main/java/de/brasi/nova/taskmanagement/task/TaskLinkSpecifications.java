@@ -52,6 +52,12 @@ public final class TaskLinkSpecifications {
    * Task#getId()} und {@link Task#getTenantId()}), die vom {@code TaskDetailService} via {@code
    * setEntity} in den BaseModel-Kontext gestellt wurden (Slice 1).
    *
+   * <p><b>Fremde Teilnehmer (Intake #153, Thema 5):</b> liegt die Aufgabe nicht im
+   * Kontext-Mandanten, entscheidet {@code TaskMembershipGuard.isForeignWriteMember(taskId,
+   * task.getTenantId(), actorRef)}: nur eine laufende fremde Beteiligung der Firma des
+   * Kontext-Mandanten ohne eigenen Austritt ergibt {@code true}. Die Spec wird im Kontext X
+   * ausgewertet, nicht innerhalb von {@code ForeignTaskAccess.call}.
+   *
    * <p><b>Request-scoped Memoization (N+1-Fix):</b> KSF wertet die Spec je Listen-Item und je
    * {@code @LinkRule} aus (6 {@code IS_WRITE_MEMBER}-Rels plus 2 {@code
    * HAS_WRITE_AUTHORITY_AND_IS_MEMBER}, die nach der Authority-Pruefung an diese Spec delegieren) -
@@ -121,7 +127,7 @@ public final class TaskLinkSpecifications {
         // Actor aus dem Security-Context (nie aus dem DTO).
         final CurrentActor actor = CurrentActor.require(userAccessor);
         final UUID actorRef = actor.user().id();
-        // isWriteMember: fail-safe boolean, wirft NICHT (matchesContextTenant + existsWriteMember).
+        // isWriteMember / isForeignWriteMember: fail-safe boolean, wirft NICHT.
         return isWriteMemberMemoized(taskId, actorRef, taskTenant);
       } catch (final RuntimeException e) {
         // Fail-safe: fehlender Security-Context, fehlende Entity-ID, Guard-Fehler -> kein Link.
@@ -131,13 +137,15 @@ public final class TaskLinkSpecifications {
 
     /**
      * Delegiert an den Guard und haelt das Ergebnis je Request. Ohne Request-Kontext wird direkt
-     * delegiert. Wirft der Guard, propagiert die Exception (nichts wird gecacht).
+     * delegiert. Wirft der Guard, propagiert die Exception (nichts wird gecacht). Der
+     * Kontext-Mandant ist Teil des Schluessels, das Ergebnis fuer den Eigen- und den Fremdpfad kann
+     * sich also nie vermischen.
      */
     private boolean isWriteMemberMemoized(
         final Long taskId, final UUID actorRef, final long taskTenant) {
       final RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
       if (attributes == null) {
-        return membershipGuard.isWriteMember(taskId, actorRef, taskTenant);
+        return evaluateGuard(taskId, actorRef, taskTenant);
       }
       @SuppressWarnings("unchecked")
       Map<CacheKey, Boolean> results =
@@ -153,10 +161,76 @@ public final class TaskLinkSpecifications {
       if (cached != null) {
         return cached;
       }
-      final boolean result = membershipGuard.isWriteMember(taskId, actorRef, taskTenant);
+      final boolean result = evaluateGuard(taskId, actorRef, taskTenant);
       results.put(key, result);
       return result;
     }
+
+    /**
+     * Waehlt den Guard-Pfad (Intake #153, Thema 5): liegt die Aufgabe im Kontext-Mandanten, prueft
+     * {@code isWriteMember} wie bisher; liegt sie in einem anderen Mandanten, prueft {@code
+     * isForeignWriteMember} die fremde laufende Beteiligung der Firma des Kontext-Mandanten. Eine
+     * beendete Beteiligung oder ein eigener Austritt liefert dort {@code false}.
+     */
+    private boolean evaluateGuard(final Long taskId, final UUID actorRef, final long taskTenant) {
+      if (isContextTenant(taskTenant)) {
+        return membershipGuard.isWriteMember(taskId, actorRef, taskTenant);
+      }
+      return membershipGuard.isForeignWriteMember(taskId, taskTenant, actorRef);
+    }
+  }
+
+  /**
+   * Bedingung {@link TaskHateoas.Specs#IS_OWN_WRITE_MEMBER}: wie {@link TaskWriteMembershipSpec},
+   * aber nur fuer Aufgaben des Kontext-Mandanten (Intake #153, Thema 5, Entscheid 8a). Ein fremder
+   * Teilnehmer erfuellt {@link TaskWriteMembershipSpec}, sieht aber keine Marker-Links
+   * (pin/flag/mute): Marker brauchen einen UserState im Mandanten des Akteurs (Folgethema Inbox),
+   * {@code MarkerService.applyMarker} antwortet im Fremdpfad mit 403. Delegiert an die injizierte
+   * {@link TaskWriteMembershipSpec} (gleicher Request-Cache, gleiche Fail-safe-Logik).
+   */
+  @Component
+  public static final class TaskOwnWriteMembershipSpec implements LinkSpecification {
+
+    private final TaskWriteMembershipSpec membershipSpec;
+
+    /** Konstruktor-Injektion der Mitgliedschafts-Spec. */
+    public TaskOwnWriteMembershipSpec(final TaskWriteMembershipSpec membershipSpec) {
+      this.membershipSpec = membershipSpec;
+    }
+
+    @Override
+    public String getName() {
+      return TaskHateoas.Specs.IS_OWN_WRITE_MEMBER;
+    }
+
+    @Override
+    public boolean isSatisfiedBy(
+        final RepresentationModel<?> dto,
+        final Optional<NovaEntity<?>> entityOpt,
+        final PermissionEvaluator evaluator) {
+      return isTaskInContextTenant(entityOpt)
+          && membershipSpec.isSatisfiedBy(dto, entityOpt, evaluator);
+    }
+  }
+
+  /** Aufgabe liegt im Kontext-Mandanten; fail-safe, Fehler ergeben {@code false}. */
+  static boolean isTaskInContextTenant(final Optional<NovaEntity<?>> entityOpt) {
+    try {
+      return entityOpt.orElse(null) instanceof Task task && isContextTenant(task.getTenantId());
+    } catch (final RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Prueft, ob {@code taskTenant} der im {@link TenantContextHolder} gebundene Mandant ist. Ohne
+   * gebundenen Mandanten {@code false} (fail-closed).
+   */
+  static boolean isContextTenant(final long taskTenant) {
+    return TenantContextHolder.getTenant()
+        .map(TenantInfo::id)
+        .map(contextTenant -> contextTenant == taskTenant)
+        .orElse(false);
   }
 
   /**
@@ -221,6 +295,11 @@ public final class TaskLinkSpecifications {
    *
    * <p>Implementiert durch Delegation an {@link TaskWriteAuthoritySpec} und {@link
    * TaskWriteMembershipSpec} (injiziert), damit die Fail-safe-Logik nicht dupliziert wird.
+   *
+   * <p>Fremde Teilnehmer (Intake #153, Thema 5): zusaetzlich muss die Aufgabe im Kontext-Mandanten
+   * liegen. Ein fremder Teilnehmer erfuellt zwar {@link TaskWriteMembershipSpec}, sieht aber nie
+   * die Links zum Aufnehmen von Teilnehmern oder Aendern der Bearbeiter - auch nicht mit
+   * TASK_WRITE.
    */
   @Component
   public static final class TaskWriteAuthorityAndMembershipSpec implements LinkSpecification {
@@ -247,6 +326,7 @@ public final class TaskLinkSpecifications {
         final PermissionEvaluator evaluator) {
       // Beide Teil-Specs sind je fail-safe; die Konjunktion ist es damit auch.
       return authoritySpec.isSatisfiedBy(dto, entityOpt, evaluator)
+          && isTaskInContextTenant(entityOpt)
           && membershipSpec.isSatisfiedBy(dto, entityOpt, evaluator);
     }
   }

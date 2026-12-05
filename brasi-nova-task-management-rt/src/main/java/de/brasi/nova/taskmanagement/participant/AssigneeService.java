@@ -14,6 +14,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
@@ -22,6 +23,7 @@ import de.brasi.nova.taskmanagement.repository.TaskHandoverQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.task.TaskHistoryService;
@@ -30,11 +32,14 @@ import io.keel.framework.api.exception.EntityNotFoundException;
 import io.keel.framework.api.model.EntityState;
 import io.keel.framework.api.security.PermissionEvaluator;
 import io.keel.framework.api.security.permission.PermissionDeniedException;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.security.user.UserAccessor;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -43,6 +48,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -82,6 +89,22 @@ public class AssigneeService {
   /** Meldung der 409, wenn der Ersteller entfernt werden soll (Intake #145). */
   static final String REMOVE_CREATOR_MESSAGE =
       "Der Ersteller kann nicht aus der Aufgabe entfernt werden.";
+
+  /**
+   * Meldung der 403, wenn ein fremder Teilnehmer (Nutzer einer betreuten Firma) Beteiligte
+   * aufnehmen, zuweisen oder entfernen will; das darf nur die Eigentuemerseite (Intake #153, Thema
+   * 5).
+   */
+  static final String OWNER_ONLY_MESSAGE =
+      "Beteiligte aufnehmen, zuweisen oder entfernen darf nur die Firma, der die Aufgabe gehoert.";
+
+  /** Praefix der 400 fuer unbekannte oder nicht zugelassene Teilnehmer (vor der Ref-Liste). */
+  static final String UNKNOWN_PARTICIPANTS_MESSAGE =
+      "Unbekannte oder nicht zugelassene Teilnehmer-Benutzer: ";
+
+  /** Praefix der 400 fuer unbekannte oder nicht zugelassene Assignees (vor der Ref-Liste). */
+  static final String UNKNOWN_ASSIGNEES_MESSAGE =
+      "Unbekannte oder nicht zugelassene Assignee-Benutzer: ";
 
   /** Verlaufstext je neu zugewiesener Person im {@code PUT /assignees} (Intake #180). */
   static final String HISTORY_ASSIGNED = "hat eine Person zugewiesen";
@@ -123,6 +146,9 @@ public class AssigneeService {
   private final TaskHistoryService taskHistoryService;
   private final TaskMembershipGuard membershipGuard;
   private final PermissionEvaluator permissionEvaluator;
+  private final ForeignParticipantPolicy foreignParticipantPolicy;
+  private final ForeignParticipationService foreignParticipationService;
+  private final FirmReadRepository firmReadRepository;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public AssigneeService(
@@ -139,7 +165,10 @@ public class AssigneeService {
       final BaseTaskHandoverTargetRepository handoverTargetRepository,
       final TaskHistoryService taskHistoryService,
       final TaskMembershipGuard membershipGuard,
-      final PermissionEvaluator permissionEvaluator) {
+      final PermissionEvaluator permissionEvaluator,
+      final ForeignParticipantPolicy foreignParticipantPolicy,
+      final ForeignParticipationService foreignParticipationService,
+      final FirmReadRepository firmReadRepository) {
     this.taskRepository = taskRepository;
     this.participantQueryRepository = participantQueryRepository;
     this.userStateQueryRepository = userStateQueryRepository;
@@ -154,6 +183,9 @@ public class AssigneeService {
     this.taskHistoryService = taskHistoryService;
     this.membershipGuard = membershipGuard;
     this.permissionEvaluator = permissionEvaluator;
+    this.foreignParticipantPolicy = foreignParticipantPolicy;
+    this.foreignParticipationService = foreignParticipationService;
+    this.firmReadRepository = firmReadRepository;
   }
 
   /**
@@ -163,8 +195,24 @@ public class AssigneeService {
    * <p>Ablauf:
    *
    * <ol>
-   *   <li>Aufgabe tenant-scoped laden (404-Masking bei fremder/fehlender UUID).
-   *   <li>Aktuelle Assignees laden und mit Ziel-Menge vergleichen.
+   *   <li>Aufgabe tenant-scoped laden ({@link #requireOwnerTask}: 404-Masking bei fremder/fehlender
+   *       UUID, 403 fuer einen fremden Teilnehmer der Aufgabe - nur die Eigentuemerseite weist zu).
+   *   <li>Aktuelle Assignees laden (mandantengleiche und fremde, Intake #153, Thema 5) und je
+   *       (Nutzer-UUID, Firma) mit der Ziel-Menge vergleichen: steht die UUID nicht in {@code
+   *       assignees}, werden ALLE ihre Assignee-Zeilen abgewaehlt (jede Firma). Steht sie dort mit
+   *       einem Eintrag in {@code assigneeFirms}, ist das Ziel genau (UUID, Firma): Zeilen anderer
+   *       Firmen derselben UUID werden abgewaehlt, die Zeile der genannten Firma wird zugewiesen
+   *       (ein Firmenwechsel waehlt also die alte Zeile ab und weist die neue zu, im Verlauf je ein
+   *       Eintrag). Steht sie ohne Eintrag in {@code assigneeFirms} dort, bleiben ihre bestehenden
+   *       Zeilen (auch fremde) unveraendert; hat sie keine, gilt der Mandant der Aufgabe.
+   *   <li>Fremde Assignees (Intake #153, Thema 5): eine neu zuzuweisende Person mit Firmenfeld
+   *       ({@code assigneeFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
+   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
+   *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
+   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder
+   *       abgewaehlt) bekommen Zeile und Verlauf, aber keinen UserState, keine Benachrichtigung
+   *       (ASSIGN/UNASSIGN), keinen Bump und kein Signal; das folgt mit dem Folgethema {@code
+   *       tm-foreign-participants-inbox}. Die Leser der Aufgabe werden weiter gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -212,7 +260,7 @@ public class AssigneeService {
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
+    final Task task = requireOwnerTask(taskExternalId, tenantId, actorRef);
     final Long taskId = task.getId();
 
     // Privilege-Escalation-Schutz: WRITE-Member-Guard GANZ VORNE - direkt nach requireTask (Task-
@@ -225,13 +273,30 @@ public class AssigneeService {
     // Existenz-Leak).
     membershipGuard.requireWriteMember(taskId, actorRef, tenantId);
 
-    // Aktuelle Assignees laden (Snapshot vor Mutationen)
+    // Aktuelle Assignees laden (Snapshot vor Mutationen). Intake #153, Thema 5: mandantengleiche
+    // und fremde Assignees (Nutzer betreuter Firmen); der Abgleich laeuft ueber die Nutzer-UUID.
     final List<TaskParticipant> currentAssignees =
         participantQueryRepository.findActiveAssigneesByTaskId(taskId);
-    final Set<UUID> currentRefs =
-        currentAssignees.stream()
-            .map(TaskParticipant::getParticipantRef)
-            .collect(Collectors.toSet());
+    // Je Nutzer-UUID alle aktiven Assignee-Zeilen mit ihrer Firma: die mandantengleiche Zeile
+    // (Firma = Mandant der Aufgabe) und je fremde Firma eine Zeile (eigene zuerst, dann nach
+    // Firma).
+    final Map<UUID, List<AssigneeStep>> currentRows = new HashMap<>();
+    for (final TaskParticipant own : currentAssignees) {
+      currentRows
+          .computeIfAbsent(own.getParticipantRef(), r -> new ArrayList<>())
+          .add(new AssigneeStep(own.getParticipantRef(), tenantId, false, own));
+    }
+    final List<TaskParticipant> foreignCurrent =
+        new ArrayList<>(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId));
+    foreignCurrent.sort(Comparator.comparing(TaskParticipant::getParticipantTenantId));
+    for (final TaskParticipant foreign : foreignCurrent) {
+      currentRows
+          .computeIfAbsent(foreign.getParticipantRef(), r -> new ArrayList<>())
+          .add(
+              new AssigneeStep(
+                  foreign.getParticipantRef(), foreign.getParticipantTenantId(), false, foreign));
+    }
+    final Set<UUID> currentRefs = currentRows.keySet();
 
     final Set<UUID> desiredRefs = input.assignees();
 
@@ -242,47 +307,91 @@ public class AssigneeService {
             .map(TaskParticipant::getParticipantRef)
             .collect(Collectors.toSet());
 
-    // Neue Assignees: in desired, aber nicht in current. Intake #156: nach UUID sortiert, weil
+    // Neue Assignee-Zeilen (je UUID hoechstens eine). Intake #156: nach UUID sortiert, weil
     // dieselben Teilnehmer-/State-Zeilen auch createComment (Aufnahme erwaehnter Personen),
     // addParticipants und die Uebergabe schreiben und alle Pfade mehrere Zeilen in GLEICHER
     // Reihenfolge sperren muessen; eine HashSet-Reihenfolge liesse zwei ausgetretene Personen, die
     // gleichzeitig erwaehnt und zugewiesen werden, ueberkreuz sperren (Deadlock).
-    final List<UUID> toAdd =
-        desiredRefs.stream().filter(ref -> !currentRefs.contains(ref)).sorted().toList();
-
-    // Abgewaehlte Assignees: in current, aber nicht in desired.
+    //
+    // Intake #153, Thema 5: der Abgleich laeuft je (UUID, Firma). Zielfirma einer UUID mit Eintrag
+    // in assigneeFirms ist die genannte Firma (eine Firma ausser dem Mandanten der Aufgabe ist
+    // fremd, die Aufloesung steht in foreignAdd); ohne Eintrag bleiben bestehende Zeilen der UUID
+    // unveraendert (auch fremde), nur eine UUID ohne jede Zeile wird im Mandanten der Aufgabe neu
+    // zugewiesen.
+    final List<UUID> firmRefs =
+        desiredRefs.stream().filter(input.assigneeFirms()::containsKey).sorted().toList();
+    final ForeignTargets foreignAdd =
+        resolveForeignTargets(firmRefs, input.assigneeFirms(), tenantId);
+    final Map<UUID, Long> addFirms = new HashMap<>();
+    // Abgewaehlte Assignee-Zeilen: UUID nicht in desired (alle ihre Zeilen) oder Zeile einer
+    // anderen Firma als der Zielfirma.
     // BE-7 (A3): Creator-Schutz ist nun MITGLIEDSCHAFTS-Schutz (nicht mehr "Creator nie aus
     // toRemove"): ein ausgelassener Creator wird DE-ASSIGNT (ASSIGNEE_FLAG=false), behaelt aber
     // CREATOR_FLAG + PARTICIPANT_FLAG + aktiven UserState + EXIT_KIND=null (KEIN Austritt). Ein
     // ausgelassener Nicht-Creator wird mit EXIT_KIND=UNSUBSCRIBED ausgetreten und verliert
     // ASSIGNEE_FLAG (Intake #164, wie beim Entfernen).
-    // Ebenfalls nach UUID sortiert (siehe toAdd).
-    final List<UUID> toRemove =
-        currentRefs.stream().filter(ref -> !desiredRefs.contains(ref)).sorted().toList();
+    final List<AssigneeStep> toRemove = new ArrayList<>();
+    final Set<UUID> allRefs = new TreeSet<>(desiredRefs);
+    allRefs.addAll(currentRefs);
+    for (final UUID ref : allRefs) {
+      final List<AssigneeStep> rows = currentRows.getOrDefault(ref, List.of());
+      if (!desiredRefs.contains(ref)) {
+        toRemove.addAll(rows);
+      } else if (input.assigneeFirms().containsKey(ref)) {
+        final long targetFirm = foreignAdd.firms().getOrDefault(ref, tenantId);
+        rows.stream().filter(row -> row.firm() != targetFirm).forEach(toRemove::add);
+        if (rows.stream().noneMatch(row -> row.firm() == targetFirm)) {
+          addFirms.put(ref, targetFirm);
+        }
+      } else if (rows.isEmpty()) {
+        addFirms.put(ref, tenantId);
+      }
+    }
+    // Neue Zeilen nach UUID sortiert (siehe oben, Intake #156).
+    final List<UUID> toAdd = addFirms.keySet().stream().sorted().toList();
 
     // Intake #180: Namen-Snapshot fuer den Verlauf der neu zuzuweisenden und der abgewaehlten
     // Personen in EINER Abfrage des Benutzerstamms, vor der ersten Schreibung (Sperrfolge). Ein
     // No-Op-PUT liest nichts. Nicht (mehr) aktive Personen fehlen in der Antwort; fuer abgewaehlte
     // steht dann die UUID im Verlauf.
-    final Map<UUID, String> historyNames;
-    if (toAdd.isEmpty() && toRemove.isEmpty()) {
-      historyNames = Map.of();
-    } else {
-      final Set<UUID> nameRefs = new LinkedHashSet<>(toAdd);
-      nameRefs.addAll(toRemove);
-      historyNames = resolveDisplayNames(nameRefs);
-    }
+    //
+    // Intake #153, Thema 5: neu zuzuweisende Personen mit Firmenfeld einer anderen Firma
+    // sind fremde Assignees; ihre Firma muss bekannt und per Aufnahme-Regel zugelassen sein,
+    // ihr Name kommt aus dem Benutzerstamm IHRER Firma. Abgewaehlte fremde Assignees bekommen
+    // ihren Namen ebenso aus ihrer Firma.
+    final Set<UUID> ownNameRefs = new LinkedHashSet<>();
+    toAdd.stream().filter(ref -> !foreignAdd.firms().containsKey(ref)).forEach(ownNameRefs::add);
+    toRemove.stream()
+        .filter(step -> step.firm() == tenantId)
+        .map(AssigneeStep::ref)
+        .forEach(ownNameRefs::add);
+    final Map<UUID, String> ownNames =
+        ownNameRefs.isEmpty() ? Map.of() : resolveDisplayNames(ownNameRefs);
+    final Map<UUID, String> historyNames = new HashMap<>(ownNames);
+    historyNames.putAll(foreignAdd.names());
+    historyNames.putAll(
+        resolveForeignRowNames(
+            toRemove.stream()
+                .filter(step -> step.firm() != tenantId)
+                .map(AssigneeStep::row)
+                .toList()));
 
     // Final-Review P1-2: neu zuzuweisende UUIDs muessen aktive Benutzer DES Mandanten sein.
     // Sonst entstuenden orphan-/cross-tenant-Participant/UserState/Notification. Unbekannt/fremd/
     // inaktiv -> 400 (EntityValidationException), bevor irgendetwas angelegt wird. Die aktiven
-    // Benutzer sind genau die Schluessel des Namen-Snapshots (dieselbe Abfrage).
+    // Benutzer sind genau die Schluessel des Namen-Snapshots (dieselbe Abfrage). Fremde Assignees
+    // (Intake #153, Thema 5): aktive Benutzer ihrer zugelassenen Firma.
     if (!toAdd.isEmpty()) {
       final Set<UUID> unknown =
-          toAdd.stream().filter(ref -> !historyNames.containsKey(ref)).collect(Collectors.toSet());
+          toAdd.stream()
+              .filter(
+                  ref ->
+                      foreignAdd.firms().containsKey(ref)
+                          ? !foreignAdd.names().containsKey(ref)
+                          : !ownNames.containsKey(ref))
+              .collect(Collectors.toSet());
       if (!unknown.isEmpty()) {
-        throw new EntityValidationException(
-            "Unbekannte oder nicht zugelassene Assignee-Benutzer: " + unknown);
+        throw new EntityValidationException(UNKNOWN_ASSIGNEES_MESSAGE + unknown);
       }
     }
 
@@ -301,29 +410,40 @@ public class AssigneeService {
     final Map<UUID, Optional<TaskParticipant>> addRows = new HashMap<>();
     final Map<UUID, List<TaskUserState>> statesByRef = new HashMap<>();
     for (final UUID assigneeRef : toAdd) {
+      // Intake #153, Thema 5: fremde Assignees ueber den Unique-Key ihrer Firma, ohne UserState
+      // (keine Inbox in der fremden Firma, Folgethema tm-foreign-participants-inbox).
+      final Long foreignFirm = foreignAdd.firms().get(assigneeRef);
       addRows.put(
           assigneeRef,
           findPersonRowByUniqueKey(
               taskId,
               assigneeRef,
               tenantId,
+              foreignFirm == null ? tenantId : foreignFirm,
               "Die Person kann nicht als Assignee gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten."));
-      statesByRef.put(
-          assigneeRef, userStateQueryRepository.findByTaskIdAndUserRef(taskId, assigneeRef));
+      if (foreignFirm == null) {
+        statesByRef.put(
+            assigneeRef, userStateQueryRepository.findByTaskIdAndUserRef(taskId, assigneeRef));
+      }
     }
-    // Abgewaehlte Personen: Teilnehmerzeile und (bei Nicht-Erstellern, die austreten) State.
-    final Map<UUID, TaskParticipant> removeRows = new HashMap<>();
-    for (final UUID removedRef : toRemove) {
+    // Abgewaehlte Zeilen: Teilnehmerzeile und (bei Nicht-Erstellern, die austreten) State.
+    // Abgewaehlte fremde Assignees (Intake #153, Thema 5): Zeile aus der Fremdliste, kein State.
+    final List<AssigneeStep> removeSteps = new ArrayList<>();
+    for (final AssigneeStep step : toRemove) {
+      if (step.firm() != tenantId) {
+        removeSteps.add(step);
+        continue;
+      }
       final List<TaskParticipant> existing =
-          participantQueryRepository.findByTaskIdAndParticipantRef(taskId, removedRef);
+          participantQueryRepository.findByTaskIdAndParticipantRef(taskId, step.ref());
       if (existing.isEmpty()) {
         continue;
       }
-      removeRows.put(removedRef, existing.get(0));
-      if (!creatorRefs.contains(removedRef)) {
+      removeSteps.add(new AssigneeStep(step.ref(), step.firm(), false, existing.get(0)));
+      if (!creatorRefs.contains(step.ref())) {
         statesByRef.put(
-            removedRef, userStateQueryRepository.findByTaskIdAndUserRef(taskId, removedRef));
+            step.ref(), userStateQueryRepository.findByTaskIdAndUserRef(taskId, step.ref()));
       }
     }
     // Leser fuer Bump und Signal (Intake #166): alle aktiven Leser und alle ausgetretenen
@@ -331,13 +451,16 @@ public class AssigneeService {
     // Zuweisung oder Abwahl die Treffer jedes Lesers aendern koennen. Ein No-Op-PUT (keine neue,
     // keine abzuwaehlende Zeile) liest sie nicht.
     final Set<UUID> readers =
-        toAdd.isEmpty() && removeRows.isEmpty() ? Set.of() : collectTaskReaders(taskId);
+        toAdd.isEmpty() && removeSteps.isEmpty() ? Set.of() : collectTaskReaders(taskId);
 
     // Test-Seam (Intake #167): nach den Vorab-Reads, vor der ersten Mitgliedschafts-Schreibung.
     // Produktiv No-Op.
     onBeforeMembershipWritesForTest(taskId);
 
-    final List<UUID> affectedRefs = new ArrayList<>();
+    final List<AssigneeStep> affectedSteps = new ArrayList<>();
+    // Intake #153, Thema 5: fremde Assignee-Zeilen (hinzukommend oder abgewaehlt, Firma != Mandant
+    // der Aufgabe) bekommen Zeile und Verlauf, aber keinen UserState, keine Benachrichtigung,
+    // keinen Bump und kein Signal.
 
     // Codex-Review Runde 2 (#167): ALLE Personen-Schreibungen (Hinzukommende, Abgewaehlte,
     // De-Assign des Erstellers) laufen in EINER nach UUID sortierten Folge. Vorher schrieb der PUT
@@ -345,12 +468,16 @@ public class AssigneeService {
     // Akteur) oder ein zweiter PUT mit gekreuzten Personen sperrte dieselben Zeilen in anderer
     // Reihenfolge (Deadlock 1205, MembershipConcurrencyIT PUT_HANDOVER). Je Person bleibt die
     // Logik gleich: Teilnehmerzeile, State, Benachrichtigung.
-    final Set<UUID> toAddSet = new HashSet<>(toAdd);
-    final List<UUID> writeOrder = new ArrayList<>(toAdd);
-    writeOrder.addAll(toRemove);
-    writeOrder.sort(UUID::compareTo);
-    for (final UUID personRef : writeOrder) {
-      if (toAddSet.contains(personRef)) {
+    // Je UUID zuerst die abgewaehlten, dann die neue Zeile (Firmenwechsel), danach nach Firma.
+    final List<AssigneeStep> writeOrder = new ArrayList<>(removeSteps);
+    toAdd.forEach(ref -> writeOrder.add(new AssigneeStep(ref, addFirms.get(ref), true, null)));
+    writeOrder.sort(
+        Comparator.comparing(AssigneeStep::ref)
+            .thenComparing(AssigneeStep::add)
+            .thenComparingLong(AssigneeStep::firm));
+    for (final AssigneeStep step : writeOrder) {
+      final UUID personRef = step.ref();
+      if (step.add()) {
         // Neue Assignees anlegen
         final UUID assigneeRef = personRef;
         // Test-Seam: Synchronisation der Nebenlaeufigkeits-ITs VOR der ersten Schreibung je Person
@@ -370,7 +497,9 @@ public class AssigneeService {
               taskExternalId);
         } else {
           // Neuen Participant-Eintrag anlegen
-          participantQueryRepository.save(newPersonRow(taskId, assigneeRef, tenantId, true));
+          final Long foreignFirm = foreignAdd.firms().get(assigneeRef);
+          final long firm = foreignFirm == null ? tenantId : foreignFirm;
+          participantQueryRepository.save(newPersonRow(taskId, assigneeRef, tenantId, firm, true));
           log.debug(
               "AssigneeService.updateAssignees: Neuer Assignee-Participant {} fuer Task {} angelegt.",
               assigneeRef,
@@ -382,21 +511,24 @@ public class AssigneeService {
         // zurueckgesetzt wird. Damit erscheint der erneut zugewiesene Benutzer wieder in
         // findActivePage. Eine NEUE Zuweisung hebt zudem den Mute dieser Aufgabe auf (Folge von
         // #158); diese Schleife laeuft nur ueber toAdd, unveraenderte Assignees bleiben stumm. Der
-        // State ist vorab gelesen (Intake #167).
-        userStateService.reactivateAsAssignee(
-            taskId, assigneeRef, tenantId, statesByRef.get(assigneeRef));
+        // State ist vorab gelesen (Intake #167). Fremde Assignees (Intake #153, Thema 5): kein
+        // UserState und keine ASSIGN-Benachrichtigung (Folgethema tm-foreign-participants-inbox).
+        if (step.firm() == tenantId) {
+          userStateService.reactivateAsAssignee(
+              taskId, assigneeRef, tenantId, statesByRef.get(assigneeRef));
 
-        // ASSIGN-Notification emittieren
-        notificationService.emit(
-            assigneeRef,
-            taskId,
-            NotificationTypeCodes.ASSIGN,
-            NotificationSeverityCodes.INFO,
-            "Du wurdest der Aufgabe zugewiesen.",
-            task.getTitle(),
-            actorRef);
+          // ASSIGN-Notification emittieren
+          notificationService.emit(
+              assigneeRef,
+              taskId,
+              NotificationTypeCodes.ASSIGN,
+              NotificationSeverityCodes.INFO,
+              "Du wurdest der Aufgabe zugewiesen.",
+              task.getTitle(),
+              actorRef);
+        }
 
-        affectedRefs.add(assigneeRef);
+        affectedSteps.add(step);
         // Finding 2 / Option B: Zuweisung reaktiviert destruktiv die Membership-Felder dieses Refs
         // (UNSUBSCRIBED_AT/EXIT_KIND -> null) -> Generation muss atomar in dieser Tx gebumpt
         // werden,
@@ -416,11 +548,8 @@ public class AssigneeService {
       } else {
         // Abgewaehlte Assignees abhandeln (A3: Creator = reiner Mitgliedschafts-Schutz).
         final UUID removedRef = personRef;
-        final TaskParticipant p = removeRows.get(removedRef);
-        if (p == null) {
-          continue;
-        }
-        final boolean isCreator = creatorRefs.contains(removedRef);
+        final TaskParticipant p = step.row();
+        final boolean isCreator = step.firm() == tenantId && creatorRefs.contains(removedRef);
 
         if (isCreator) {
           // Creator: NUR de-assignen (ASSIGNEE_FLAG=false). CREATOR_FLAG + PARTICIPANT_FLAG +
@@ -440,9 +569,12 @@ public class AssigneeService {
           // im UserState; gemeinsamer Kern mit removeParticipant (Intake #145), State vorab
           // gelesen. Intake #164: ASSIGNEE_FLAG wird wie beim Entfernen zurueckgesetzt, derselbe
           // einzelne save wie bisher (keine zusaetzliche Schreibung, Sperrfolge unveraendert).
+          // Fremde Assignees (Intake #153, Thema 5): nur die Zeile, kein UserState.
           p.setAssigneeFlag(false);
           saveUnsubscribedParticipant(p);
-          unsubscribeState(statesByRef.get(removedRef));
+          if (step.firm() == tenantId) {
+            unsubscribeState(statesByRef.get(removedRef));
+          }
           log.info(
               "AssigneeService.updateAssignees: Assignee {} aus Aufgabe {} (id={}) abgewaehlt"
                   + " (EXIT_KIND=UNSUBSCRIBED) von Akteur {} in Mandant {}.",
@@ -453,7 +585,7 @@ public class AssigneeService {
               tenantId);
         }
 
-        affectedRefs.add(removedRef);
+        affectedSteps.add(step);
         // Finding 2 / Option B: die Abwahl ueberschreibt destruktiv Membership-Felder dieses Refs
         // (ASSIGNEE_FLAG bzw. EXIT_KIND/EXIT_AT/UNSUBSCRIBED_AT) -> Generation muss atomar gebumpt
         // werden. Ref in affectedRefs gesammelt; der (sortierte) Bump erfolgt gebuendelt NACH dem
@@ -471,8 +603,9 @@ public class AssigneeService {
     // Namen-Snapshot von oben), in derselben UUID-Folge wie die Schreibungen und vor dem
     // TASK-save. Neu zugewiesen: HISTORY_ASSIGNED; Zuweisung entfallen (Austritt oder De-Assign
     // des Erstellers): HISTORY_UNASSIGNED. Keine Lesung mehr nach der ersten Schreibung.
-    for (final UUID ref : affectedRefs) {
-      final boolean assigned = toAddSet.contains(ref);
+    for (final AssigneeStep step : affectedSteps) {
+      final UUID ref = step.ref();
+      final boolean assigned = step.add();
       taskHistoryService.record(
           taskId,
           tenantId,
@@ -484,7 +617,8 @@ public class AssigneeService {
       // (onAfterMembershipWritesForTest) und vor dem TASK-save: jede Benachrichtigung vergibt eine
       // KSF-Sequenz (TaskNotification, optimistische Sperre); vor Sync 2 kollidierte in #180 die
       // Sequenz des Verlaufs bei verzahnten Aufrufen. Keine Lesung, der Titel liegt schon vor.
-      if (!assigned && !ref.equals(actorRef)) {
+      // Fremde Assignees bekommen kein UNASSIGN (Intake #153, Thema 5).
+      if (!assigned && !ref.equals(actorRef) && step.firm() == tenantId) {
         notificationService.emit(
             ref,
             taskId,
@@ -507,7 +641,7 @@ public class AssigneeService {
     // Das ist eine bewusste fachliche Entscheidung zu Intake #166, einheitlich mit Austritt,
     // Aendern und Entfernen. Mehrlast: je Aenderung ein Inbox-Neuladen fuer jeden Leser der
     // Aufgabe, auch bei offenen Aufgaben.
-    if (!affectedRefs.isEmpty()) {
+    if (!affectedSteps.isEmpty()) {
       // Whole-Branch-Re-Gate P2 #3: Nebenlaeufige PUT-Set-Ersetzungen serialisieren. Zwei parallele
       // Ersetzungen ab demselben Ist-Stand ({creator} -> {creator,A} bzw. {creator,B}) koennten
       // sonst
@@ -524,8 +658,13 @@ public class AssigneeService {
       // (oben). Eine Lesung unter dem TASK-Lock wartete auf eine uncommittete State-Zeile, die
       // createComment beim Aufnehmen einer erwaehnten Person schreibt (Deadlock), eine Lesung nach
       // den eigenen Schreibungen auf die eines parallelen PUT, Austritts oder Hinzufuegens.
+      // Fremde Assignees haben keine Inbox im Mandanten der Aufgabe: kein Bump, kein Signal fuer
+      // sie; die Leser der Aufgabe werden weiter gebumpt (Intake #153, Thema 5).
       final Set<UUID> readersAndChanged = new HashSet<>(readers);
-      readersAndChanged.addAll(affectedRefs);
+      affectedSteps.stream()
+          .filter(step -> step.firm() == tenantId)
+          .map(AssigneeStep::ref)
+          .forEach(readersAndChanged::add);
 
       taskRepository.save(task);
 
@@ -545,8 +684,10 @@ public class AssigneeService {
    * <p>Ablauf (Reihenfolge ist Vertrag):
    *
    * <ol>
-   *   <li>Aufgabe tenant-scoped laden, dann WRITE-Member-Guard des Akteurs: fremd, unbekannt oder
-   *       kein aktives Mitglied ergibt die neutrale 404, vor jeder weiteren Pruefung.
+   *   <li>Aufgabe tenant-scoped laden ({@link #requireOwnerTask}), dann WRITE-Member-Guard des
+   *       Akteurs: fremd, unbekannt oder kein aktives Mitglied ergibt die neutrale 404, vor jeder
+   *       weiteren Pruefung. Ist der Akteur nur fremder Teilnehmer der Aufgabe eines anderen
+   *       Mandanten, folgt 403 (nur die Eigentuemerseite entfernt, Intake #153, Thema 5).
    *   <li>Sich selbst entfernen ist 400 mit Hinweis auf {@code POST /api/v1/tasks/{id}/exit}; der
    *       eigene Austritt hat dort seine eigenen Regeln (Ersteller, Uebergabe).
    *   <li>Rechtegrenze: entfernen duerfen nur der Ersteller und aktive Assignees der Aufgabe. Ein
@@ -557,6 +698,12 @@ public class AssigneeService {
    *       (unbekannte Person, nie beteiligt, deaktivierte Zeile) oder schon ausgetreten ergibt
    *       idempotent 204 ohne Aenderung, ohne Benachrichtigung und ohne Signal. Der Ersteller ist
    *       dauerhaftes Mitglied und nicht entfernbar (409).
+   *   <li>Fremder Pfad (Intake #153, Thema 5): hat die Person keine mandantengleiche Zeile, aber
+   *       fremde PERSON-Zeilen (Nutzer einer betreuten Firma), entfernt {@link
+   *       #removeForeignParticipant} diese Zeilen: Zuweisung weg, Austritt UNSUBSCRIBED,
+   *       Verlaufseintrag mit dem Namen aus ihrer Firma, aber ohne UserState, ohne
+   *       REMOVED-Benachrichtigung und ohne Bump oder Signal fuer die Person (keine Inbox in der
+   *       fremden Firma). Die folgenden Schritte gelten dann nicht.
    *   <li>Restliche Reads, alle VOR der ersten Schreibung (Review #145 Runde 2): State-Zeile der
    *       entfernten Person, Namen-Snapshot fuer die Historie und die Leser fuer Bump und Signal
    *       ({@link #collectRemovalReaders}: die entfernte Person, alle aktiven Leser und alle
@@ -584,7 +731,8 @@ public class AssigneeService {
    * @throws EntityNotFoundException Aufgabe unbekannt, fremd, deaktiviert oder Akteur kein aktives
    *     WRITE-Mitglied (404, neutral)
    * @throws EntityValidationException der Akteur will sich selbst entfernen (400)
-   * @throws PermissionDeniedException der Akteur ist weder Ersteller noch aktiver Assignee (403)
+   * @throws PermissionDeniedException der Akteur ist weder Ersteller noch aktiver Assignee, oder er
+   *     ist nur fremder Teilnehmer der Aufgabe (403)
    * @throws BusinessRuleException Ziel ist der Ersteller, nebenlaeufiger Versionskonflikt oder
    *     Sequenzkonflikt beim Anlegen von Historieneintrag oder Benachrichtigung (409)
    */
@@ -594,7 +742,7 @@ public class AssigneeService {
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
+    final Task task = requireOwnerTask(taskExternalId, tenantId, actorRef);
     final Long taskId = task.getId();
 
     // Guard GANZ VORNE (vor Selbst-, Rechte- und Zielpruefung): kein Existenz-Leck ueber
@@ -621,6 +769,14 @@ public class AssigneeService {
     final List<TaskParticipant> rows =
         participantQueryRepository.findByTaskIdAndParticipantRef(taskId, participantRef);
     if (rows.isEmpty()) {
+      // Intake #153, Thema 5: ohne mandantengleiche Zeile ggf. fremder Teilnehmer.
+      final List<TaskParticipant> foreignRows =
+          participantQueryRepository.findForeignByTaskIdAndParticipantRef(taskId, participantRef);
+      if (!foreignRows.isEmpty()) {
+        removeForeignParticipant(
+            task, taskExternalId, participantRef, actorRef, tenantId, foreignRows);
+        return;
+      }
       log.debug(
           "AssigneeService.removeParticipant: Person {} ist kein Teilnehmer der Aufgabe {}"
               + " - idempotent ohne Aenderung.",
@@ -699,6 +855,83 @@ public class AssigneeService {
         taskExternalId,
         taskId,
         wasAssignee,
+        actorRef,
+        tenantId);
+  }
+
+  /**
+   * Entfernt einen fremden Teilnehmer (Nutzer einer betreuten Firma, Intake #153, Thema 5) aus
+   * einer Aufgabe; Teil von {@link #removeParticipant}, wenn die Person keine mandantengleiche
+   * Zeile hat.
+   *
+   * <p>Wirkung wie bei einer mandantengleichen Person: jede nicht ausgetretene fremde Zeile
+   * verliert die Zuweisung ({@code ASSIGNEE_FLAG=false}) und tritt mit {@code
+   * EXIT_KIND=UNSUBSCRIBED} aus ({@link #saveUnsubscribedParticipant}), dazu ein Verlaufseintrag
+   * mit dem Namen aus dem Benutzerstamm der Firma. Ohne UserState, ohne REMOVED-Benachrichtigung,
+   * ohne Bump und Signal fuer die Person (keine Inbox in der fremden Firma, Folgethema {@code
+   * tm-foreign-participants-inbox}); die Leser der Aufgabe werden weiter gebumpt. Sind alle Zeilen
+   * schon ausgetreten: idempotent ohne Aenderung. Alle Reads stehen vor der ersten Schreibung.
+   *
+   * @param task die Aufgabe (Eigentuemerseite, schon geprueft)
+   * @param taskExternalId externe UUID der Aufgabe
+   * @param participantRef UUID der zu entfernenden Person
+   * @param actorRef UUID des Akteurs
+   * @param tenantId Mandant der Aufgabe
+   * @param foreignRows die aktiven fremden PERSON-Zeilen der Person (nicht leer)
+   * @throws BusinessRuleException eine Zeile traegt das Ersteller-Flag (409) oder nebenlaeufiger
+   *     Versionskonflikt
+   */
+  private void removeForeignParticipant(
+      final Task task,
+      final UUID taskExternalId,
+      final UUID participantRef,
+      final UUID actorRef,
+      final long tenantId,
+      final List<TaskParticipant> foreignRows) {
+    final Long taskId = task.getId();
+    if (foreignRows.stream().anyMatch(TaskParticipant::isCreatorFlag)) {
+      throw new BusinessRuleException(REMOVE_CREATOR_MESSAGE);
+    }
+    final List<TaskParticipant> targets =
+        foreignRows.stream().filter(p -> p.getExitKind() == null).toList();
+    if (targets.isEmpty()) {
+      log.debug(
+          "AssigneeService.removeParticipant: fremder Teilnehmer {} ist aus der Aufgabe {} bereits"
+              + " ausgetreten - idempotent ohne Aenderung.",
+          participantRef,
+          taskExternalId);
+      return;
+    }
+
+    // Reads vor der ersten Schreibung (Review #145 Runde 2): Name aus der Firma, Leser der Aufgabe.
+    final Map<UUID, String> names = resolveForeignRowNames(List.of(targets.get(0)));
+    final Set<UUID> readers = collectTaskReaders(taskId);
+
+    onBeforeRemoveMutationForTest(taskId, participantRef);
+
+    for (final TaskParticipant target : targets) {
+      target.setAssigneeFlag(false);
+      saveUnsubscribedParticipant(target);
+    }
+    taskHistoryService.record(
+        taskId,
+        tenantId,
+        actorRef,
+        "hat einen Beteiligten entfernt",
+        historyDetail(participantRef, names));
+
+    taskRepository.save(task);
+
+    inboxGenerationService.bumpSorted(tenantId, readers);
+    inboxSignalService.invalidate(tenantId, readers);
+
+    log.info(
+        "AssigneeService.removeParticipant: fremder Teilnehmer {} aus Aufgabe {} (id={}) entfernt"
+            + " (EXIT_KIND=UNSUBSCRIBED, {} Zeile(n)) von Akteur {} in Mandant {}.",
+        participantRef,
+        taskExternalId,
+        taskId,
+        targets.size(),
         actorRef,
         tenantId);
   }
@@ -826,10 +1059,19 @@ public class AssigneeService {
    * <p>Ablauf:
    *
    * <ol>
-   *   <li>Aufgabe tenant-scoped laden (404-Masking bei fremder/fehlender UUID).
+   *   <li>Aufgabe tenant-scoped laden ({@link #requireOwnerTask}: 404-Masking bei fremder/fehlender
+   *       UUID, 403 fuer einen fremden Teilnehmer der Aufgabe - nur die Eigentuemerseite nimmt
+   *       auf).
    *   <li>Eingabe deduplizieren; leere Menge -> No-Op (keine DB-Mutation, kein Signal).
    *   <li>All-or-Nothing: alle verbleibenden Refs muessen aktive Benutzer DES Mandanten sein
    *       ({@code findActiveByUuids}) - sonst 400 VOR jeder Mutation.
+   *   <li>Fremde Teilnehmer (Intake #153, Thema 5): eine Person mit Firmenfeld ({@code
+   *       participantFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
+   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
+   *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
+   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma; sie bekommt keinen UserState, keine
+   *       PARTICIPANT-Benachrichtigung und keinen Bump oder Signal (keine Inbox in der fremden
+   *       Firma, Folgethema {@code tm-foreign-participants-inbox}).
    *   <li>Je Ref ({@link #admitParticipants}, gemeinsamer Kern mit dem Kommentar, Intake #156):
    *       Unique-Key-exakter Lookup (findet auch DEACTIVE-Zeilen): aktive Zeile -> SKIP
    *       (idempotent); ausgetretene oder inaktive (DEACTIVE) PERSON-Zeile -> als REINER Teilnehmer
@@ -861,9 +1103,11 @@ public class AssigneeService {
    * </ol>
    *
    * @param taskExternalId externe UUID der Aufgabe
-   * @param input hinzuzufuegende Teilnehmer-UUIDs
+   * @param input hinzuzufuegende Teilnehmer-UUIDs, optional mit Firmenfeld je Person
    * @throws EntityNotFoundException wenn Aufgabe nicht gefunden oder fremdem Mandant zugehoerig
-   * @throws EntityValidationException wenn ein Ref kein aktiver Benutzer des Mandanten ist
+   * @throws PermissionDeniedException der Akteur ist nur fremder Teilnehmer der Aufgabe (403)
+   * @throws EntityValidationException wenn ein Ref kein aktiver Benutzer des Mandanten ist, die
+   *     Firma unbekannt oder nicht zugelassen ist oder die Person kein aktiver Benutzer ihrer Firma
    * @throws BusinessRuleException (409) nebenlaeufiger Versionskonflikt der Aufgabe, TEAM-Zeile
    *     oder fremdes Basis-TENANT_ID einer vorhandenen Zeile; die Transaktion rollt vollstaendig
    *     zurueck
@@ -874,7 +1118,7 @@ public class AssigneeService {
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
+    final Task task = requireOwnerTask(taskExternalId, tenantId, actorRef);
     final Long taskId = task.getId();
 
     // Privilege-Escalation-Schutz: WRITE-Member-Guard GANZ VORNE - direkt nach requireTask (Task-
@@ -897,15 +1141,28 @@ public class AssigneeService {
 
     // D3 All-or-Nothing: alle Refs muessen aktive Benutzer DES Mandanten sein - sonst 400, bevor
     // irgendetwas angelegt wird (keine orphan-/cross-tenant-Teilnehmer/-UserStates).
+    // Intake #153, Thema 5: Personen mit Firmenfeld einer anderen Firma sind fremde Teilnehmer;
+    // ihre Firma muss bekannt und per Aufnahme-Regel zugelassen sein, sie selbst aktive Benutzer
+    // dieser Firma (Abfrage unter deren Mandant, Namen fuer den Verlauf daraus).
+    final ForeignTargets foreign = resolveForeignTargets(refs, input.participantFirms(), tenantId);
+    final List<UUID> ownRefs =
+        refs.stream().filter(ref -> !foreign.firms().containsKey(ref)).toList();
     final Set<UUID> activeUserRefs =
-        userReadRepository.findActiveByUuids(refs).stream()
-            .map(User::getUuid)
-            .collect(Collectors.toSet());
+        ownRefs.isEmpty()
+            ? Set.of()
+            : userReadRepository.findActiveByUuids(ownRefs).stream()
+                .map(User::getUuid)
+                .collect(Collectors.toSet());
     final Set<UUID> unknown =
-        refs.stream().filter(ref -> !activeUserRefs.contains(ref)).collect(Collectors.toSet());
+        refs.stream()
+            .filter(
+                ref ->
+                    foreign.firms().containsKey(ref)
+                        ? !foreign.names().containsKey(ref)
+                        : !activeUserRefs.contains(ref))
+            .collect(Collectors.toSet());
     if (!unknown.isEmpty()) {
-      throw new EntityValidationException(
-          "Unbekannte oder nicht zugelassene Teilnehmer-Benutzer: " + unknown);
+      throw new EntityValidationException(UNKNOWN_PARTICIPANTS_MESSAGE + unknown);
     }
 
     // Intake #166/#167: Leser fuer Bump und Signal (aktive Leser und ausgetretene Archivleser) VOR
@@ -922,7 +1179,7 @@ public class AssigneeService {
     // Test-Seams (Intake #167) davor und danach: vor der ersten Mitgliedschafts-Schreibung und nach
     // der letzten, vor Verlauf, Benachrichtigung, TASK-save und Bump. Produktiv No-Op.
     onBeforeMembershipWritesForTest(taskId);
-    final Admission admission = admitParticipants(taskId, tenantId, refs);
+    final Admission admission = admitParticipants(taskId, tenantId, refs, foreign);
     onAfterMembershipWritesForTest(taskId);
     final List<UUID> affectedRefs = admission.admittedRefs();
 
@@ -954,8 +1211,10 @@ public class AssigneeService {
     // NotificationMuteFilter und damit keine zusaetzliche Lesung. Reihenfolge wie
     // removeParticipant: Mitgliedschafts-Writes, Benachrichtigung, TASK-save, Bump, Signal. Der
     // Push folgt erst nach Commit (NotificationService#emit).
+    // Fremde Teilnehmer bekommen keine Benachrichtigung (Intake #153, Thema 5; Folgethema
+    // tm-foreign-participants-inbox).
     for (final UUID ref : affectedRefs) {
-      if (ref.equals(actorRef)) {
+      if (ref.equals(actorRef) || foreign.firms().containsKey(ref)) {
         continue;
       }
       notificationService.emit(
@@ -980,8 +1239,12 @@ public class AssigneeService {
     // (Codex #6: einheitliche Save-dann-Bump-Ordnung). Das ist eine bewusste fachliche
     // Entscheidung zu Intake #166, einheitlich mit Austritt, Aendern und Entfernen. Mehrlast: je
     // Aenderung ein Inbox-Neuladen fuer jeden Leser der Aufgabe, auch bei offenen Aufgaben.
+    // Fremde Teilnehmer haben keine Inbox im Mandanten der Aufgabe: kein Bump, kein Signal fuer
+    // sie; die Leser der Aufgabe werden weiter gebumpt (Intake #153, Thema 5).
     final Set<UUID> readersAndChanged = new HashSet<>(readers);
-    readersAndChanged.addAll(affectedRefs);
+    affectedRefs.stream()
+        .filter(ref -> !foreign.firms().containsKey(ref))
+        .forEach(readersAndChanged::add);
     inboxGenerationService.bumpSorted(tenantId, readersAndChanged);
     inboxSignalService.invalidate(tenantId, readersAndChanged);
   }
@@ -1012,7 +1275,7 @@ public class AssigneeService {
     // Der Akteur kommt aus dem Security-Kontext (keine DB-Lesung); vorab gelesen, damit ein
     // fehlender Akteur vor jeder Schreibung scheitert.
     final UUID actorRef = CurrentActor.require(userAccessor).user().id();
-    final Admission admission = admitParticipants(taskId, tenantId, refs);
+    final Admission admission = admitParticipants(taskId, tenantId, refs, ForeignTargets.NONE);
     // Intake #180: je aufgenommener Person ein Verlaufseintrag, in UUID-Reihenfolge nach allen
     // Personen-Schreibungen des Kerns. Keine Lesung mehr.
     for (final UUID ref : admission.admittedRefs()) {
@@ -1035,6 +1298,33 @@ public class AssigneeService {
    *     Schreibung gelesen; leer, wenn es keine Kandidaten gab
    */
   private record Admission(List<UUID> admittedRefs, Map<UUID, String> names) {}
+
+  /**
+   * Fremde Ziele einer Aufnahme oder Zuweisung (Intake #153, Thema 5): Personen, deren Firmenfeld
+   * eine andere Firma als den Mandanten der Aufgabe nennt.
+   *
+   * @param firms interne Firmen-ID je fremder Person (auch nicht zugelassene oder unbekannte
+   *     Personen dieser Firma)
+   * @param names Anzeigename je zugelassener, aktiver Person aus dem Benutzerstamm ihrer Firma; wer
+   *     in {@code firms} steht und hier fehlt, ist unbekannt oder nicht zugelassen (400)
+   */
+  private record ForeignTargets(Map<UUID, Long> firms, Map<UUID, String> names) {
+    /** Keine fremden Ziele (Aufnahme per Erwaehnung, Eingaben ohne Firmenfeld). */
+    static final ForeignTargets NONE = new ForeignTargets(Map.of(), Map.of());
+  }
+
+  /**
+   * Eine Assignee-Zeile im PUT {@code /assignees} (Intake #153, Thema 5): der Abgleich laeuft je
+   * (Nutzer-UUID, Firma), nicht je UUID.
+   *
+   * @param ref Nutzer-UUID
+   * @param firm interne ID der Firma der Zeile ({@code PARTICIPANT_TENANT_ID}); gleich dem
+   *     Mandanten der Aufgabe bei mandantengleichen Zeilen, sonst fremd
+   * @param add {@code true} bei einer neu zuzuweisenden Zeile, {@code false} bei einer bestehenden
+   *     (abzuwaehlenden) Zeile
+   * @param row die bestehende Teilnehmerzeile; {@code null} bei einer neu zuzuweisenden Zeile
+   */
+  private record AssigneeStep(UUID ref, long firm, boolean add, TaskParticipant row) {}
 
   /**
    * Gemeinsamer Kern des Hinzufuegens als Beteiligter (Intake #156): legt je Ref einen reinen
@@ -1076,7 +1366,10 @@ public class AssigneeService {
    *     vorab gelesene Namen-Snapshot der Kandidaten
    */
   private Admission admitParticipants(
-      final Long taskId, final long tenantId, final Collection<UUID> refs) {
+      final Long taskId,
+      final long tenantId,
+      final Collection<UUID> refs,
+      final ForeignTargets foreign) {
     final List<UUID> sortedRefs = new ArrayList<>(new LinkedHashSet<>(refs));
     sortedRefs.sort(UUID::compareTo);
     // Intake #167, Fix-Runde 2: alle Reads VOR der ersten Schreibung. Frueher las der Kern je
@@ -1089,27 +1382,46 @@ public class AssigneeService {
     final Map<UUID, List<TaskUserState>> states = new HashMap<>();
     final List<UUID> candidates = new ArrayList<>();
     for (final UUID ref : sortedRefs) {
+      // Intake #153, Thema 5: fremde Teilnehmer ueber den Unique-Key ihrer Firma, ohne UserState.
+      final Long foreignFirm = foreign.firms().get(ref);
       final Optional<TaskParticipant> row =
           findPersonRowByUniqueKey(
               taskId,
               ref,
               tenantId,
+              foreignFirm == null ? tenantId : foreignFirm,
               "Die Person kann nicht als Beteiligter gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten.");
       rows.put(ref, row);
       if (row.isEmpty() || !isActiveRow(row.get())) {
-        states.put(ref, userStateQueryRepository.findByTaskIdAndUserRef(taskId, ref));
+        if (foreignFirm == null) {
+          states.put(ref, userStateQueryRepository.findByTaskIdAndUserRef(taskId, ref));
+        }
         candidates.add(ref);
       }
     }
     // Intake #180: Namen-Snapshot fuer den Verlauf der Aufrufer, nur fuer die Kandidaten (keine
     // oder keine aktive Zeile) und nur, wenn es welche gibt; vor der ersten Schreibung
-    // (Sperrfolge).
-    final Map<UUID, String> historyNames =
-        candidates.isEmpty() ? Map.of() : resolveDisplayNames(candidates);
+    // (Sperrfolge). Namen fremder Teilnehmer liegen schon vor (Benutzerstamm ihrer Firma).
+    final List<UUID> ownCandidates =
+        candidates.stream().filter(ref -> !foreign.firms().containsKey(ref)).toList();
+    final Map<UUID, String> historyNames = new HashMap<>();
+    if (!ownCandidates.isEmpty()) {
+      historyNames.putAll(resolveDisplayNames(ownCandidates));
+    }
+    candidates.stream()
+        .filter(foreign.names()::containsKey)
+        .forEach(ref -> historyNames.put(ref, foreign.names().get(ref)));
     final List<UUID> affectedRefs = new ArrayList<>();
     for (final UUID ref : sortedRefs) {
-      if (addSingleParticipant(taskId, ref, tenantId, rows.get(ref), states.get(ref))) {
+      final Long foreignFirm = foreign.firms().get(ref);
+      if (addSingleParticipant(
+          taskId,
+          ref,
+          tenantId,
+          foreignFirm == null ? tenantId : foreignFirm,
+          rows.get(ref),
+          states.get(ref))) {
         affectedRefs.add(ref);
       }
       // Test-Seam (Codex-Review #167): nach der Aufnahme je Person, vor der naechsten. Produktiv
@@ -1128,10 +1440,14 @@ public class AssigneeService {
    * <p>Genutzt vom Kommentar mit Erwaehnung (Intake #156) und von der Uebergabe an Nicht-Mitglieder
    * ({@link #exit}), die effektiv ebenfalls jemanden hinzufuegt.
    *
-   * @return {@code true}, wenn der Akteur die Berechtigung hat
+   * <p>Im Fremd-Kontext ({@link ForeignTaskAccess#foreignScopeActive()}, Intake #153 Thema 5) nie:
+   * ein fremder Teilnehmer nimmt weder ueber Erwaehnung noch ueber Uebergabe jemanden auf.
+   *
+   * @return {@code true}, wenn der Akteur die Berechtigung hat und nicht im Fremd-Kontext handelt
    */
   public boolean mayAddParticipants() {
-    return permissionEvaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE);
+    return permissionEvaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE)
+        && !ForeignTaskAccess.foreignScopeActive();
   }
 
   /**
@@ -1154,8 +1470,13 @@ public class AssigneeService {
       final Long taskId,
       final UUID ref,
       final long tenantId,
+      final long firmTenantId,
       final Optional<TaskParticipant> existing,
       final List<TaskUserState> state) {
+    // Intake #153, Thema 5: fremder Teilnehmer (Firma != Mandant der Aufgabe) bekommt nur die
+    // Zeile, keinen UserState (keine Inbox in der fremden Firma, Folgethema
+    // tm-foreign-participants-inbox).
+    final boolean foreign = firmTenantId != tenantId;
     if (existing.isPresent()) {
       final TaskParticipant p = existing.get();
       if (isActiveRow(p)) {
@@ -1178,7 +1499,9 @@ public class AssigneeService {
       }
       // Reiner Teilnehmer, keine Zuweisung: bewusst reactivate (nicht reactivateAsAssignee), ein
       // vorhandener Mute dieser Aufgabe bleibt bestehen. Der State ist vorab gelesen (#167).
-      userStateService.reactivate(taskId, ref, tenantId, state);
+      if (!foreign) {
+        userStateService.reactivate(taskId, ref, tenantId, state);
+      }
       // Codex #6: Generation-Bump NICHT hier (sofort/ungeordnet), sondern gebuendelt + SORTIERT im
       // Aufrufer (addParticipants) ueber affectedRefs - konsistente Generation-Lock-Ordnung. Der
       // true-Return meldet "Bump faellig"; der Ref wird dort gesammelt. Scope unveraendert.
@@ -1188,11 +1511,13 @@ public class AssigneeService {
     }
     // (c) keine Zeile -> neuen reinen Teilnehmer anlegen (PERSON, PARTICIPANT_FLAG=1,
     // ASSIGNEE_FLAG=0, CREATOR_FLAG=0).
-    final TaskParticipant p = newPersonRow(taskId, ref, tenantId, false);
+    final TaskParticipant p = newPersonRow(taskId, ref, tenantId, firmTenantId, false);
     if (!saveParticipantHandlingRace(p, taskId, ref)) {
       return false;
     }
-    userStateService.ensure(taskId, ref, tenantId, state);
+    if (!foreign) {
+      userStateService.ensure(taskId, ref, tenantId, state);
+    }
     // Codex #6: Generation-Bump gebuendelt + SORTIERT im Aufrufer (addParticipants), nicht hier.
     log.debug(
         "AssigneeService.addParticipants: Neuer Teilnehmer {} fuer Task {} angelegt.", ref, taskId);
@@ -1244,8 +1569,19 @@ public class AssigneeService {
       // DERSELBEN
       // Tx-Verbindung VOR dem Re-Read (D8-Beweis-Auflagen 1+2). Produktiv No-Op.
       onParticipantConflictCaughtForTest(taskId, ref);
+      // Intake #153, Thema 5: eine fremde Zeile (PARTICIPANT_TENANT_ID != TENANT_ID) wird ueber den
+      // Unique-Key ihrer Firma erneut gelesen; die mandantengleiche Abfrage saehe sie nicht.
+      final boolean foreign =
+          participant.getParticipantTenantId() != null
+              && !Objects.equals(participant.getTenantId(), participant.getParticipantTenantId());
       final List<TaskParticipant> recheck =
-          participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ref);
+          foreign
+              ? participantQueryRepository
+                  .findForeignRowByUniqueKey(taskId, participant.getParticipantTenantId(), ref)
+                  .stream()
+                  .filter(row -> row.getEntityState() == EntityState.ACTIVE)
+                  .toList()
+              : participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ref);
       if (recheck.isEmpty()) {
         throw conflict;
       }
@@ -1344,24 +1680,73 @@ public class AssigneeService {
    */
   @Transactional
   public void exit(final UUID taskExternalId, final ExitInput input) {
+    // Akteurdaten VOR einem moeglichen Kontextwechsel lesen (CurrentActor liest den Mandanten aus
+    // dem TenantContextHolder).
     final CurrentActor actor = CurrentActor.require(userAccessor);
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
-    final Long taskId = task.getId();
+    // Eigene Lesung unveraendert zuerst. Nur wenn die Aufgabe im Kontext-Mandanten fehlt, der
+    // Fremdpfad (Intake #153, Thema 5): fremder Teilnehmer mit laufender Beziehung (WRITE), Rumpf
+    // unter dem Mandanten der Aufgabe; sonst neutrale 404.
+    final Optional<Task> own = taskRepository.findByUuid(taskExternalId.toString());
+    if (own.isEmpty()) {
+      final ForeignTaskAccess foreign =
+          membershipGuard
+              .resolveForeign(taskExternalId, tenantId, actorRef, TaskMembershipGuard.Mode.WRITE)
+              .orElseThrow(() -> new EntityNotFoundException("Aufgabe nicht gefunden."));
+      foreign.run(
+          () ->
+              doExit(
+                  taskExternalId,
+                  foreign.task(),
+                  foreign.taskTenantId(),
+                  actorRef,
+                  tenantId,
+                  input));
+      return;
+    }
+    final Task task = requireVisibleTask(own.get(), tenantId);
 
     // Standard-Selfservice (Slice 4, Auflage 2): WRITE-Member-Guard GANZ VORNE - direkt nach dem
-    // Task-Laden + Tenant/ENTITY_STATUS=ACTIVE-Check (requireTask), VOR jeder
-    // Eingabe-/Zielvalidierung.
-    // Fehlende/ausgetretene Membership -> einheitlich neutrale 404 (nicht 400, kein Ziel-Leak ueber
-    // die
-    // nachgelagerte findActiveByUuids-Zielvalidierung). Der bestehende Service-interne Akteur-Check
-    // (unten, Z. ~670) bleibt als Defense-in-Depth erhalten, wird aber vom Guard vorweggenommen.
-    // Das
-    // Gate am Controller ist entfernt (authenticated-only); anonym bleibt 401 ueber die
-    // KSF-Filter-Chain.
-    membershipGuard.requireWriteMember(taskId, actorRef, tenantId);
+    // Task-Laden + Tenant/ENTITY_STATUS=ACTIVE-Check, VOR jeder Eingabe-/Zielvalidierung.
+    membershipGuard.requireWriteMember(task.getId(), actorRef, tenantId);
+    doExit(taskExternalId, task, tenantId, actorRef, null, input);
+  }
+
+  /**
+   * Rumpf von {@link #exit} nach Laden und Mitgliedschaftspruefung.
+   *
+   * <p>Fremder Akteur ({@code foreignFirmTenantId != null}, Intake #153 Thema 5): laeuft unter dem
+   * Mandanten der Aufgabe ({@code tenantId} = D). Die Zeile des Akteurs liegt in D mit {@code
+   * PARTICIPANT_TENANT_ID} = Firma X und wird ueber {@link
+   * TaskParticipantQueryRepository#findForeignByTaskIdAndParticipantRef} gelesen. Eine Uebergabe
+   * geht nur an WRITE-Mitglieder aus D ({@link #mayAddParticipants()} ist im Fremd-Kontext falsch,
+   * sonst 403). Fuer den fremden Akteur gibt es keinen UserState, keine Selbstbestaetigung, keinen
+   * Generation-Bump und kein Signal; der Verlauf wird in D geschrieben.
+   *
+   * @param taskExternalId externe UUID der Aufgabe (fuer Logs)
+   * @param task geladene, sichtbare Aufgabe
+   * @param tenantId Mandant der Aufgabe
+   * @param actorRef handelnde Person
+   * @param foreignFirmTenantId Firma X des fremden Akteurs, {@code null} im eigenen Pfad
+   * @param input Austritts-Eingabe
+   */
+  private void doExit(
+      final UUID taskExternalId,
+      final Task task,
+      final long tenantId,
+      final UUID actorRef,
+      final Long foreignFirmTenantId,
+      final ExitInput input) {
+    final boolean foreign = foreignFirmTenantId != null;
+    final Long taskId = task.getId();
+
+    // Der WRITE-Member-Guard (eigener Pfad: requireWriteMember, Fremdpfad: resolveForeign WRITE)
+    // lief schon im Aufrufer. Fehlende/ausgetretene Membership -> einheitlich neutrale 404 (nicht
+    // 400, kein Ziel-Leak ueber die nachgelagerte findActiveByUuids-Zielvalidierung). Der
+    // Service-interne Akteur-Check (unten) bleibt als Defense-in-Depth erhalten. Das Gate am
+    // Controller ist entfernt (authenticated-only); anonym bleibt 401 ueber die KSF-Filter-Chain.
 
     // Test-Seam: deterministische Synchronisation der Versions-Verlierer-ITs (BE-7 IT7) GENAU NACH
     // dem Lesen der Aufgabe (VERSION erfasst) und VOR jeder Mutation - zu diesem Zeitpunkt haelt
@@ -1442,9 +1827,9 @@ public class AssigneeService {
       }
     }
 
-    // (3) Akteur-Participant laden; kein Eintrag / bereits ausgetreten -> 400.
-    final List<TaskParticipant> existing =
-        participantQueryRepository.findByTaskIdAndParticipantRef(taskId, actorRef);
+    // (3) Akteur-Participant laden; kein Eintrag / bereits ausgetreten -> 400. Fremder Akteur:
+    // seine Zeile in D mit PARTICIPANT_TENANT_ID = Firma X.
+    final List<TaskParticipant> existing = findActorRows(taskId, actorRef, foreignFirmTenantId);
     if (existing.isEmpty()) {
       throw new EntityValidationException(
           "Der aktuelle Benutzer ist kein aktiver Teilnehmer dieser Aufgabe.");
@@ -1478,6 +1863,7 @@ public class AssigneeService {
               taskId,
               targetRef,
               tenantId,
+              tenantId,
               "Das Uebergabeziel kann nicht als Assignee gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten."));
       targetStates.put(
@@ -1485,8 +1871,11 @@ public class AssigneeService {
     }
     // (b) State des Akteurs, wenn er austritt (Nicht-Creator ohne Verbleib).
     final boolean actorExits = !isCreator && !shouldStay;
+    // Fremder Akteur: kein UserState in D (Intake #153, Thema 5), also nichts zu lesen.
     final List<TaskUserState> actorStates =
-        actorExits ? userStateQueryRepository.findByTaskIdAndUserRef(taskId, actorRef) : List.of();
+        actorExits && !foreign
+            ? userStateQueryRepository.findByTaskIdAndUserRef(taskId, actorRef)
+            : List.of();
     // (c) Leser fuer Bump und Signal: alle aktiven Leser und alle ausgetretenen Archivleser
     // (Intake #145/#166). Vor dem Austritt gelesen ist der Akteur noch aktiver Leser und wird
     // unten bei actorExits ohnehin aufgenommen; die Ziele ebenso. Die Menge ist dieselbe wie bei
@@ -1494,7 +1883,11 @@ public class AssigneeService {
     final Set<UUID> readerRefs = collectTaskReaders(taskId);
     // (d) Namen-Snapshot fuer die Historie (Benutzerstamm), wie beim Entfernen vor der ersten
     // Schreibung.
-    final Map<UUID, String> historyNames = resolveNames(dedupedTargets, actorRef);
+    // Fremder Akteur: sein Name kommt aus dem Benutzerstamm der Firma X.
+    final Map<UUID, String> historyNames = new HashMap<>(resolveNames(dedupedTargets, actorRef));
+    if (foreign) {
+      historyNames.putAll(resolveForeignRowNames(List.of(participant)));
+    }
 
     // Test-Seam (Intake #167): nach den Vorab-Reads, vor der ersten Schreibung (Handover-Ereignis
     // bzw. Teilnehmerzeile des Akteurs). Produktiv No-Op.
@@ -1526,7 +1919,8 @@ public class AssigneeService {
     writeOrder.sort(UUID::compareTo);
     for (final UUID personRef : writeOrder) {
       if (personRef.equals(actorRef)) {
-        writeActorRoleChange(taskId, participant, handover, actorExits, now, actorStates);
+        writeActorRoleChange(
+            taskId, participant, handover, actorExits, now, actorStates, foreignFirmTenantId);
         // Test-Seam (Codex-Review Runde 2, #167): nach den Schreibungen je Person. Produktiv No-Op.
         onAfterPersonWriteForTest(taskId, actorRef);
         continue;
@@ -1576,8 +1970,9 @@ public class AssigneeService {
     task.setLastActivityAt(now);
     taskRepository.save(task);
 
-    // (10) Selbstbestaetigungs-Notify an den Akteur.
-    if (handover) {
+    // (10) Selbstbestaetigungs-Notify an den Akteur. Benachrichtigungen aus D gehen nur an
+    // Empfaenger aus D, also keine fuer einen fremden Akteur.
+    if (handover && !foreign) {
       notificationService.emit(
           actorRef,
           taskId,
@@ -1601,6 +1996,11 @@ public class AssigneeService {
     }
     affected.addAll(notifyTargets);
     affected.addAll(readerRefs);
+    // Fremder Akteur (Intake #153, Thema 5): kein Bump und kein Signal fuer ihn selbst, nur fuer
+    // Leser und Teilnehmer aus D.
+    if (foreign) {
+      affected.remove(actorRef);
+    }
 
     // Finding 2 / Option B / Codex #6: Generation JEDES betroffenen aktiven Teilnehmers ATOMAR in
     // dieser Tx bumpen - nicht nur Akteur + Ziele. Der TASK-LAST_ACTIVITY_AT-Bump (oben, now())
@@ -1654,6 +2054,7 @@ public class AssigneeService {
    * @param now Zeitpunkt des Austritts
    * @param actorStates vorab gelesener State des Akteurs (leer, wenn er keinen hat oder nicht
    *     austritt)
+   * @param foreignFirmTenantId Firma X eines fremden Akteurs, {@code null} im eigenen Pfad
    */
   private void writeActorRoleChange(
       final Long taskId,
@@ -1661,7 +2062,8 @@ public class AssigneeService {
       final boolean handover,
       final boolean actorExits,
       final LocalDateTime now,
-      final List<TaskUserState> actorStates) {
+      final List<TaskUserState> actorStates,
+      final Long foreignFirmTenantId) {
     participant.setAssigneeFlag(false);
     if (actorExits) {
       participant.setExitKind(handover ? ExitKind.HANDOVER : ExitKind.UNSUBSCRIBED);
@@ -1671,8 +2073,7 @@ public class AssigneeService {
       participantQueryRepository.save(participant);
     } catch (final BusinessRuleException concurrentConflict) {
       final List<TaskParticipant> recheck =
-          participantQueryRepository.findByTaskIdAndParticipantRef(
-              taskId, participant.getParticipantRef());
+          findActorRows(taskId, participant.getParticipantRef(), foreignFirmTenantId);
       if (recheck.isEmpty() || recheck.get(0).getExitKind() != null) {
         throw new EntityValidationException(
             "Der aktuelle Benutzer ist kein aktiver Teilnehmer dieser Aufgabe.");
@@ -1757,7 +2158,7 @@ public class AssigneeService {
     } else {
       // Unique-Key frei -> neue PERSON-Assignee-Zeile (TENANT_ID = PARTICIPANT_TENANT_ID =
       // task-tenant).
-      p = newPersonRow(taskId, targetRef, tenantId, true);
+      p = newPersonRow(taskId, targetRef, tenantId, tenantId, true);
     }
     // Test-Seam: deterministische Synchronisation der Ziel-Race-ITs ZWISCHEN Vorab-Read und save.
     onBeforeHandoverAssigneeSaveForTest(taskId, targetRef);
@@ -1815,7 +2216,15 @@ public class AssigneeService {
    *
    * @param taskId interne Aufgaben-ID
    * @param ref UUID der Person
+   *     <p>Fremde Teilnehmer (Intake #153, Thema 5, {@code firmTenantId != tenantId}) werden ueber
+   *     {@link TaskParticipantQueryRepository#findForeignRowByUniqueKey} mit ihrer Firma als {@code
+   *     PARTICIPANT_TENANT_ID} gesucht; dieselbe Pruefung (PERSON, Basis-{@code TENANT_ID} =
+   *     Task-Mandant).
+   * @param taskId interne Aufgaben-ID
+   * @param ref UUID der Person
    * @param tenantId Task-Mandant
+   * @param firmTenantId Firma der Person ({@code PARTICIPANT_TENANT_ID}); gleich {@code tenantId}
+   *     fuer mandantengleiche Personen
    * @param rejectionMessage Meldung der 409, wenn die vorhandene Zeile keine PERSON-Zeile des
    *     Task-Mandanten ist
    * @return die vorhandene PERSON-Zeile des Task-Mandanten (Status und Austritt beliebig) oder
@@ -1824,8 +2233,15 @@ public class AssigneeService {
    *     TENANT_ID}
    */
   private Optional<TaskParticipant> findPersonRowByUniqueKey(
-      final Long taskId, final UUID ref, final long tenantId, final String rejectionMessage) {
-    final List<TaskParticipant> rows = participantQueryRepository.findRowByUniqueKey(taskId, ref);
+      final Long taskId,
+      final UUID ref,
+      final long tenantId,
+      final long firmTenantId,
+      final String rejectionMessage) {
+    final List<TaskParticipant> rows =
+        firmTenantId == tenantId
+            ? participantQueryRepository.findRowByUniqueKey(taskId, ref)
+            : participantQueryRepository.findForeignRowByUniqueKey(taskId, firmTenantId, ref);
     if (rows.isEmpty()) {
       return Optional.empty();
     }
@@ -1853,23 +2269,30 @@ public class AssigneeService {
   }
 
   /**
-   * Neue PERSON-Teilnehmerzeile im Task-Mandanten ({@code TENANT_ID = PARTICIPANT_TENANT_ID}), nie
-   * Ersteller, immer Teilnehmer; Assignee nach {@code assignee}. Speichert nicht.
+   * Neue PERSON-Teilnehmerzeile im Task-Mandanten ({@code TENANT_ID} = Task-Mandant, {@code
+   * PARTICIPANT_TENANT_ID} = Firma der Person; bei mandantengleichen Personen gleich, bei fremden
+   * Teilnehmern die betreute Firma, Intake #153, Thema 5), nie Ersteller, immer Teilnehmer;
+   * Assignee nach {@code assignee}. Speichert nicht.
    *
    * @param taskId interne Aufgaben-ID
    * @param ref UUID der Person
    * @param tenantId Task-Mandant
+   * @param firmTenantId Firma der Person ({@code PARTICIPANT_TENANT_ID})
    * @param assignee {@code true} fuer eine Zuweisung, {@code false} fuer einen reinen Teilnehmer
    * @return die neue, ungespeicherte Zeile
    */
   private static TaskParticipant newPersonRow(
-      final Long taskId, final UUID ref, final long tenantId, final boolean assignee) {
+      final Long taskId,
+      final UUID ref,
+      final long tenantId,
+      final long firmTenantId,
+      final boolean assignee) {
     final TaskParticipant p = new TaskParticipant();
     p.setTenantId(tenantId);
     p.setTaskId(taskId);
     p.setParticipantRef(ref);
     p.setParticipantKind(ParticipantKind.PERSON);
-    p.setParticipantTenantId(tenantId);
+    p.setParticipantTenantId(firmTenantId);
     p.setCreatorFlag(false);
     p.setAssigneeFlag(assignee);
     p.setParticipantFlag(true);
@@ -2046,6 +2469,101 @@ public class AssigneeService {
   }
 
   /**
+   * Ermittelt die fremden Ziele einer Aufnahme oder Zuweisung (Intake #153, Thema 5).
+   *
+   * <p>Je Person mit Firmenfeld: Firmen-UUID per {@link FirmReadRepository#findTenantIdByUuid}
+   * unter {@code runAsSystem} aufloesen (unbekannt: 400). Nennt das Feld den Mandanten der Aufgabe,
+   * ist die Person mandantengleich. Sonst ist sie fremd; laesst {@link
+   * ForeignParticipantPolicy#mayAdmit} die Firma zu, wird sie mit den anderen Personen dieser Firma
+   * unter dem Mandanten der Firma ({@code runWithTenant}) im Benutzerstamm gesucht ({@code
+   * findActiveByUuids}), der Anzeigename kommt von dort. Nicht zugelassene oder nicht gefundene
+   * Personen fehlen in {@link ForeignTargets#names()}; der Aufrufer meldet sie mit 400. Alle Reads
+   * stehen vor der ersten Schreibung des Aufrufers.
+   *
+   * @param refs Personen der Eingabe
+   * @param firmByRef Firmenfeld der Eingabe (Nutzer-UUID auf Firmen-UUID, geprueft, nie null)
+   * @param tenantId Mandant der Aufgabe
+   * @return die fremden Ziele; {@link ForeignTargets#NONE} ohne Firmenfeld
+   * @throws EntityValidationException eine Firmen-UUID ist unbekannt (400)
+   */
+  private ForeignTargets resolveForeignTargets(
+      final Collection<UUID> refs, final Map<UUID, UUID> firmByRef, final long tenantId) {
+    if (refs.isEmpty() || firmByRef.isEmpty()) {
+      return ForeignTargets.NONE;
+    }
+    final Map<UUID, Long> firmIds = new HashMap<>();
+    final Map<Long, Boolean> admittedFirms = new HashMap<>();
+    final Map<UUID, Long> firms = new HashMap<>();
+    final Map<Long, UUID> firmUuids = new TreeMap<>();
+    final Map<Long, List<UUID>> admittedRefs = new TreeMap<>();
+    for (final UUID ref : refs) {
+      final UUID firmUuid = firmByRef.get(ref);
+      if (firmUuid == null) {
+        continue;
+      }
+      Long firmId = firmIds.get(firmUuid);
+      if (firmId == null) {
+        firmId =
+            TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmUuid))
+                .orElseThrow(() -> new EntityValidationException("Unbekannte Firma: " + firmUuid));
+        firmIds.put(firmUuid, firmId);
+      }
+      if (firmId == tenantId) {
+        continue;
+      }
+      firms.put(ref, firmId);
+      final long firm = firmId;
+      if (admittedFirms.computeIfAbsent(
+          firm, f -> foreignParticipantPolicy.mayAdmit(tenantId, f))) {
+        firmUuids.put(firm, firmUuid);
+        admittedRefs.computeIfAbsent(firm, f -> new ArrayList<>()).add(ref);
+      }
+    }
+    final Map<UUID, String> names = new HashMap<>();
+    for (final Map.Entry<Long, List<UUID>> entry : admittedRefs.entrySet()) {
+      final TenantInfo firm = new TenantInfo(firmUuids.get(entry.getKey()), entry.getKey());
+      names.putAll(
+          TenantContextHolder.runWithTenant(firm, () -> resolveDisplayNames(entry.getValue())));
+    }
+    return new ForeignTargets(firms, names);
+  }
+
+  /**
+   * Anzeigenamen fremder Teilnehmer aus dem Benutzerstamm ihrer Firma (Intake #153, Thema 5): je
+   * Firma ({@code PARTICIPANT_TENANT_ID} der Zeilen) die Firmen-UUID per {@link
+   * FirmReadRepository#findUuidByTenantId} unter {@code runAsSystem}, dann {@code
+   * findActiveByUuids} unter dem Mandanten der Firma. Ist die Firma nicht mehr aktiv, fehlen ihre
+   * Personen (im Verlauf steht dann die UUID). Ohne Zeilen keine Lesung.
+   *
+   * @param rows fremde Teilnehmerzeilen
+   * @return Anzeigename je gefundener Person
+   */
+  private Map<UUID, String> resolveForeignRowNames(final Collection<TaskParticipant> rows) {
+    if (rows.isEmpty()) {
+      return Map.of();
+    }
+    final Map<Long, List<UUID>> refsByFirm = new TreeMap<>();
+    for (final TaskParticipant row : rows) {
+      refsByFirm
+          .computeIfAbsent(row.getParticipantTenantId(), f -> new ArrayList<>())
+          .add(row.getParticipantRef());
+    }
+    final Map<UUID, String> names = new HashMap<>();
+    for (final Map.Entry<Long, List<UUID>> entry : refsByFirm.entrySet()) {
+      final Optional<UUID> firmUuid =
+          TenantContextHolder.runAsSystem(
+              () -> firmReadRepository.findUuidByTenantId(entry.getKey()));
+      if (firmUuid.isEmpty()) {
+        continue;
+      }
+      final TenantInfo firm = new TenantInfo(firmUuid.get(), entry.getKey());
+      names.putAll(
+          TenantContextHolder.runWithTenant(firm, () -> resolveDisplayNames(entry.getValue())));
+    }
+    return names;
+  }
+
+  /**
    * Detail eines Verlaufseintrags zu einer Person (Intake #180): ihr Name aus dem Namen-Snapshot,
    * ohne Namen ihre UUID, gekuerzt auf die Spaltenbreite von {@code CHANGE_DETAIL}.
    */
@@ -2086,7 +2604,40 @@ public class AssigneeService {
     if (opt.isEmpty()) {
       throw new EntityNotFoundException("Aufgabe nicht gefunden.");
     }
-    final Task task = opt.get();
+    return requireVisibleTask(opt.get(), tenantId);
+  }
+
+  /**
+   * Teilnehmerzeilen des Akteurs an einer Aufgabe: im eigenen Pfad die mandantengleiche Zeile, im
+   * Fremdpfad (Intake #153, Thema 5) die fremde Zeile der Firma X im Mandanten der Aufgabe.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param actorRef handelnde Person
+   * @param foreignFirmTenantId Firma X eines fremden Akteurs, {@code null} im eigenen Pfad
+   * @return die Zeilen (eigener Pfad hoechstens eine, Fremdpfad nur die der Firma X)
+   */
+  private List<TaskParticipant> findActorRows(
+      final Long taskId, final UUID actorRef, final Long foreignFirmTenantId) {
+    if (foreignFirmTenantId == null) {
+      return participantQueryRepository.findByTaskIdAndParticipantRef(taskId, actorRef);
+    }
+    return participantQueryRepository
+        .findForeignByTaskIdAndParticipantRef(taskId, actorRef)
+        .stream()
+        .filter(row -> Objects.equals(row.getParticipantTenantId(), foreignFirmTenantId))
+        .toList();
+  }
+
+  /**
+   * Prueft eine im Kontext-Mandanten gelesene Aufgabe wie {@link #requireTask}: fremder Mandant
+   * oder deaktiviert ergeben eine neutrale 404.
+   *
+   * @param task gelesene Aufgabe
+   * @param tenantId erwarteter Mandanten-Schluessel
+   * @return die Aufgabe
+   * @throws EntityNotFoundException wenn fremdem Tenant zugehoerig oder deaktiviert (HTTP 404)
+   */
+  private Task requireVisibleTask(final Task task, final long tenantId) {
     if (!Objects.equals(tenantId, task.getTenantId())) {
       throw new EntityNotFoundException("Aufgabe nicht gefunden.");
     }
@@ -2095,5 +2646,59 @@ public class AssigneeService {
       throw new EntityNotFoundException("Aufgabe nicht gefunden.");
     }
     return task;
+  }
+
+  /**
+   * Laedt eine Aufgabe fuer Aufnehmen, Zuweisen und Entfernen: nur die Eigentuemerseite darf das
+   * (Intake #153, Thema 5).
+   *
+   * <p>Eine aktive Aufgabe des eigenen Mandanten wird wie bei {@link #requireTask} geliefert. Sonst
+   * wird sie mandantenuebergreifend ({@code runAsSystem}) gesucht: unbekannt oder deaktiviert
+   * ergibt die neutrale 404. Gehoert sie einem anderen Mandanten und ist der Akteur dort fremder
+   * Teilnehmer ({@link ForeignParticipationService#check}, aktiv oder beendet), folgt 403 - der
+   * Akteur kennt die Aufgabe ohnehin, ein Existenz-Leck entsteht nicht. Es zaehlt nur die
+   * Beteiligung der Firma des Akteurs (Kontext-Mandant); eine Beteiligung derselben Person nur in
+   * einer anderen Firma bleibt bei der neutralen 404. Ohne fremde Beteiligung bleibt es ebenfalls
+   * bei der 404. Die Beteiligung wird nur bei abweichendem Mandanten geprueft.
+   *
+   * @param taskExternalId externe UUID der Aufgabe
+   * @param tenantId Mandant des Akteurs
+   * @param actorRef UUID des Akteurs (aus dem Security-Kontext)
+   * @return die Aufgabe des eigenen Mandanten
+   * @throws EntityNotFoundException Aufgabe unbekannt, deaktiviert oder fremd ohne Beteiligung
+   *     (404)
+   * @throws PermissionDeniedException der Akteur ist fremder Teilnehmer der Aufgabe (403)
+   */
+  private Task requireOwnerTask(
+      final UUID taskExternalId, final long tenantId, final UUID actorRef) {
+    final Optional<Task> own = taskRepository.findByUuid(taskExternalId.toString());
+    if (own.isPresent() && Objects.equals(tenantId, own.get().getTenantId())) {
+      // Eigener Pfad wie requireTask: deaktiviert neutral 404 (Final-Review P1-1).
+      if (own.get().getEntityState() != EntityState.ACTIVE) {
+        throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      }
+      return own.get();
+    }
+    final Optional<Task> any =
+        own.isPresent()
+            ? own
+            : TenantContextHolder.runAsSystem(
+                () -> taskRepository.findByUuid(taskExternalId.toString()));
+    if (any.isEmpty() || any.get().getEntityState() != EntityState.ACTIVE) {
+      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+    }
+    final Task task = any.get();
+    if (!Objects.equals(tenantId, task.getTenantId())
+        && foreignParticipationService
+            .check(task.getId(), task.getTenantId(), actorRef, tenantId)
+            .isForeign()) {
+      log.info(
+          "AssigneeService: fremder Teilnehmer {} wollte die Beteiligten der Aufgabe {} aendern"
+              + " - abgelehnt (403).",
+          actorRef,
+          taskExternalId);
+      throw new PermissionDeniedException("Eigentuemerseite der Aufgabe", OWNER_ONLY_MESSAGE);
+    }
+    throw new EntityNotFoundException("Aufgabe nicht gefunden.");
   }
 }

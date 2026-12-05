@@ -7,6 +7,7 @@ import de.brasi.nova.taskmanagement.entity.TaskParticipant;
 import de.brasi.nova.taskmanagement.repository.TaskAttachmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import io.keel.framework.api.exception.EntityNotFoundException;
 import io.keel.framework.api.security.user.UserAccessor;
 import java.io.ByteArrayInputStream;
@@ -108,14 +109,17 @@ public class AttachmentQueryService {
    * Liefert die aktiven Anhaenge der Aufgabe (ohne Kommentar-Anhaenge) in Hochlade-Reihenfolge.
    *
    * @param taskExternalId externe UUID der Aufgabe
+   *     <p>Fremder Teilnehmer (Intake #153, Thema 5): liest im Mandanten der Aufgabe; {@code
+   *     removable} nur bei laufender Beziehung ohne eigenen Austritt.
    * @return Anhaenge mit Abruf-Links und {@code removable} fuer den Anfrager
    * @throws EntityNotFoundException wenn die Aufgabe nicht sichtbar oder der Anfrager kein
    *     READ-Mitglied ist (HTTP 404)
    */
   public List<AttachmentModel> listTaskAttachments(final UUID taskExternalId) {
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    final Task task = taskAccess.requireReadMember(taskExternalId, actor);
-    return toModels(task, actor.user().id());
+    final UUID actorRef = actor.user().id();
+    return taskAccess.withReadAccess(
+        taskExternalId, actor, (task, foreign) -> toModels(task, actorRef, foreign));
   }
 
   /**
@@ -139,7 +143,26 @@ public class AttachmentQueryService {
     if (!Objects.equals(tenantId, task.getTenantId())) {
       throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
-    return toModels(task, actorRef);
+    return toModels(task, actorRef, null);
+  }
+
+  /**
+   * Liefert die Anhaenge der Aufgabe fuer das Detail eines fremden Teilnehmers (Intake #153, Thema
+   * 5), ohne eigene Mitgliedschaftspruefung: der Aufrufer hat den Zugang ueber {@code
+   * TaskMembershipGuard#resolveForeign} aufgeloest und ruft innerhalb von {@link
+   * ForeignTaskAccess#call} (Kontext-Mandant = Mandant der Aufgabe).
+   *
+   * <p>{@code removable} kommt aus der fremden Teilnehmerzeile des Anfragers ({@code
+   * findForeignByTaskIdAndParticipantRef}, Firma der Beteiligung) und gilt nur bei laufender
+   * Beziehung ohne eigenen Austritt.
+   *
+   * @param foreign aufgeloester fremder Zugang
+   * @param actorRef UUID des Anfragers
+   * @return Anhaenge in Hochlade-Reihenfolge
+   */
+  public List<AttachmentModel> foreignTaskAttachmentsForDetail(
+      final ForeignTaskAccess foreign, final UUID actorRef) {
+    return toModels(foreign.task(), actorRef, foreign);
   }
 
   /**
@@ -279,17 +302,35 @@ public class AttachmentQueryService {
     return width.getAsInt();
   }
 
-  /** Laedt die Anhaenge der Aufgabe und berechnet {@code removable} aus einer Teilnehmerzeile. */
-  private List<AttachmentModel> toModels(final Task task, final UUID actorRef) {
+  /**
+   * Laedt die Anhaenge der Aufgabe und berechnet {@code removable} aus einer Teilnehmerzeile; fuer
+   * einen fremden Teilnehmer ({@code foreign != null}) aus seiner fremden Zeile der Firma der
+   * Beteiligung und nur bei laufender Beziehung.
+   */
+  private List<AttachmentModel> toModels(
+      final Task task, final UUID actorRef, final ForeignTaskAccess foreign) {
     final List<TaskAttachment> attachments =
         attachmentRepository.findActiveTaskAttachments(task.getId());
     if (attachments.isEmpty()) {
       return List.of();
     }
     final Optional<TaskParticipant> actorRow =
-        participantQueryRepository.findByTaskIdAndParticipantRef(task.getId(), actorRef).stream()
-            .findFirst();
-    final boolean writeMember = actorRow.map(row -> row.getExitKind() == null).orElse(false);
+        foreign == null
+            ? participantQueryRepository
+                .findByTaskIdAndParticipantRef(task.getId(), actorRef)
+                .stream()
+                .findFirst()
+            : participantQueryRepository
+                .findForeignByTaskIdAndParticipantRef(task.getId(), actorRef)
+                .stream()
+                .filter(
+                    row ->
+                        Objects.equals(
+                            row.getParticipantTenantId(), foreign.participation().firmTenantId()))
+                .findFirst();
+    final boolean mayWrite = foreign == null || foreign.participation().mayWrite();
+    final boolean writeMember =
+        mayWrite && actorRow.map(row -> row.getExitKind() == null).orElse(false);
     final boolean creator = writeMember && actorRow.get().isCreatorFlag();
     return attachments.stream()
         .map(
@@ -302,12 +343,19 @@ public class AttachmentQueryService {
         .toList();
   }
 
-  /** READ-Mitgliedschaft pruefen, dann den aktiven Anhang innerhalb der Aufgabe laden. */
+  /**
+   * READ-Mitgliedschaft pruefen (auch fremd), dann den aktiven Anhang innerhalb der Aufgabe laden;
+   * im Fremdpfad laeuft die Lesung im Mandanten der Aufgabe. Datei und Vorschaubild liest der
+   * Aufrufer danach ohne Datenbank.
+   */
   private TaskAttachment requireAttachment(final UUID taskExternalId, final UUID attachmentId) {
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    final Task task = taskAccess.requireReadMember(taskExternalId, actor);
     final List<TaskAttachment> found =
-        attachmentRepository.findActiveByTaskIdAndUuid(task.getId(), attachmentId);
+        taskAccess.withReadMember(
+            taskExternalId,
+            actor,
+            (task, foreign) ->
+                attachmentRepository.findActiveByTaskIdAndUuid(task.getId(), attachmentId));
     if (found.isEmpty()) {
       throw new EntityNotFoundException(ATTACHMENT_NOT_FOUND);
     }

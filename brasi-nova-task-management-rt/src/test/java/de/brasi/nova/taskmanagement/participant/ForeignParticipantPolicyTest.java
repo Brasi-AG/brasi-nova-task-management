@@ -1,0 +1,164 @@
+package de.brasi.nova.taskmanagement.participant;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.beans.factory.ObjectProvider;
+
+/**
+ * Unit-Tests fuer {@link ForeignParticipantPolicy} (Intake #153, Thema 5; gemockt, kein
+ * DB-Zugriff).
+ *
+ * <p>Beweist die Aufnahme-Regel: Nutzer einer fremden Firma X nur, wenn der Eigentuemer-Mandant der
+ * Aufgabe laut Dienstleister-Projektion GERADE Dienstleister von X ist; der Dienstleister ist jede
+ * Firma der Projektion, nicht fest Firma 1. Gleicher Mandant bleibt ohne jede Abfrage zulaessig.
+ * Fehlt die Projektion oder eine Firma, wird fail-closed abgelehnt.
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class ForeignParticipantPolicyTest {
+
+  private static final long BRASI_ID = 1L;
+  private static final long OTHER_PROVIDER_ID = 77L;
+  private static final long SERVED_ID = 20L;
+  private static final long NOT_SERVED_ID = 30L;
+  private static final long UNKNOWN_ID = 99L;
+  private static final UUID BRASI_UUID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+  private static final UUID OTHER_PROVIDER_UUID =
+      UUID.fromString("00000000-0000-0000-0000-000000000077");
+  private static final UUID SERVED_UUID = UUID.fromString("00000000-0000-0000-0000-000000000020");
+  private static final UUID NOT_SERVED_UUID =
+      UUID.fromString("00000000-0000-0000-0000-000000000030");
+
+  @Mock private FirmRelationReadService readService;
+  @Mock private FirmReadRepository firms;
+  @Mock private ObjectProvider<FirmRelationReadService> readServiceProvider;
+
+  private ForeignParticipantPolicy policy;
+
+  @BeforeEach
+  void setUp() {
+    when(readServiceProvider.getIfAvailable()).thenReturn(readService);
+    when(firms.findUuidByTenantId(BRASI_ID)).thenReturn(Optional.of(BRASI_UUID));
+    when(firms.findUuidByTenantId(OTHER_PROVIDER_ID)).thenReturn(Optional.of(OTHER_PROVIDER_UUID));
+    when(firms.findUuidByTenantId(SERVED_ID)).thenReturn(Optional.of(SERVED_UUID));
+    when(firms.findUuidByTenantId(NOT_SERVED_ID)).thenReturn(Optional.of(NOT_SERVED_UUID));
+    when(firms.findUuidByTenantId(UNKNOWN_ID)).thenReturn(Optional.empty());
+    policy =
+        new ForeignParticipantPolicy(
+            List.of(new ProviderAdmissionRule(readServiceProvider, firms)));
+  }
+
+  @Test
+  @DisplayName("Regression gleicher Mandant: Aufnahme zulaessig ohne jede Abfrage")
+  void sameTenantIsAdmittedWithoutLookup() {
+    assertThat(policy.mayAdmit(SERVED_ID, SERVED_ID)).isTrue();
+    verifyNoInteractions(readService, firms, readServiceProvider);
+  }
+
+  @Test
+  @DisplayName("Dienstleister nimmt Nutzer einer betreuten Firma auf")
+  void providerAdmitsServedFirm() {
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(true);
+
+    assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(policy.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.PROVIDER);
+  }
+
+  @Test
+  @DisplayName("Nutzer einer nicht betreuten Firma wird abgelehnt")
+  void providerRejectsNotServedFirm() {
+    when(readService.isCurrentProvider(BRASI_UUID, NOT_SERVED_UUID)).thenReturn(false);
+
+    assertThat(policy.mayAdmit(BRASI_ID, NOT_SERVED_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName("Dienstleister ist eine andere Firma als Firma 1: gleiche Regeln")
+  void otherProviderFollowsSameRules() {
+    when(readService.isCurrentProvider(OTHER_PROVIDER_UUID, SERVED_UUID)).thenReturn(true);
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(false);
+    when(readService.isCurrentProvider(OTHER_PROVIDER_UUID, NOT_SERVED_UUID)).thenReturn(false);
+
+    assertThat(policy.mayAdmit(OTHER_PROVIDER_ID, SERVED_ID)).isTrue();
+    assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID))
+        .as("Firma 1 ist nicht der Dienstleister von SERVED und darf deshalb nicht aufnehmen")
+        .isFalse();
+    assertThat(policy.mayAdmit(OTHER_PROVIDER_ID, NOT_SERVED_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName("Nach Ende der Beziehung: keine Aufnahme mehr, Beziehung nicht mehr aktuell")
+  void endedRelationRejects() {
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(false);
+
+    assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
+    assertThat(policy.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Fehlt die Projektion: fremde Firma fail-closed abgelehnt")
+  void missingProjectionRejects() {
+    when(readServiceProvider.getIfAvailable()).thenReturn(null);
+
+    assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
+    assertThat(policy.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Unbekannte Firma (keine UUID): fail-closed abgelehnt")
+  void unknownFirmRejects() {
+    assertThat(policy.mayAdmit(BRASI_ID, UNKNOWN_ID)).isFalse();
+    assertThat(policy.mayAdmit(UNKNOWN_ID, SERVED_ID)).isFalse();
+    verifyNoInteractions(readService);
+  }
+
+  @Test
+  @DisplayName("Weitere Regel (z. B. spaeter Verbund) kommt ohne Umbau der Policy dazu")
+  void additionalRuleIsConsultedWithoutRebuild() {
+    when(readService.isCurrentProvider(BRASI_UUID, NOT_SERVED_UUID)).thenReturn(false);
+    final ForeignAdmissionRule extra =
+        new ForeignAdmissionRule() {
+          @Override
+          public AdmissionReason reason() {
+            return AdmissionReason.PROVIDER;
+          }
+
+          @Override
+          public boolean admits(final long ownerTenantId, final long firmTenantId) {
+            return ownerTenantId == BRASI_ID && firmTenantId == NOT_SERVED_ID;
+          }
+        };
+    final ForeignParticipantPolicy extended =
+        new ForeignParticipantPolicy(
+            List.of(new ProviderAdmissionRule(readServiceProvider, firms), extra));
+
+    assertThat(extended.mayAdmit(BRASI_ID, NOT_SERVED_ID)).isTrue();
+    assertThat(extended.currentReason(BRASI_ID, NOT_SERVED_ID)).contains(AdmissionReason.PROVIDER);
+    assertThat(extended.mayAdmit(OTHER_PROVIDER_ID, NOT_SERVED_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName("Ohne Regeln: nur mandantengleiche Aufnahme, fremde Firma fail-closed abgelehnt")
+  void noRulesRejectsForeign() {
+    final ForeignParticipantPolicy empty = new ForeignParticipantPolicy(List.of());
+
+    assertThat(empty.mayAdmit(SERVED_ID, SERVED_ID)).isTrue();
+    assertThat(empty.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
+    assertThat(empty.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
+  }
+}

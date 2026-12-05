@@ -98,6 +98,52 @@ ein reiner `TASK_CREATE`-Token darf die manuelle Route nicht bedienen. Customer-
 Read-Gate, Identity-Token und ein gleichwertig geschuetzter Link-Zielpfad sind
 weitere Profil-Gates. Das Customer-Feature-Flag bleibt bis zu diesen Proben aus.
 
+## Teilnehmer aus betreuten Firmen (Dienstleister-Aufgaben, Intake #153)
+
+Eine Aufgabe liegt immer im Mandanten ihres Eigentuemers. Ist der Eigentuemer laut
+synchronisierter Dienstleister-Beziehung (Projektion `TASK_FIRMA_DIENSTLEISTER`) Dienstleister
+einer Firma X, duerfen Nutzer von X fremde Teilnehmer seiner Aufgaben sein
+(`PARTICIPANT_TENANT_ID` = X, abweichend vom Mandanten der Aufgabe). Dienstleister ist jede
+Firma der Beziehung, nicht fest Brasi oder Firma 1.
+
+- **Firmenfeld je Nutzer:** `POST /api/v1/tasks/{id}/participants` nimmt neben `participantIds`
+  optional `participantFirms` an, `PUT /api/v1/tasks/{id}/assignees` neben `assignees` optional
+  `assigneeFirms` (je Benutzer-UUID -> Firmen-UUID, `FIRMA.EXTERNALID`). Nicht genannte Benutzer
+  gehoeren zum Mandanten der Aufgabe. Schluessel muessen in derselben Anfrage als Benutzer stehen;
+  `null`-Schluessel oder -Werte werden mit 400 abgelehnt.
+- **Aufnahme-Regel:** Ein Nutzer einer fremden Firma X wird nur aufgenommen, wenn eine
+  austauschbare Aufnahme-Regel (`ForeignAdmissionRule`, je Regel ein `AdmissionReason`) zulaesst
+  (`ForeignParticipantPolicy#mayAdmit`). Derzeit gibt es einen Grund: Dienstleister
+  (`PROVIDER`) - der Eigentuemer-Mandant der Aufgabe ist GERADE Dienstleister von X. Weitere
+  Gruende (etwa Konzernverbund) kommen als neue Regel dazu, ohne Policy und Aufrufer umzubauen.
+  Mandantengleiche Aufnahmen bleiben unveraendert.
+- Nur die Eigentuemerseite nimmt Teilnehmer auf, weist zu und entfernt; ein fremder Teilnehmer
+  bekommt dort 403, sonst bleibt es bei der neutralen 404. Fremde Teilnehmer haben sonst dieselben
+  Rechte wie die Teilnehmer des Dienstleisters.
+- Heute bekommt ein fremder Teilnehmer bei Aufnahme, Zuweisung und Entfernen nur seine
+  Teilnehmerzeile und den Verlaufseintrag: keine Benachrichtigung, keinen persoenlichen Stand
+  (UserState) und keine Inbox. Benachrichtigungen in die Inbox des eigenen Mandanten folgen mit dem
+  Folgethema `tm-foreign-participants-inbox`.
+- Endet die Beziehung, lesen fremde Teilnehmer wie Ausgetretene und Bearbeiten wird abgelehnt
+  (mit dem Folgethema: keine Benachrichtigungen mehr). Die Gueltigkeit wird beim Lesen
+  ausgewertet, ohne neues Ereignis.
+- Pruefung je Nutzer und Aufgabe: `ForeignParticipationService#check` (aktiv, beendet oder kein
+  fremder Teilnehmer, mit der Firma der Beteiligung).
+
+- **Zugriff:** Der fremde Teilnehmer arbeitet im eigenen Mandanten X. Findet ein Task-Pfad die
+  Aufgabe dort nicht, prueft `TaskMembershipGuard#resolveForeign` die fremde Beteiligung (Firma der
+  Beteiligung = Mandant X); der Task-Teil laeuft dann unter dem Mandanten der Aufgabe
+  (`ForeignTaskAccess`). Lesen (Detail, Kommentare, Anhaenge) bei aktiver oder beendeter
+  Beziehung, Schreiben (Aendern, Kommentieren, Anhaenge, Austritt) nur bei aktiver Beziehung;
+  sonst die neutrale 404.
+- Bis zum Folgethema gilt: Marker (pin, flag, mute) sind fuer fremde Teilnehmer 403, `seen` ist
+  ohne Wirkung, die Marker-Links fehlen. Tags der Aufgabe werden lesend gezeigt, ein mitgeschicktes
+  `tagIds` beim Aendern wird ignoriert. Der Quellverweis (`source`) ist ausgeblendet. Eine
+  Uebergabe beim Austritt geht nur an Teilnehmer des Dienstleisters.
+
+Stand: Regel, Pruefung, Aufnahme und Zugriff der Task-Pfade samt Links sind gebaut; Inbox und
+Benachrichtigungen folgen mit dem Folgethema `tm-foreign-participants-inbox`.
+
 ## PR-Validierung und MSSQL-Gate
 
 Der PR-Workflow `Validate Task Management PR` prueft den Merge-Stand gegen

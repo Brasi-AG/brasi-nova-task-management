@@ -6,8 +6,10 @@ import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
 import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import io.keel.framework.api.exception.EntityNotFoundException;
+import io.keel.framework.api.security.permission.PermissionDeniedException;
 import io.keel.framework.api.security.user.UserAccessor;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -167,7 +169,15 @@ public class MarkerService {
     final long tenantId = actor.tenant().id();
     final UUID userRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
+    final Optional<Task> own = requireOwnTask(taskExternalId, tenantId, userRef);
+    if (own.isEmpty()) {
+      // Fremder Teilnehmer (Entscheid 8a): ohne Wirkung bis zum Inbox-Folgethema, kein Fehler.
+      log.debug(
+          "MarkerService.markSeen: fremder Teilnehmer, SEEN_AT nicht gesetzt fuer Task {}.",
+          taskExternalId);
+      return;
+    }
+    final Task task = own.get();
     final Long taskId = task.getId();
 
     // READ-Guard wie GET /tasks/{id}, VOR ensure (kein Orphan-State fuer Nicht-Mitglieder).
@@ -213,7 +223,14 @@ public class MarkerService {
     final long tenantId = actor.tenant().id();
     final UUID userRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
+    final Task task =
+        requireOwnTask(taskExternalId, tenantId, userRef)
+            .orElseThrow(
+                () ->
+                    // Fremder Teilnehmer (Entscheid 8a): Marker erst mit dem Inbox-Folgethema.
+                    new PermissionDeniedException(
+                        TaskManagementPermissions.TASK_WRITE,
+                        "Fremde Teilnehmer koennen an dieser Aufgabe keine Marker setzen."));
     final Long taskId = task.getId();
 
     // Standard-Selfservice (Slice 2, Henne-Ei): WRITE-Member-Guard VOR dem ensure-Pfad. Heute legt
@@ -259,14 +276,27 @@ public class MarkerService {
    * {@link EntityNotFoundException} (HTTP 404), um keine Existenz-Information preiszugeben (arch-v2
    * §8 / Cross-Tenant-Disclosure-Schutz).
    *
+   * <p>Fremdpfad (Intake #153, Thema 5, Entscheid 8a): fehlt die Aufgabe im Kontext-Mandanten und
+   * ist der Akteur fremder Teilnehmer mit Lesezugang ({@link TaskMembershipGuard#resolveForeign},
+   * {@code READ}), kommt ein leeres Ergebnis; der Aufrufer entscheidet (Marker 403, gesehen ohne
+   * Wirkung). Marker und „gesehen“ brauchen einen UserState im Mandanten des Akteurs (Folgethema
+   * Inbox); im Mandanten der Aufgabe entsteht fuer ihn keiner.
+   *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId erwarteter Mandanten-Schluessel
-   * @return die gefundene Aufgabe
+   * @param userRef handelnde Person
+   * @return die gefundene eigene Aufgabe, leer bei fremdem Lesezugang
    * @throws EntityNotFoundException wenn nicht gefunden oder fremdem Tenant zugehoerig (HTTP 404)
    */
-  private Task requireTask(final UUID taskExternalId, final long tenantId) {
+  private Optional<Task> requireOwnTask(
+      final UUID taskExternalId, final long tenantId, final UUID userRef) {
     final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
     if (opt.isEmpty()) {
+      if (membershipGuard
+          .resolveForeign(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.READ)
+          .isPresent()) {
+        return Optional.empty();
+      }
       throw new EntityNotFoundException("Aufgabe nicht gefunden.");
     }
     final Task task = opt.get();
@@ -277,6 +307,6 @@ public class MarkerService {
     if (task.getEntityState() != io.keel.framework.api.model.EntityState.ACTIVE) {
       throw new EntityNotFoundException("Aufgabe nicht gefunden.");
     }
-    return task;
+    return opt;
   }
 }

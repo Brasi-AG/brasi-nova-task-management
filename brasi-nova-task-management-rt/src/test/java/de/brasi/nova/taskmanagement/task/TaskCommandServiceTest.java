@@ -3381,4 +3381,128 @@ class TaskCommandServiceTest {
     a.setEntityState(io.keel.framework.api.model.EntityState.ACTIVE);
     return a;
   }
+
+  // ---- Intake #153 Thema 5: fremde Teilnehmer schreiben ---------------------------------------
+
+  private static final long FOREIGN_TASK_TENANT_ID = 591L;
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("00000059-0000-0059-0000-000000000591");
+  private static final UUID FOREIGN_TASK_UUID =
+      UUID.fromString("00000059-0000-0059-0000-0000000005a1");
+  private static final Long FOREIGN_TASK_ID = 5910L;
+  private static final UUID D_READER = UUID.fromString("00000059-0000-0059-0000-0000000005b1");
+
+  @Test
+  @DisplayName(
+      "#153 fremd ACTIVE: Patch laeuft unter D mit Verlauf, ohne Bump/UserState des Akteurs")
+  void i153_foreign_active_patches_under_task_tenant() {
+    final Task task = givenForeignWrite();
+    final java.util.concurrent.atomic.AtomicReference<Long> tenantAtHistory =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    final java.util.concurrent.atomic.AtomicReference<Boolean> scopeAtHistory =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              tenantAtHistory.set(
+                  io.keel.framework.api.security.tenant.TenantContextHolder.getTenant()
+                      .map(TenantInfo::id)
+                      .orElse(null));
+              scopeAtHistory.set(
+                  de.brasi.nova.taskmanagement.security.ForeignTaskAccess.foreignScopeActive());
+              return null;
+            })
+        .when(historyService)
+        .record(any(), anyLong(), any(), any(), any());
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(mutedState(D_READER, FOREIGN_TASK_ID)));
+
+    service.patch(FOREIGN_TASK_UUID, titlePatch("Neuer Titel"));
+
+    verify(historyService)
+        .record(
+            eq(FOREIGN_TASK_ID),
+            eq(FOREIGN_TASK_TENANT_ID),
+            eq(USER_REF),
+            eq("Titel geaendert"),
+            any());
+    assertThat(tenantAtHistory.get()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+    final Boolean scope = scopeAtHistory.get();
+    assertThat(scope).isTrue();
+    assertThat(task.getTitle()).isEqualTo("Neuer Titel");
+    verify(taskRepository).save(task);
+    verify(membershipGuard, never()).requireWriteMember(any(), any(), anyLong());
+    verify(inboxGenerationService).bump(FOREIGN_TASK_TENANT_ID, D_READER);
+    verify(inboxGenerationService, never()).bump(anyLong(), eq(USER_REF));
+    verify(inboxSignalService, never())
+        .invalidate(anyLong(), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+    org.mockito.Mockito.verifyNoInteractions(userStateService);
+    // Kontext nach dem Patch wieder X.
+    assertThat(
+            io.keel.framework.api.security.tenant.TenantContextHolder.getTenant()
+                .map(TenantInfo::id))
+        .contains(TENANT_ID);
+  }
+
+  @Test
+  @DisplayName("#153 fremd ohne WRITE-Zugang (z. B. ENDED): neutrale 404 ohne Schreibung")
+  void i153_foreign_without_write_access_is_404() {
+    when(taskRepository.findByUuid(FOREIGN_TASK_UUID.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.patch(FOREIGN_TASK_UUID, titlePatch("Neuer Titel")))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+    verify(membershipGuard)
+        .resolveForeign(FOREIGN_TASK_UUID, TENANT_ID, USER_REF, TaskMembershipGuard.Mode.WRITE);
+    verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  @DisplayName("#153 fremd mit tagIds (leer oder andere Liste): ignoriert, Tags von D unveraendert")
+  void i153_foreign_tag_ids_are_ignored(final boolean emptyList) {
+    givenForeignWrite();
+    final Set<UUID> tags = emptyList ? Set.of() : Set.of(UUID.randomUUID());
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(tags));
+
+    org.mockito.Mockito.verifyNoInteractions(tagAssignmentQueryRepository, tagRepository);
+    verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  /** Fremde Aufgabe in D, fuer den Akteur aus X per WRITE aufloesbar (laufende Beziehung). */
+  private Task givenForeignWrite() {
+    final Task task = taskWithId(FOREIGN_TASK_ID, FOREIGN_TASK_UUID);
+    task.setTenantId(FOREIGN_TASK_TENANT_ID);
+    when(taskRepository.findByUuid(FOREIGN_TASK_UUID.toString())).thenReturn(Optional.empty());
+    when(taskRepository.save(any(Task.class))).thenReturn(task);
+    when(membershipGuard.resolveForeign(
+            FOREIGN_TASK_UUID, TENANT_ID, USER_REF, TaskMembershipGuard.Mode.WRITE))
+        .thenReturn(
+            Optional.of(
+                new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
+                    task,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT_ID),
+                    new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+                        de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+                        TENANT_ID,
+                        de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+                        false))));
+    return task;
+  }
+
+  /** Patch nur mit Titel. */
+  private static TaskPatchInput titlePatch(final String title) {
+    return new TaskPatchInput(
+        PatchValue.of(title),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        PatchValue.absent(),
+        List.of(),
+        List.of());
+  }
 }

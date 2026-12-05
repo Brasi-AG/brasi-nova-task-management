@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -286,7 +287,11 @@ class AttachmentCommandServiceTest {
         .isInstanceOf(EntityNotFoundException.class)
         .hasMessage("Aufgabe nicht gefunden.");
 
-    verifyNoInteractions(guard, attachmentRepo, writer);
+    // Seit #153 Thema 5 fragt der Zugriff bei fehlender eigener Aufgabe den Fremdpfad
+    // (resolveForeign, hier leer); die Mitgliedschaftspruefung selbst bleibt aus.
+    verify(guard, never()).requireWriteMember(any(), any(), anyLong());
+    verify(guard, never()).requireReadMember(any(), any(), anyLong());
+    verifyNoInteractions(attachmentRepo, writer);
   }
 
   // ---- A9: Entfernen ---------------------------------------------------------------------------
@@ -359,6 +364,105 @@ class AttachmentCommandServiceTest {
     verify(attachmentRepo).save(attachment);
     verify(taskRepo).save(task);
     verify(history).record(TASK_ID, TENANT, ACTOR, "Datei entfernt", "a.pdf");
+  }
+
+  // ---- Intake #153 Thema 5: fremde Teilnehmer schreiben ---------------------------------------
+
+  private static final long FOREIGN_TASK_TENANT = 591L;
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("00000059-0000-0059-0000-000000000591");
+
+  @Test
+  void i153_foreign_active_upload_runs_under_task_tenant_without_actor_bump() {
+    givenForeignWrite();
+    final java.util.concurrent.atomic.AtomicReference<Long> tenantAtHistory =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              tenantAtHistory.set(TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+              return null;
+            })
+        .when(history)
+        .record(any(), any(), any(), any(), any());
+
+    final List<AttachmentModel> models =
+        service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    assertThat(models).hasSize(1);
+    verify(history).record(TASK_ID, FOREIGN_TASK_TENANT, ACTOR, "Datei angehaengt", "a.pdf");
+    assertThat(tenantAtHistory.get()).isEqualTo(FOREIGN_TASK_TENANT);
+    verify(guard, never()).requireWriteMember(any(), any(), org.mockito.ArgumentMatchers.anyLong());
+    verify(generation)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(READER_1) && !c.contains(ACTOR)));
+    verify(signal)
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(READER_1) && !c.contains(ACTOR)));
+    assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT);
+  }
+
+  @Test
+  void i153_foreign_upload_without_write_access_is_404() {
+    when(taskRepo.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf"))))
+        .isInstanceOf(EntityNotFoundException.class);
+    verify(guard).resolveForeign(TASK_UUID, TENANT, ACTOR, TaskMembershipGuard.Mode.WRITE);
+    verify(writer, never()).store(any(), any(), any(), anyList());
+  }
+
+  @Test
+  void i153_foreign_remove_by_creator_uses_foreign_row_of_actor_firm() {
+    givenForeignWrite();
+    final TaskAttachment attachment = existing(UPLOADER, null);
+    when(attachmentRepo.findActiveByTaskIdAndUuid(TASK_ID, ATT_UUID))
+        .thenReturn(List.of(attachment));
+    final TaskParticipant otherFirm = participant(ACTOR, true);
+    otherFirm.setParticipantTenantId(999L);
+    final TaskParticipant ownFirm = participant(ACTOR, true);
+    ownFirm.setParticipantTenantId(TENANT);
+    when(participantRepo.findForeignByTaskIdAndParticipantRef(TASK_ID, ACTOR))
+        .thenReturn(List.of(otherFirm, ownFirm));
+
+    service.remove(TASK_UUID, ATT_UUID);
+
+    assertThat(attachment.getEntityState()).isEqualTo(EntityState.DEACTIVE);
+    verify(participantRepo, never()).findByTaskIdAndParticipantRef(any(), any());
+    verify(history).record(TASK_ID, FOREIGN_TASK_TENANT, ACTOR, "Datei entfernt", "a.pdf");
+  }
+
+  @Test
+  void i153_foreign_remove_without_creator_row_of_actor_firm_is_403() {
+    givenForeignWrite();
+    when(attachmentRepo.findActiveByTaskIdAndUuid(TASK_ID, ATT_UUID))
+        .thenReturn(List.of(existing(UPLOADER, null)));
+    final TaskParticipant otherFirm = participant(ACTOR, true);
+    otherFirm.setParticipantTenantId(999L);
+    when(participantRepo.findForeignByTaskIdAndParticipantRef(TASK_ID, ACTOR))
+        .thenReturn(List.of(otherFirm));
+
+    assertThatThrownBy(() -> service.remove(TASK_UUID, ATT_UUID))
+        .isInstanceOf(PermissionDeniedException.class);
+    verify(attachmentRepo, never()).save(any(TaskAttachment.class));
+  }
+
+  /** Die Aufgabe liegt in D; der Akteur aus X erreicht sie per WRITE (laufende Beziehung). */
+  private void givenForeignWrite() {
+    task.setTenantId(FOREIGN_TASK_TENANT);
+    when(taskRepo.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
+    when(guard.resolveForeign(TASK_UUID, TENANT, ACTOR, TaskMembershipGuard.Mode.WRITE))
+        .thenReturn(
+            Optional.of(
+                new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
+                    task,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT),
+                    new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+                        de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+                        TENANT,
+                        de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+                        false))));
   }
 
   @Test
