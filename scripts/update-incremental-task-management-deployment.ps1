@@ -261,6 +261,118 @@ function Assert-PathBelow([string]$Path, [string]$Parent) {
   }
 }
 
+<#
+.SYNOPSIS
+  Maskiert Steuer- und Zeilentrennzeichen in einem Text aus einer unkontrollierten Quelle fuer die Ausgabe im Log.
+.DESCRIPTION
+  Ersetzt jedes Zeichen, fuer das [char]::IsControl gilt (u. a. CR, LF, TAB, ESC, DEL, U+0085), sowie den
+  Zeilentrenner U+2028 und den Absatztrenner U+2029 durch \uXXXX (vier Hexstellen, Grossbuchstaben). Alle anderen
+  Zeichen bleiben unveraendert. Damit kann ein Name aus einem Archiv im Deploy-Log keine zusaetzliche Zeile und keine
+  Terminalsteuerung vortaeuschen; U+2028 und U+2029 zaehlen nicht als Steuerzeichen, beginnen aber in manchen
+  Betrachtern eine neue Zeile.
+.PARAMETER Text
+  Zu maskierender Text; $null gilt als leerer Text.
+#>
+function Format-SafeLogText([string]$Text) {
+  $builder = New-Object System.Text.StringBuilder
+  foreach ($char in $Text.ToCharArray()) {
+    if ([char]::IsControl($char) -or [int]$char -eq 0x2028 -or [int]$char -eq 0x2029) {
+      [void]$builder.Append('\u').Append(('{0:X4}' -f [int]$char))
+    } else {
+      [void]$builder.Append($char)
+    }
+  }
+  return $builder.ToString()
+}
+
+<#
+.SYNOPSIS
+  Beurteilt den Namen eines ZIP-Eintrags; liefert die Abbruchmeldung bei einem Verstoss, sonst $null.
+.DESCRIPTION
+  Gruende in dieser Reihenfolge: Steuer- oder Zeilentrennzeichen im Namen (alles, was Format-SafeLogText maskiert;
+  in gueltigen Bundles nie noetig, deshalb zuerst), leerer Name, Trenner am Anfang (/x, \x, UNC), Doppelpunkt
+  (Laufwerksangabe wie C:\x, C:/x oder C:x, alternativer Datenstrom), ..-Segment (Trenner / und \) und ein
+  aufgeloester Zielpfad, der nicht strikt unterhalb von DestinationRoot liegt (auch der Zielordner selbst und ein
+  Name, den GetFullPath nicht aufloesen kann). Der Name steht in der Meldung nur maskiert (Format-SafeLogText),
+  damit er keine Logzeile vortaeuschen kann. Die Meldung ist darum immer genau eine Zeile.
+.PARAMETER ArchivePath
+  Pfad des ZIP-Archivs; nur fuer die Meldung.
+.PARAMETER Name
+  Eintragsname aus dem Archiv (ZipArchiveEntry.FullName).
+.PARAMETER DestinationRoot
+  Zielordner mit abschliessendem Trenner, in den das Archiv entpackt wird.
+#>
+function Get-ArchiveEntryViolation([string]$ArchivePath, [string]$Name, [string]$DestinationRoot) {
+  $reason = $null
+  $safeName = Format-SafeLogText $Name
+  if ($safeName -cne $Name) {
+    $reason = "Steuerzeichen im Namen"
+  } elseif ([string]::IsNullOrEmpty($Name)) {
+    $reason = "leerer Name"
+  } elseif ($Name -match '^[\\/]') {
+    $reason = "absoluter Pfad oder UNC"
+  } elseif ($Name.Contains(':')) {
+    $reason = "Laufwerksangabe oder Datenstrom"
+  } elseif (@($Name -split '[\\/]') -contains '..') {
+    $reason = "..-Segment"
+  } else {
+    $target = $null
+    try {
+      $target = [System.IO.Path]::GetFullPath($DestinationRoot + $Name.Replace('/', '\')).TrimEnd('\')
+    } catch {
+      $target = $null
+    }
+    if ($null -eq $target -or $target.Length -le $DestinationRoot.Length -or
+        -not $target.StartsWith($DestinationRoot, [StringComparison]::OrdinalIgnoreCase)) {
+      $reason = "Ziel nicht unterhalb von '$DestinationRoot'"
+    }
+  }
+  if (-not $reason) { return $null }
+  return "Archiv '$ArchivePath' enthaelt unzulaessigen Eintrag '$safeName' ($reason) - nichts entpackt, Abbruch vor dem Stop."
+}
+
+<#
+.SYNOPSIS
+  Prueft vor dem Entpacken jeden Eintrag eines ZIP-Archivs auf Pfadausbruch (Zip-Slip); entpackt selbst nichts.
+.DESCRIPTION
+  Liest nur das Inhaltsverzeichnis des Archivs (System.IO.Compression.ZipFile) und schliesst es in jedem Fall
+  wieder. Abgewiesen wird jeder Eintrag, dessen Name Get-ArchiveEntryViolation beanstandet: Steuer- oder
+  Zeilentrennzeichen im Namen, leerer Name, Trenner am Anfang, Doppelpunkt, ..-Segment oder ein aufgeloester
+  Zielpfad, der nicht strikt unterhalb von DestinationPath liegt. Der Zielordner wird mit abschliessendem Trenner
+  verglichen und ohne Beachtung der Schreibweise (Windows), damit z. B. cache-evil nicht als unterhalb von cache
+  gilt. Abgewiesen wird ausserdem ein Archiv, das keinen Eintrag nennt, aber laenger als ein leeres ZIP ist
+  (Kommentar, lokale Eintraege ohne Zentralverzeichnis oder Eintraege, die der ZIP-Leser nicht liefert): was der
+  Leser nicht zeigt, laesst sich nicht pruefen. Ein leeres ZIP (nur der 22 Byte lange Endsatz, so schreibt der
+  DeploymentDistBuilder das Bundle einer Klasse ohne Dateien) bleibt zulaessig. Beim ersten Verstoss bricht die
+  Funktion mit einer einzeiligen Meldung ab, die Archiv, Eintragsname (maskiert) und Grund nennt; der Aufrufer
+  entpackt dann nichts.
+.PARAMETER ArchivePath
+  Pfad des ZIP-Archivs.
+.PARAMETER DestinationPath
+  Zielordner, in den das Archiv anschliessend entpackt wird; er muss noch nicht existieren.
+#>
+function Assert-ArchiveEntriesSafe([string]$ArchivePath, [string]$DestinationPath) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  # Laenge eines leeren ZIP ohne Kommentar: nur der Endsatz des Zentralverzeichnisses
+  $emptyZipLength = 22
+  $destinationRoot = [System.IO.Path]::GetFullPath($DestinationPath).TrimEnd('\', '/') + '\'
+  $archiveLength = (Get-Item -LiteralPath $ArchivePath).Length
+  $archive = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
+  try {
+    if ($archive.Entries.Count -eq 0 -and $archiveLength -gt $emptyZipLength) {
+      throw "Archiv '$ArchivePath' enthaelt keine Eintraege, ist aber nicht leer ($archiveLength Byte) - nichts entpackt, Abbruch vor dem Stop."
+    }
+    foreach ($entry in $archive.Entries) {
+      $violation = Get-ArchiveEntryViolation $ArchivePath $entry.FullName $destinationRoot
+      if ($violation) {
+        throw $violation
+      }
+    }
+  } finally {
+    $archive.Dispose()
+  }
+}
+
 # Manifestpruefung (fail-closed): jeder Wert, der spaeter Teil eines Pfads, eines Asset-Namens oder eines
 # Vergleichs wird, muss seine Form haben. Laeuft direkt nach dem Lesen des geladenen Manifests, vor jedem Pfad im
 # Cache oder Staging, jedem weiteren Download, jedem Loeschen und jedem Stop.
@@ -639,6 +751,8 @@ function Ensure-BundleCache([object]$Manifest, [object]$Bundle, [string]$CacheRo
   if ((Get-Sha256 $bundleAsset) -ne (Get-BundleArtifactSha256 $Bundle)) {
     throw "Bundle SHA mismatch: $assetName."
   }
+  # Zip-Slip-Schutz: jeder Eintrag muss unterhalb des Bundle-Caches landen; geprueft vor dem Anlegen und Entpacken
+  Assert-ArchiveEntriesSafe -ArchivePath $bundleAsset -DestinationPath $bundleCache
   New-Item -ItemType Directory -Force -Path $bundleCache | Out-Null
   Expand-Archive -LiteralPath $bundleAsset -DestinationPath $bundleCache -Force
   if (-not (Test-BundleCacheMatchesManifest $Manifest $Bundle $CacheRoot)) {
