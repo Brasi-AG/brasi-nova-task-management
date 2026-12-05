@@ -266,8 +266,8 @@ class GroupTagAssignmentIT {
   @Test
   @DisplayName(
       "austritt_blendet_zuordnung_aus_rueckkehr_zeigt_sie_wieder:"
-          + " TL verlaesst Konzern A -> Zuordnung bleibt in der DB, Detail und Inbox ohne Tag;"
-          + " neue Kante -> wieder sichtbar")
+          + " TL verlaesst Konzern A -> Zuordnung bleibt in der DB, Detail und Inbox ohne Tag,"
+          + " PATCH mit der Tag-UUID -> 400; neue Kante -> wieder sichtbar")
   void austritt_blendet_zuordnung_aus_rueckkehr_zeigt_sie_wieder() throws Exception {
     final MockMvc mvc = buildMvc();
     final UUID tag = createGroupTag(mvc, groupAdmin(M), "GTA-Austritt");
@@ -285,6 +285,12 @@ class GroupTagAssignmentIT {
     assertThat(settingFirmIds(task, tag)).as("Zuordnung bleibt in der DB").containsExactly(TL.id());
     assertThat(detailTagIds(mvc, writerTl, task)).as("Detail nach Austritt").isEmpty();
     assertThat(inboxTagIds(mvc, writerTl, task)).as("Inbox nach Austritt").isEmpty();
+
+    // Die verborgene Zuordnung ist ueber PATCH nicht erkennbar: dieselbe UUID in der Wunschmenge
+    // ergibt denselben 400 wie bei einem nicht waehlbaren Tag ohne Zuordnung; die Zuordnung bleibt.
+    perform(mvc, patch(TASKS + "/" + task), writerTl, tagIdsBody(List.of(tag)))
+        .andExpect(status().isBadRequest());
+    assertThat(settingFirmIds(task, tag)).as("Zuordnung unveraendert").containsExactly(TL.id());
 
     // Rueckkehr: neue Kante, gueltig seit gestern (alte bleibt beendet).
     seedEdge(jdbcTemplate, M, TL, LocalDate.now().minusDays(1));

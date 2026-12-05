@@ -3019,36 +3019,119 @@ class TaskCommandServiceTest {
 
   @Test
   @DisplayName(
-      "patch_put_set_fremde_und_unsichtbare_uuid_ist_noop: UUIDs fremd gesetzter bzw."
-          + " unsichtbarer Zuordnungen in der Wunschmenge -> kein 400, keine Aenderung")
-  void patch_put_set_fremde_und_unsichtbare_uuid_ist_noop() {
+      "patch_put_set_fremd_gesetzte_sichtbare_uuid_ist_noop: UUIDs fremd gesetzter, fuer den"
+          + " Mandanten sichtbarer Zuordnungen (globaler und Verbund-Tag) in der Wunschmenge ->"
+          + " kein 400, keine Aenderung")
+  void patch_put_set_fremd_gesetzte_sichtbare_uuid_ist_noop() {
     final Long taskId = 4270L;
     final Task task = taskWithId(taskId, UUID.randomUUID());
     when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
     final UUID foreignUuid = UUID.randomUUID();
-    final UUID invisibleUuid = UUID.randomUUID();
+    final UUID foreignGroupUuid = UUID.randomUUID();
     final de.brasi.nova.taskmanagement.entity.TaskTag foreignTag =
         tagWithId(4281L, foreignUuid, "Fremd gesetzt");
-    final de.brasi.nova.taskmanagement.entity.TaskTag invisibleTag =
-        groupTag(4282L, invisibleUuid, "Unsichtbar", 88L);
+    final de.brasi.nova.taskmanagement.entity.TaskTag foreignGroupTag =
+        groupTag(4283L, foreignGroupUuid, "Verbund fremd gesetzt", GROUP_OWNER);
     when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
         .thenReturn(
             List.of(
                 assignment(4271L, taskId, 4281L, OTHER_FIRM),
-                assignment(4272L, taskId, 4282L, TENANT_ID)));
+                assignment(4273L, taskId, 4283L, OTHER_FIRM)));
     when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
-        .thenReturn(List.of(foreignUuid.toString()));
+        .thenReturn(List.of(foreignUuid.toString(), foreignGroupUuid.toString()));
     when(tagRepository.findByUuid(foreignUuid.toString())).thenReturn(Optional.of(foreignTag));
-    when(tagRepository.findAnyByIdAcrossOwners(4282L)).thenReturn(Optional.of(invisibleTag));
-    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
-    when(tagRepository.findActiveByUuid(invisibleUuid.toString())).thenReturn(Optional.empty());
-    when(tagRepository.findActiveByUuidAcrossOwners(invisibleUuid.toString()))
-        .thenReturn(Optional.of(invisibleTag));
-    when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
-    when(tagRepository.findAnyByUuidAcrossOwners(invisibleUuid.toString()))
-        .thenReturn(Optional.of(invisibleTag));
+    when(tagRepository.findByUuid(foreignGroupUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findAnyByIdAcrossOwners(4283L)).thenReturn(Optional.of(foreignGroupTag));
+    when(tagRepository.findActiveByUuidAcrossOwners(foreignGroupUuid.toString()))
+        .thenReturn(Optional.of(foreignGroupTag));
+    when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
 
-    service.patch(task.getUuid(), tagPatch(Set.of(foreignUuid, invisibleUuid)));
+    service.patch(task.getUuid(), tagPatch(Set.of(foreignUuid, foreignGroupUuid)));
+
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(anyLong(), anyLong(), any(), any(), any());
+    verify(tagRepository, never()).lockByIdAcrossOwners(any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_put_set_unsichtbare_zugeordnete_uuid_liefert_400_wie_unbekannt: UUID eines fuer den"
+          + " Mandanten unsichtbaren Verbund-Tags mit (verborgener) Zuordnung -> derselbe 400 wie"
+          + " ohne Zuordnung, die Zuordnung bleibt unangetastet")
+  void patch_put_set_unsichtbare_zugeordnete_uuid_liefert_400_wie_unbekannt() {
+    final Long taskId = 4290L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID hiddenAssignedUuid = UUID.randomUUID();
+    final UUID hiddenFreeUuid = UUID.randomUUID();
+    final UUID hiddenOtherFirmUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.entity.TaskTag hiddenAssigned =
+        groupTag(4291L, hiddenAssignedUuid, "Verborgen zugeordnet", 88L);
+    final de.brasi.nova.taskmanagement.entity.TaskTag hiddenFree =
+        groupTag(4292L, hiddenFreeUuid, "Verborgen frei", 88L);
+    final de.brasi.nova.taskmanagement.entity.TaskTag hiddenOtherFirm =
+        groupTag(4293L, hiddenOtherFirmUuid, "Verborgen fremd gesetzt", 88L);
+    // Eine eigene und eine von einer anderen Firma gesetzte Zuordnung, beide verborgen.
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                assignment(4294L, taskId, 4291L, TENANT_ID),
+                assignment(4295L, taskId, 4293L, OTHER_FIRM)));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
+        .thenReturn(List.of(hiddenAssignedUuid.toString(), hiddenOtherFirmUuid.toString()));
+    when(tagRepository.findAnyByIdAcrossOwners(4291L)).thenReturn(Optional.of(hiddenAssigned));
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+    when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
+    for (final de.brasi.nova.taskmanagement.entity.TaskTag hidden :
+        List.of(hiddenAssigned, hiddenFree, hiddenOtherFirm)) {
+      final String uuid = hidden.getUuid().toString();
+      when(tagRepository.findByUuid(uuid)).thenReturn(Optional.empty());
+      when(tagRepository.findActiveByUuid(uuid)).thenReturn(Optional.empty());
+      when(tagRepository.findActiveByUuidAcrossOwners(uuid)).thenReturn(Optional.of(hidden));
+      when(tagRepository.findAnyByUuidAcrossOwners(uuid)).thenReturn(Optional.of(hidden));
+    }
+
+    final Throwable assigned =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> service.patch(task.getUuid(), tagPatch(Set.of(hiddenAssignedUuid))));
+    final Throwable otherFirm =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> service.patch(task.getUuid(), tagPatch(Set.of(hiddenOtherFirmUuid))));
+    final Throwable free =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> service.patch(task.getUuid(), tagPatch(Set.of(hiddenFreeUuid))));
+
+    assertThat(assigned).isInstanceOf(EntityValidationException.class);
+    assertThat(otherFirm).isInstanceOf(EntityValidationException.class);
+    assertThat(free).isInstanceOf(EntityValidationException.class);
+    // Gleiche Meldung, sobald die jeweilige UUID herausgerechnet ist: kein Unterschied erkennbar.
+    final String expected = free.getMessage().replace(hiddenFreeUuid.toString(), "<uuid>");
+    assertThat(assigned.getMessage().replace(hiddenAssignedUuid.toString(), "<uuid>"))
+        .isEqualTo(expected);
+    assertThat(otherFirm.getMessage().replace(hiddenOtherFirmUuid.toString(), "<uuid>"))
+        .isEqualTo(expected);
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "patch_put_set_ohne_unsichtbare_uuid_laesst_verborgene_zuordnung_unangetastet: Wunschmenge"
+          + " ohne die UUID des unsichtbaren Tags -> 204-Pfad, verborgene Zuordnung bleibt")
+  void patch_put_set_ohne_unsichtbare_uuid_laesst_verborgene_zuordnung_unangetastet() {
+    final Long taskId = 4300L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final de.brasi.nova.taskmanagement.entity.TaskTag hidden =
+        groupTag(4301L, UUID.randomUUID(), "Verborgen", 88L);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(List.of(assignment(4302L, taskId, 4301L, TENANT_ID)));
+    when(tagRepository.findAnyByIdAcrossOwners(4301L)).thenReturn(Optional.of(hidden));
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID)).thenReturn(false);
+
+    service.patch(task.getUuid(), tagPatch(Set.of()));
 
     verify(tagAssignmentQueryRepository, never()).save(any());
     verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());

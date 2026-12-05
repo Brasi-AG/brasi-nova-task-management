@@ -521,8 +521,13 @@ public class TaskCommandService {
    * Thema 4).
    *
    * <ul>
-   *   <li>Gehoert der Tag zu einer bestehenden Zuordnung (aenderbar oder unangetastet), wird er
-   *       zurueckgegeben, auch wenn er inzwischen deaktiviert ist (Bestandsschutz wie Intake #138).
+   *   <li>Gehoert der Tag zu einer aenderbaren Zuordnung, wird er zurueckgegeben, auch wenn er
+   *       inzwischen deaktiviert ist (Bestandsschutz wie Intake #138).
+   *   <li>Ist der Tag fuer den aktiven Mandanten nicht sichtbar, gilt immer derselbe 400 wie bei
+   *       einer unbekannten UUID, gleich ob eine (verborgene) Zuordnung besteht. Sonst waere eine
+   *       verborgene Zuordnung ueber den Unterschied 204/400 erkennbar.
+   *   <li>Gehoert der sichtbare Tag zu einer unangetasteten Zuordnung (von einer anderen Firma
+   *       gesetzt), ist die UUID ein No-op: der Tag ist im Detail ohnehin sichtbar.
    *   <li>Sonst muss er aktiv, gueltig und fuer den aktiven Mandanten waehlbar sein.
    * </ul>
    *
@@ -553,10 +558,17 @@ public class TaskCommandService {
       throw unknownTag(tagUuid);
     }
     final Long tagId = found.get().getId();
-    if (changeableTagIds.contains(tagId) || untouchableTagIds.contains(tagId)) {
+    if (changeableTagIds.contains(tagId)) {
       return found.get();
     }
-    if (active.isEmpty() || !policy.isSelectable(ownerOf(found.get()), tenantId)) {
+    // Unsichtbar fuer den Mandanten: derselbe 400 wie bei unbekannter UUID, auch mit Zuordnung.
+    if (!policy.isSelectable(ownerOf(found.get()), tenantId)) {
+      throw unknownTag(tagUuid);
+    }
+    if (untouchableTagIds.contains(tagId)) {
+      return found.get();
+    }
+    if (active.isEmpty()) {
       throw unknownTag(tagUuid);
     }
     return found.get();
@@ -887,8 +899,9 @@ public class TaskCommandService {
                 }
                 return hits;
               });
-      // Verbund-Fallback nur fuer UUIDs ohne globalen Treffer. Unangetastete Zuordnungen (fremd
-      // gesetzt oder unsichtbar) in der Wunschmenge sind ein No-op und fallen hier heraus.
+      // Verbund-Fallback nur fuer UUIDs ohne globalen Treffer. Unangetastete, fuer den Mandanten
+      // sichtbare Zuordnungen (von einer anderen Firma gesetzt) in der Wunschmenge sind ein No-op
+      // und fallen hier heraus; unsichtbare Verbund-Tags liefern den 400 wie unbekannte UUIDs.
       final Map<UUID, Long> tagUuidToId = new java.util.HashMap<>();
       // Neu zuzuordnende Verbund-Tags (Fallback-Treffer, noch nicht gesetzt): werden vor der ersten
       // Zuordnung gesperrt, damit das Loeschen eines Verbund-Tags nicht parallel durchgeht.
