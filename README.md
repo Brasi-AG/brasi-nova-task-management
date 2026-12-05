@@ -106,9 +106,17 @@ einer Firma X, duerfen Nutzer von X fremde Teilnehmer seiner Aufgaben sein
 (`PARTICIPANT_TENANT_ID` = X, abweichend vom Mandanten der Aufgabe). Dienstleister ist jede
 Firma der Beziehung, nicht fest Brasi oder Firma 1.
 
-- **Aufnahme-Regel:** Ein Nutzer einer fremden Firma X wird nur aufgenommen, wenn der
-  Eigentuemer-Mandant der Aufgabe GERADE Dienstleister von X ist
-  (`ForeignParticipantPolicy#mayAdmit`); mandantengleiche Aufnahmen bleiben unveraendert.
+- **Firmenfeld je Nutzer:** `POST /api/v1/tasks/{id}/participants` nimmt neben `participantIds`
+  optional `participantFirms` an, `PUT /api/v1/tasks/{id}/assignees` neben `assignees` optional
+  `assigneeFirms` (je Benutzer-UUID -> Firmen-UUID, `FIRMA.EXTERNALID`). Nicht genannte Benutzer
+  gehoeren zum Mandanten der Aufgabe. Schluessel muessen in derselben Anfrage als Benutzer stehen;
+  `null`-Schluessel oder -Werte werden mit 400 abgelehnt.
+- **Aufnahme-Regel:** Ein Nutzer einer fremden Firma X wird nur aufgenommen, wenn eine
+  austauschbare Aufnahme-Regel (`ForeignAdmissionRule`, je Regel ein `AdmissionReason`) zulaesst
+  (`ForeignParticipantPolicy#mayAdmit`). Derzeit gibt es einen Grund: Dienstleister
+  (`PROVIDER`) - der Eigentuemer-Mandant der Aufgabe ist GERADE Dienstleister von X. Weitere
+  Gruende (etwa Konzernverbund) kommen als neue Regel dazu, ohne Policy und Aufrufer umzubauen.
+  Mandantengleiche Aufnahmen bleiben unveraendert.
 - Nur die Eigentuemerseite nimmt Teilnehmer auf; fremde Teilnehmer haben sonst dieselben Rechte
   wie die Teilnehmer des Dienstleisters und bekommen Benachrichtigungen in die Inbox ihres eigenen
   Mandanten.

@@ -4,6 +4,7 @@ import io.keel.framework.api.validation.EntityValidationException;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -26,12 +27,16 @@ import java.util.UUID;
  *       Ein explizites leeres Array {@code []} ist erlaubt und bewirkt einen No-Op.
  *   <li>Kein Element darf {@code null} sein.
  *   <li>Die rohe Anzahl darf {@link #MAX_PARTICIPANTS} nicht ueberschreiten (auch Duplikate zaehlen).
+ *   <li>{@code participantFirms} ist optional ({@code null} -> leere Map). Jeder Schluessel muss in
+ *       {@code participantIds} stehen; weder Schluessel noch Wert duerfen {@code null} sein.
  * </ul>
  *
  * @param participantIds hinzuzufuegende Teilnehmer-UUIDs (darf leer sein [{@code []}], aber nicht
  *     null; kein null-Element; rohe Laenge hoechstens {@link #MAX_PARTICIPANTS})
+ * @param participantFirms Firma je Nutzer (Nutzer-UUID -> Firmen-UUID, Intake #153, Thema 5); nicht
+ *     genannte Nutzer gehoeren zum Mandanten der Aufgabe; nach der Pruefung nie {@code null}
  * @throws EntityValidationException wenn {@code participantIds} null ist, ein null-Element enthaelt
- *     oder die Obergrenze (roh) ueberschreitet
+ *     oder die Obergrenze (roh) ueberschreitet, oder wenn {@code participantFirms} ungueltig ist
  */
 public record ParticipantAddInput(
     @ArraySchema(
@@ -44,7 +49,17 @@ public record ParticipantAddInput(
             description =
                 "Hinzuzufuegende Teilnehmer-UUIDs (additiv, idempotent). Leeres Array [] = No-Op.",
             requiredMode = Schema.RequiredMode.REQUIRED)
-        List<UUID> participantIds) {
+        List<UUID> participantIds,
+    @Schema(
+            description =
+                "Optionale Firma je Benutzer: Benutzer-UUID -> Firmen-UUID (FIRMA.EXTERNALID)."
+                    + " Nur fuer Benutzer aus participantIds; nicht genannte Benutzer gehoeren"
+                    + " zum Mandanten der Aufgabe. Ein Benutzer einer fremden Firma wird nur"
+                    + " aufgenommen, wenn eine Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
+            example =
+                "{\"550e8400-e29b-41d4-a716-446655440000\":"
+                    + "\"9b2d4f6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e\"}")
+        Map<UUID, UUID> participantFirms) {
 
   /**
    * Obergrenze fuer die Anzahl in EINEM Aufruf hinzuzufuegender Teilnehmer. Begrenzt die nachgelagerte
@@ -57,6 +72,7 @@ public record ParticipantAddInput(
   /**
    * Kompakter Konstruktor: validiert null, null-Elemente und die ROHE Obergrenze (vor jeder
    * Deduplizierung). Nur ein explizites leeres Array ist ausserhalb der Obergrenze zulaessig.
+   * Anschliessend wird das Firmenfeld geprueft und unveraenderlich kopiert.
    */
   public ParticipantAddInput {
     if (participantIds == null) {
@@ -73,5 +89,16 @@ public record ParticipantAddInput(
       throw new EntityValidationException(
           "Das Feld 'participantIds' darf keine null-Elemente enthalten.");
     }
+    participantFirms =
+        ParticipantFirms.validFirms(participantFirms, participantIds, "participantFirms");
+  }
+
+  /**
+   * Konstruktor ohne Firmenfeld: alle Nutzer gehoeren zum Mandanten der Aufgabe.
+   *
+   * @param participantIds hinzuzufuegende Teilnehmer-UUIDs (Regeln wie im kanonischen Konstruktor)
+   */
+  public ParticipantAddInput(final List<UUID> participantIds) {
+    this(participantIds, null);
   }
 }

@@ -171,6 +171,15 @@ public class AssigneeController {
                                     + ParticipantApiExamples.USER_REF_B
                                     + "\"]}"),
                         @ExampleObject(
+                            name = "mit-firma",
+                            summary = "Assignee aus einer betreuten Firma",
+                            description =
+                                "assigneeFirms nennt die Firma je Benutzer; nicht genannte"
+                                    + " Benutzer gehoeren zum Mandanten der Aufgabe. Ein Benutzer"
+                                    + " einer fremden Firma wird nur aufgenommen, wenn eine"
+                                    + " Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
+                            value = ParticipantApiExamples.ASSIGNEES_WITH_FIRM),
+                        @ExampleObject(
                             name = "alle-abwaehlen",
                             summary = "Alle Nicht-Creator-Assignees abwaehlen",
                             description =
@@ -442,6 +451,15 @@ public class AssigneeController {
                                     + "\",\""
                                     + ParticipantApiExamples.USER_REF_B
                                     + "\"]}"),
+                        @ExampleObject(
+                            name = "mit-firma",
+                            summary = "Teilnehmer aus einer betreuten Firma",
+                            description =
+                                "participantFirms nennt die Firma je Benutzer; nicht genannte"
+                                    + " Benutzer gehoeren zum Mandanten der Aufgabe. Ein Benutzer"
+                                    + " einer fremden Firma wird nur aufgenommen, wenn eine"
+                                    + " Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
+                            value = ParticipantApiExamples.PARTICIPANTS_WITH_FIRM),
                         @ExampleObject(
                             name = "no-op",
                             summary = "Leeres Array",
