@@ -83,7 +83,7 @@ class GroupTagVisibilityPolicyTest {
     final long global = TagVisibilityPolicy.GLOBAL_OWNER;
 
     assertThat(policy.isSelectable(global, FIRM_ID)).isTrue();
-    assertThat(policy.isAssignmentVisible(global, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    assertThat(policy.isAssignmentVisible(global, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID)).isTrue();
     verifyNoInteractions(readService, firms, readServiceProvider);
   }
 
@@ -108,7 +108,8 @@ class GroupTagVisibilityPolicyTest {
   void assignmentVisibilityUsesViewer() {
     when(readService.shareTopParent(OWNER_UUID, VIEWER_UUID, TODAY)).thenReturn(true);
 
-    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isTrue();
     verify(firms, never()).findUuidByTenantId(SETTING_FIRM_ID);
   }
 
@@ -117,7 +118,61 @@ class GroupTagVisibilityPolicyTest {
   void assignmentInvisibleForForeignViewer() {
     when(readService.shareTopParent(OWNER_UUID, VIEWER_UUID, TODAY)).thenReturn(false);
 
-    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Thema 6: Verbund-Tag, den der Dienstleister (S = T = D) gesetzt hat, sieht der fremde"
+          + " Betrachter X")
+  void providerSetGroupTagVisibleForForeignViewer() {
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    when(readService.shareTopParent(OWNER_UUID, FOREIGN_UUID, TODAY)).thenReturn(false);
+    when(readService.shareTopParent(OWNER_UUID, FIRM_UUID, TODAY)).thenReturn(true);
+
+    assertThat(policy.isAssignmentVisible(OWNER_ID, FIRM_ID, FOREIGN_ID, FIRM_ID)).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "Thema 6: Verbund-Tag, den die fremde Firma X gesetzt hat, sieht der Dienstleister D nicht")
+  void foreignSetGroupTagHiddenForProvider() {
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    when(readService.shareTopParent(OWNER_UUID, FOREIGN_UUID, TODAY)).thenReturn(true);
+    when(readService.shareTopParent(OWNER_UUID, FIRM_UUID, TODAY)).thenReturn(false);
+
+    assertThat(policy.isAssignmentVisible(OWNER_ID, FOREIGN_ID, FIRM_ID, FIRM_ID)).isFalse();
+    verify(readService, never()).shareTopParent(OWNER_UUID, FOREIGN_UUID, TODAY);
+  }
+
+  @Test
+  @DisplayName(
+      "Thema 6: Dienstleister D nicht mehr im Verbund des Eigentuemers -> auch X sieht den Tag"
+          + " nicht")
+  void providerTagHiddenForForeignWhenProviderLostGroup() {
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    when(readService.shareTopParent(OWNER_UUID, FOREIGN_UUID, TODAY)).thenReturn(false);
+    when(readService.shareTopParent(OWNER_UUID, FIRM_UUID, TODAY)).thenReturn(false);
+
+    assertThat(policy.isAssignmentVisible(OWNER_ID, FIRM_ID, FOREIGN_ID, FIRM_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "Thema 6: eigener Pfad (Betrachter = Mandant der Aufgabe) wie bisher, setzende Firma egal")
+  void ownPathUnchanged() {
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    when(readService.shareTopParent(OWNER_UUID, FIRM_UUID, TODAY)).thenReturn(true);
+    when(readService.shareTopParent(OWNER_UUID, FOREIGN_UUID, TODAY)).thenReturn(false);
+
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, FIRM_ID, FIRM_ID)).isTrue();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, FIRM_ID, FIRM_ID, FIRM_ID)).isTrue();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, FOREIGN_ID, FIRM_ID, FIRM_ID)).isTrue();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, FOREIGN_ID, FOREIGN_ID))
+        .isFalse();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, FOREIGN_ID, FOREIGN_ID, FOREIGN_ID)).isFalse();
+    verify(firms, never()).findUuidByTenantId(SETTING_FIRM_ID);
   }
 
   @Test
@@ -172,7 +227,8 @@ class GroupTagVisibilityPolicyTest {
     when(readServiceProvider.getIfAvailable()).thenReturn(null);
 
     assertThat(policy.isSelectable(OWNER_ID, FIRM_ID)).isFalse();
-    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+    assertThat(policy.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isFalse();
     assertThat(policy.ownerFor(FIRM_ID)).isEmpty();
     assertThat(policy.isSelectable(TagVisibilityPolicy.GLOBAL_OWNER, FIRM_ID)).isTrue();
     verifyNoInteractions(readService);
@@ -188,10 +244,12 @@ class GroupTagVisibilityPolicyTest {
     assertThat(scoped.isSelectable(OWNER_ID, FIRM_ID)).isTrue();
     assertThat(scoped.isSelectable(OWNER_ID, FIRM_ID)).isTrue();
     assertThat(scoped.isSelectable(OWNER_ID, VIEWER_ID)).isTrue();
-    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
-    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, FIRM_ID)).isTrue();
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isTrue();
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, FIRM_ID, FIRM_ID)).isTrue();
     assertThat(scoped.isSelectable(FOREIGN_ID, FIRM_ID)).isFalse();
-    assertThat(scoped.isAssignmentVisible(FOREIGN_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+    assertThat(scoped.isAssignmentVisible(FOREIGN_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isFalse();
 
     verify(readService, times(1)).graph();
     verify(readService, never()).shareTopParent(any(), any(), any());
@@ -199,6 +257,33 @@ class GroupTagVisibilityPolicyTest {
     verify(firms, times(1)).findUuidByTenantId(FIRM_ID);
     verify(firms, times(1)).findUuidByTenantId(VIEWER_ID);
     verify(firms, times(1)).findUuidByTenantId(FOREIGN_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "Thema 6, scoped(): setzende Firma und Mandant der Aufgabe ausgewertet, Graph nur einmal"
+          + " gelesen")
+  void scopedEvaluatesSettingFirmAndTaskTenantWithOneGraphRead() {
+    when(readService.graph()).thenReturn(CorporateGroupGraph.of(ownerGraph()));
+    when(firms.findUuidByTenantId(FOREIGN_ID)).thenReturn(Optional.of(FOREIGN_UUID));
+    final TagVisibilityPolicy scoped = policy.scoped();
+
+    // Dienstleister FIRM (= Mandant der Aufgabe) hat gesetzt, fremder Betrachter FOREIGN: sichtbar.
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, FIRM_ID, FOREIGN_ID, FIRM_ID)).isTrue();
+    // Andere Firma als der Mandant der Aufgabe hat gesetzt, Betrachter ausserhalb: unsichtbar.
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, VIEWER_ID, FOREIGN_ID, FIRM_ID)).isFalse();
+    // Fremde Firma FIRM hat auf einer Aufgabe von FOREIGN gesetzt, Betrachter FOREIGN: unsichtbar.
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, FIRM_ID, FOREIGN_ID, FOREIGN_ID)).isFalse();
+    // Eigener Pfad wie bisher.
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isTrue();
+
+    verify(readService, times(1)).graph();
+    verify(readService, never()).shareTopParent(any(), any(), any());
+    verify(firms, times(1)).findUuidByTenantId(OWNER_ID);
+    verify(firms, times(1)).findUuidByTenantId(FIRM_ID);
+    verify(firms, times(1)).findUuidByTenantId(FOREIGN_ID);
+    verify(firms, never()).findUuidByTenantId(SETTING_FIRM_ID);
   }
 
   @Test
@@ -249,7 +334,7 @@ class GroupTagVisibilityPolicyTest {
     final long global = TagVisibilityPolicy.GLOBAL_OWNER;
 
     assertThat(scoped.isSelectable(global, FIRM_ID)).isTrue();
-    assertThat(scoped.isAssignmentVisible(global, SETTING_FIRM_ID, VIEWER_ID)).isTrue();
+    assertThat(scoped.isAssignmentVisible(global, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID)).isTrue();
     verifyNoInteractions(readService, firms, readServiceProvider);
   }
 
@@ -273,7 +358,8 @@ class GroupTagVisibilityPolicyTest {
     final TagVisibilityPolicy scoped = policy.scoped();
 
     assertThat(scoped.isSelectable(OWNER_ID, FIRM_ID)).isFalse();
-    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID)).isFalse();
+    assertThat(scoped.isAssignmentVisible(OWNER_ID, SETTING_FIRM_ID, VIEWER_ID, VIEWER_ID))
+        .isFalse();
     assertThat(scoped.isSelectable(TagVisibilityPolicy.GLOBAL_OWNER, FIRM_ID)).isTrue();
     verifyNoInteractions(readService);
   }

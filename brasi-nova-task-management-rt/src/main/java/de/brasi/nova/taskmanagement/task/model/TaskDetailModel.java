@@ -136,10 +136,11 @@ public class TaskDetailModel extends BaseModel<TaskDetailModel> {
       schema =
           @Schema(
               implementation = TagRefModel.class,
-              description = "Anzeige-Projektion eines zugeordneten Tags (id, name, color)."))
+              description =
+                  "Anzeige-Projektion eines zugeordneten Tags (id, name, color, removable)."))
   @Schema(
       description =
-          "Anzeige-Projektion der zugeordneten Tags (id/name/color, stabil"
+          "Anzeige-Projektion der zugeordneten Tags (id/name/color/removable, stabil"
               + " sortiert nach id); Zuordnungen zu Verbund-Tags, die fuer den aktiven Mandanten"
               + " nicht sichtbar sind, fehlen. Enthaelt - wie tagIds - auch katalog-inaktive"
               + " (retire-te), aber noch zugeordnete Tags (faithful, status-agnostischer"
