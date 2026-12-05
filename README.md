@@ -117,17 +117,22 @@ Firma der Beziehung, nicht fest Brasi oder Firma 1.
   (`PROVIDER`) - der Eigentuemer-Mandant der Aufgabe ist GERADE Dienstleister von X. Weitere
   Gruende (etwa Konzernverbund) kommen als neue Regel dazu, ohne Policy und Aufrufer umzubauen.
   Mandantengleiche Aufnahmen bleiben unveraendert.
-- Nur die Eigentuemerseite nimmt Teilnehmer auf; fremde Teilnehmer haben sonst dieselben Rechte
-  wie die Teilnehmer des Dienstleisters und bekommen Benachrichtigungen in die Inbox ihres eigenen
-  Mandanten.
-- Endet die Beziehung, lesen fremde Teilnehmer wie Ausgetretene, Bearbeiten wird abgelehnt, es
-  gibt keine Benachrichtigungen mehr. Die Gueltigkeit wird beim Lesen ausgewertet, ohne neues
-  Ereignis.
+- Nur die Eigentuemerseite nimmt Teilnehmer auf, weist zu und entfernt; ein fremder Teilnehmer
+  bekommt dort 403, sonst bleibt es bei der neutralen 404. Fremde Teilnehmer haben sonst dieselben
+  Rechte wie die Teilnehmer des Dienstleisters.
+- Heute bekommt ein fremder Teilnehmer bei Aufnahme, Zuweisung und Entfernen nur seine
+  Teilnehmerzeile und den Verlaufseintrag: keine Benachrichtigung, keinen persoenlichen Stand
+  (UserState) und keine Inbox. Benachrichtigungen in die Inbox des eigenen Mandanten folgen mit dem
+  Folgethema `tm-foreign-participants-inbox`.
+- Endet die Beziehung, lesen fremde Teilnehmer wie Ausgetretene und Bearbeiten wird abgelehnt
+  (mit dem Folgethema: keine Benachrichtigungen mehr). Die Gueltigkeit wird beim Lesen
+  ausgewertet, ohne neues Ereignis.
 - Pruefung je Nutzer und Aufgabe: `ForeignParticipationService#check` (aktiv, beendet oder kein
   fremder Teilnehmer, mit der Firma der Beteiligung).
 
-Stand: Regel und Pruefung sind gebaut; Aufnahme-Endpunkt, Guard, Inbox und Benachrichtigungen
-werten sie noch nicht aus (Folgeschritt von Thema 5).
+Stand: Regel, Pruefung und Aufnahme (Teilnehmer, Assignees, Entfernen, Eigentuemerpruefung) sind
+gebaut; Guard der uebrigen Task-Pfade folgt in Thema 5, Inbox und Benachrichtigungen mit dem
+Folgethema `tm-foreign-participants-inbox`.
 
 ## PR-Validierung und MSSQL-Gate
 
