@@ -411,8 +411,7 @@ class TaskMembershipGuardTest {
     when(foreignParticipationService.check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR))
         .thenReturn(active(OTHER_TENANT_ID, false));
     givenParticipation(active(TENANT_ID, true));
-    when(foreignParticipationService.check(
-            TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR, OTHER_TENANT_ID))
+    when(foreignParticipationService.check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR, OTHER_TENANT_ID))
         .thenReturn(active(OTHER_TENANT_ID, false));
 
     final Optional<ForeignTaskAccess> contextX =

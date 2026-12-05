@@ -278,7 +278,8 @@ public class AssigneeService {
     final List<TaskParticipant> currentAssignees =
         participantQueryRepository.findActiveAssigneesByTaskId(taskId);
     // Je Nutzer-UUID alle aktiven Assignee-Zeilen mit ihrer Firma: die mandantengleiche Zeile
-    // (Firma = Mandant der Aufgabe) und je fremde Firma eine Zeile (eigene zuerst, dann nach Firma).
+    // (Firma = Mandant der Aufgabe) und je fremde Firma eine Zeile (eigene zuerst, dann nach
+    // Firma).
     final Map<UUID, List<AssigneeStep>> currentRows = new HashMap<>();
     for (final TaskParticipant own : currentAssignees) {
       currentRows
@@ -1317,8 +1318,8 @@ public class AssigneeService {
    * (Nutzer-UUID, Firma), nicht je UUID.
    *
    * @param ref Nutzer-UUID
-   * @param firm interne ID der Firma der Zeile ({@code PARTICIPANT_TENANT_ID}); gleich dem Mandanten
-   *     der Aufgabe bei mandantengleichen Zeilen, sonst fremd
+   * @param firm interne ID der Firma der Zeile ({@code PARTICIPANT_TENANT_ID}); gleich dem
+   *     Mandanten der Aufgabe bei mandantengleichen Zeilen, sonst fremd
    * @param add {@code true} bei einer neu zuzuweisenden Zeile, {@code false} bei einer bestehenden
    *     (abzuwaehlenden) Zeile
    * @param row die bestehende Teilnehmerzeile; {@code null} bei einer neu zuzuweisenden Zeile

@@ -44,9 +44,9 @@ import org.springframework.stereotype.Component;
  * zugreifen). Die Pruefung betrachtet nur Zeilen der Firma X ({@code check} mit Firma), damit eine
  * staerkere Beteiligung derselben Person in einer anderen Firma die von X nicht verdraengt. Die
  * Beteiligung muss fuer den Modus reichen ({@link Mode#READ}: aktiv oder beendet; {@link
- * Mode#WRITE}: aktiv und nicht ausgetreten). Die Aufgabe wird dafuer unter {@code
- * runAsSystem} geladen; im Kontext-Mandanten gefundene oder deaktivierte Aufgaben liefern keinen
- * Fremdzugang. Ohne die Fremd-Abhaengigkeiten (alter Konstruktor, fehlende Beans) ist der Fremdpfad
+ * Mode#WRITE}: aktiv und nicht ausgetreten). Die Aufgabe wird dafuer unter {@code runAsSystem}
+ * geladen; im Kontext-Mandanten gefundene oder deaktivierte Aufgaben liefern keinen Fremdzugang.
+ * Ohne die Fremd-Abhaengigkeiten (alter Konstruktor, fehlende Beans) ist der Fremdpfad
  * abgeschaltet: {@link #resolveForeign} liefert leer, {@link #isForeignWriteMember} {@code false}.
  * Die bestehenden Methoden {@code requireRead/WriteMember} und {@code isWriteMember} bleiben strikt
  * auf den Kontext-Mandanten beschraenkt.
