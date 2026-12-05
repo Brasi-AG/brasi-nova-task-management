@@ -59,14 +59,17 @@ import org.springframework.web.context.WebApplicationContext;
  * {@code participantFirms} auf. Mit einem JWT im Kontext X beweist der Test:
  *
  * <ul>
- *   <li>Detail 200 mit {@code update}/{@code add-comment}, ohne {@code participants}/{@code
- *       assignees} und ohne {@code pin}/{@code flag}/{@code mute} (Entscheid 8a); Tags von D
- *       sichtbar mit {@code removable=false} (Thema 6), {@code source} fehlt (Entscheid 8c)
+ *   <li>Detail 200 mit {@code update}/{@code add-comment} und {@code pin}/{@code flag}/{@code
+ *       mute}, ohne {@code participants}/{@code assignees}; Tags von D sichtbar mit {@code
+ *       removable=false} (Thema 6), {@code source} fehlt (Entscheid 8c)
  *   <li>Kommentare lesen 200, Titel patchen 204 (Verlauf in D), {@code tagIds: []} laesst die
  *       Zuordnungen des Dienstleisters unveraendert (Thema 6, loest 8b ab), Kommentar anlegen 201
- *   <li>Beteiligte aufnehmen 403, Marker 403, „gesehen“ 204 ohne {@code TASK_USER_STATE}-Zeile in D
+ *   <li>Beteiligte aufnehmen 403; {@code pin}/{@code flag}/{@code mute} 204 mit {@code
+ *       TASK_USER_STATE}-Zeile und gesetzten Markern in X (Detail liest sie aus X), „gesehen“ 204
+ *       setzt {@code SEEN_AT} in X; nie eine Zeile in D
  *   <li>Austritt mit Uebergabe an ein echtes D-Mitglied 204 (der Mitgliedscheck laeuft unter D)
- *   <li>beendete Beziehung: Detail 200 ohne Schreib-Links, Patch und Kommentar 404
+ *   <li>beendete Beziehung: Detail 200 ohne Schreib-Links, Patch, Kommentar und {@code pin} 404,
+ *       „gesehen“ 204 mit {@code SEEN_AT} in X
  *   <li>Nutzer einer nicht betreuten Firma Y und Nutzer der von E betreuten Firma Z: 404
  * </ul>
  *
@@ -255,14 +258,14 @@ class ForeignParticipantAccessIT {
     tagRef = seedGlobalTag(jt, TAG_DB_ID, "Foreign-Access-IT-Tag");
   }
 
-  // ---- Fall 1: Detail im Fremdpfad (Links 8a, Tags 8b, Quelle 8c) ---------------------------
+  // ---- Fall 1: Detail im Fremdpfad (Links, Tags 8b, Quelle 8c) ------------------------------
 
   @Test
   @DisplayName(
-      "fremder_teilnehmer_sieht_detail_mit_schreib_links_ohne_pflege_und_marker_links: 200,"
-          + " update/add-comment, keine participants/assignees/pin/flag/mute, Tags von D, ohne"
+      "fremder_teilnehmer_sieht_detail_mit_schreib_und_marker_links_ohne_pflege: 200,"
+          + " update/add-comment/pin/flag/mute, keine participants/assignees, Tags von D, ohne"
           + " source")
-  void fremder_teilnehmer_sieht_detail_mit_schreib_links_ohne_pflege_und_marker_links()
+  void fremder_teilnehmer_sieht_detail_mit_schreib_und_marker_links_ohne_pflege()
       throws Exception {
     final MockMvc mvc = buildMvc();
     final UUID taskId = createTaskWithForeignParticipant(mvc, "Foreign-Access-Detail");
@@ -273,7 +276,10 @@ class ForeignParticipantAccessIT {
     assertThat(links.path("self").path("href").isTextual()).as("self. Body=" + root).isTrue();
     assertThat(links.has("update")).as("update. Links=" + links).isTrue();
     assertThat(links.has("add-comment")).as("add-comment. Links=" + links).isTrue();
-    for (final String rel : List.of("participants", "assignees", "pin", "flag", "mute")) {
+    for (final String rel : List.of("pin", "flag", "mute")) {
+      assertThat(links.has(rel)).as(rel + " muss da sein. Links=" + links).isTrue();
+    }
+    for (final String rel : List.of("participants", "assignees")) {
       assertThat(links.has(rel)).as(rel + " darf fehlen. Links=" + links).isFalse();
     }
     final JsonNode tags = root.path("tags");
@@ -353,16 +359,17 @@ class ForeignParticipantAccessIT {
     assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
-  // ---- Fall 3: gesperrte Aktionen (Beteiligte, Marker) und „gesehen“ ohne Wirkung -----------
+  // ---- Fall 3: Beteiligte gesperrt, Marker und „gesehen“ schreiben in X -------------------
 
   @Test
   @DisplayName(
-      "fremder_teilnehmer_darf_keine_beteiligten_und_marker: participants 403, pin 403, seen 204"
-          + " ohne TASK_USER_STATE-Zeile in D")
-  void fremder_teilnehmer_darf_keine_beteiligten_und_marker() throws Exception {
+      "fremder_teilnehmer_darf_keine_beteiligten_aber_marker: participants 403, pin/flag/mute 204"
+          + " mit State-Zeile in X (Detail liest sie aus X), seen 204 mit SEEN_AT in X, nie in D")
+  void fremder_teilnehmer_darf_keine_beteiligten_aber_marker() throws Exception {
     final MockMvc mvc = buildMvc();
     final ObjectMapper om = new ObjectMapper();
-    final UUID taskId = createTaskWithForeignParticipant(mvc, "Foreign-Access-Gesperrt");
+    final UUID taskId = createTaskWithForeignParticipant(mvc, "Foreign-Access-Marker");
+    final long taskDbId = taskDbId(taskId);
     final String tokenX = tokenX();
 
     mvc.perform(
@@ -375,15 +382,31 @@ class ForeignParticipantAccessIT {
         .andExpect(status().isForbidden());
     assertThat(participantRows(taskId, MEMBER_D_REF)).isEmpty();
 
-    mvc.perform(
-            put("/api/v1/tasks/" + taskId + "/pin")
-                .header("Authorization", bearer(tokenX))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(om.writeValueAsString(Map.of("value", true))))
-        .andExpect(status().isForbidden());
+    // Marker: ACTIVE darf schreiben; die Zeile entsteht in X und traegt die gesetzten Marker.
+    for (final String marker : List.of("pin", "flag", "mute")) {
+      putMarker(mvc, tokenX, taskId, marker).andExpect(status().isNoContent());
+    }
+    final List<Map<String, Object>> stateX = userStateRows(taskDbId, USER_X_REF, TENANT_X_ID);
+    assertThat(stateX).hasSize(1);
+    assertThat(stateX.get(0).get("IS_PINNED")).isEqualTo(Boolean.TRUE);
+    assertThat(stateX.get(0).get("IS_FLAGGED")).isEqualTo(Boolean.TRUE);
+    assertThat(stateX.get(0).get("IS_MUTED")).isEqualTo(Boolean.TRUE);
+    assertThat(stateX.get(0).get("SEEN_AT")).as("SEEN_AT vor seen").isNull();
+    assertThat(userStateRows(taskDbId, USER_X_REF, TENANT_D_ID)).isEmpty();
 
+    // Das Detail liest die Marker aus X.
+    final JsonNode detail = getDetail(mvc, tokenX, taskId);
+    assertThat(detail.path("isPinned").asBoolean()).as("isPinned. Body=" + detail).isTrue();
+    assertThat(detail.path("isFlagged").asBoolean()).as("isFlagged. Body=" + detail).isTrue();
+    assertThat(detail.path("isMuted").asBoolean()).as("isMuted. Body=" + detail).isTrue();
+
+    // „gesehen“: SEEN_AT in X, keine Zeile in D.
     mvc.perform(put("/api/v1/tasks/" + taskId + "/seen").header("Authorization", bearer(tokenX)))
         .andExpect(status().isNoContent());
+    final List<Map<String, Object>> seenX = userStateRows(taskDbId, USER_X_REF, TENANT_X_ID);
+    assertThat(seenX).hasSize(1);
+    assertThat(seenX.get(0).get("SEEN_AT")).as("SEEN_AT nach seen").isNotNull();
+    assertThat(userStateRows(taskDbId, USER_X_REF, TENANT_D_ID)).isEmpty();
 
     // Teil 2: die persoenliche Zeile des fremden Teilnehmers liegt in seiner Firma X, nie in D.
     assertThat(userStateRowsInTenant(USER_X_REF, TENANT_D_ID)).isZero();
@@ -438,8 +461,8 @@ class ForeignParticipantAccessIT {
 
   @Test
   @DisplayName(
-      "beendete_beziehung_nur_lesen: ENDE gestern -> Detail 200 ohne update/add-comment, Patch"
-          + " und Kommentar 404, keine TASK_USER_STATE-Zeile in D")
+      "beendete_beziehung_nur_lesen: ENDE gestern -> Detail 200 ohne update/add-comment/pin,"
+          + " Patch, Kommentar und pin 404, seen 204 mit SEEN_AT in W, keine Zeile in D")
   void beendete_beziehung_nur_lesen() throws Exception {
     final MockMvc mvc = buildMvc();
     final ObjectMapper om = new ObjectMapper();
@@ -470,6 +493,16 @@ class ForeignParticipantAccessIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(om.writeValueAsString(Map.of("text", "Kommentar von W"))))
         .andExpect(status().isNotFound());
+
+    // Marker brauchen eine laufende Beziehung: pin -> neutrale 404; „gesehen“ geht auch danach.
+    putMarker(mvc, tokenW, taskId, "pin").andExpect(status().isNotFound());
+    mvc.perform(put("/api/v1/tasks/" + taskId + "/seen").header("Authorization", bearer(tokenW)))
+        .andExpect(status().isNoContent());
+    final List<Map<String, Object>> stateW =
+        userStateRows(taskDbId(taskId), USER_W_REF, TENANT_W_ID);
+    assertThat(stateW).hasSize(1);
+    assertThat(stateW.get(0).get("IS_PINNED")).isEqualTo(Boolean.FALSE);
+    assertThat(stateW.get(0).get("SEEN_AT")).as("SEEN_AT nach seen").isNotNull();
 
     assertThat(
             jdbcTemplate.queryForObject(
@@ -610,6 +643,28 @@ class ForeignParticipantAccessIT {
             + " WHERE t.EXTERNALID = ? AND p.PARTICIPANT_REF = ? AND p.ENTITY_STATUS = 'ACTIVE'",
         taskId,
         userRef);
+  }
+
+  /** PUT eines Markers ({@code pin}, {@code flag}, {@code mute}) mit {@code value=true}. */
+  private static ResultActions putMarker(
+      final MockMvc mvc, final String token, final UUID taskId, final String marker)
+      throws Exception {
+    return mvc.perform(
+        put("/api/v1/tasks/" + taskId + "/" + marker)
+            .header("Authorization", bearer(token))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(new ObjectMapper().writeValueAsString(Map.of("value", true))));
+  }
+
+  /** Marker und SEEN_AT der TASK_USER_STATE-Zeilen einer Person an einer Aufgabe im Mandanten. */
+  private List<Map<String, Object>> userStateRows(
+      final long taskDbId, final UUID userRef, final long tenantId) {
+    return jdbcTemplate.queryForList(
+        "SELECT IS_PINNED, IS_FLAGGED, IS_MUTED, SEEN_AT FROM [dbo].[TASK_USER_STATE]"
+            + " WHERE TASK_ID = ? AND USER_REF = ? AND TENANT_ID = ?",
+        taskDbId,
+        userRef,
+        tenantId);
   }
 
   /** Anzahl der TASK_USER_STATE-Zeilen eines Nutzers im Mandanten {@code tenantId}. */
