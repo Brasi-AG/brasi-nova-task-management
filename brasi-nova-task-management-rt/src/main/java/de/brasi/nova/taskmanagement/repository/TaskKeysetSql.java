@@ -22,7 +22,7 @@ package de.brasi.nova.taskmanagement.repository;
  * TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer, taskTenant)}): ein Tag
  * trifft, wenn er global ist, sein Eigentuemer fuer den Kontext-Mandanten sichtbar ist ({@code
  * :visibleTagOwnerIds}) oder der Aufgaben-Mandant ihn gesetzt hat ({@code SETZENDE_FIRMA_ID},
- * Altbestand {@code NULL} zaehlt als Aufgaben-Mandant) und ihn sieht ({@code
+ * Spalte NOT NULL seit V19, {@code COALESCE} als Absicherung) und ihn sieht ({@code
  * :taskTenantOwnerPairs}, Strings {@code "D:Eigentuemer"}, leer Sentinel {@code '-1:-1'}). Der
  * eigene Zweig bleibt bei {@code :visibleTagOwnerIds} (Betrachter gleich Aufgaben-Mandant).
  *

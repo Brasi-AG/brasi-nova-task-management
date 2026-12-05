@@ -199,7 +199,6 @@ class ForeignKeysetQueryIT {
     // (h) Archivsuche ueber Tags (Thema 6): Verbund-Tags an einer D-Aufgabe
     foreignTask(jt, TASK_TAG, "Tag-Zielaufgabe", DONE, BASE, USER_TAG, true);
     tagOnTask(jt, 80031L, "tagdverbund", OWNER_D_GROUP, TASK_TAG, TENANT_D);
-    tagOnTask(jt, 80032L, "tagdaltbestand", OWNER_D_GROUP, TASK_TAG, null);
     tagOnTask(jt, 80033L, "tagxverbund", OWNER_X_GROUP, TASK_TAG, TENANT_X);
     tagOnTask(jt, 80034L, "tagfremdvonx", OWNER_D_GROUP, TASK_TAG, TENANT_X);
     tagOnTask(jt, 80035L, "tagfremdvond", OWNER_FOREIGN_GROUP, TASK_TAG, TENANT_D);
@@ -336,9 +335,6 @@ class ForeignKeysetQueryIT {
   @DisplayName("archivsuche_findet_verbund_tag_von_d_den_x_nicht_waehlen_darf_von_d_gesetzt")
   void archivsuche_findet_verbund_tag_von_d_den_x_nicht_waehlen_darf_von_d_gesetzt() {
     assertThat(ids(searchTag("%tagdverbund%", VIEWER_OWNERS, D_PAIRS))).containsExactly(TASK_TAG);
-    // Altbestand ohne setzende Firma zaehlt als vom Aufgaben-Mandanten gesetzt
-    assertThat(ids(searchTag("%tagdaltbestand%", VIEWER_OWNERS, D_PAIRS)))
-        .containsExactly(TASK_TAG);
     // ohne Paar fuer D (Sentinel) bleibt der D-Verbund unsichtbar
     assertThat(searchTag("%tagdverbund%", VIEWER_OWNERS, NO_PAIRS)).isEmpty();
   }
@@ -526,7 +522,7 @@ class ForeignKeysetQueryIT {
 
   /**
    * Verbund-Tag des Eigentuemers {@code ownerId} und aktive Zuordnung an der D-Aufgabe; {@code
-   * settingFirmId = null} ist Altbestand.
+   * SETZENDE_FIRMA_ID} ist seit V19 NOT NULL, {@code settingFirmId} also immer gesetzt.
    */
   private static void tagOnTask(
       final JdbcTemplate jt,
