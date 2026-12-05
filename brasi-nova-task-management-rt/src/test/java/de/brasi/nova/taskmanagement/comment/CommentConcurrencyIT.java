@@ -1348,9 +1348,16 @@ class CommentConcurrencyIT {
         final UserReadRepository userReadRepository,
         final TaskMembershipGuard membershipGuard,
         final AssigneeService assigneeService,
-        final DivisionMentionResolver divisionMentionResolver) {
+        final DivisionMentionResolver divisionMentionResolver,
+        final TaskParticipantQueryRepository participantQueryRepository) {
+      // Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       return new MentionRecipientService(
-          userReadRepository, membershipGuard, assigneeService, divisionMentionResolver);
+          userReadRepository,
+          membershipGuard,
+          assigneeService,
+          divisionMentionResolver,
+          new ForeignParticipationService(
+              participantQueryRepository, new ForeignParticipantPolicy(List.of())));
     }
 
     @Bean

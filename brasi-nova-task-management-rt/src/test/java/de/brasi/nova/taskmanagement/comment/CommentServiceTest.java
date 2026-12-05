@@ -151,7 +151,10 @@ class CommentServiceTest {
             attachmentWriter,
             attachmentModelMapper,
             attachmentProperties,
-            mentionRecipientService());
+            mentionRecipientService(),
+            personalScopeForTest(),
+            foreignRecipientReader,
+            foreignParticipationService);
 
     final TenantInfo tenant = new TenantInfo(TENANT_UUID, TENANT_ID);
     final AuthUser user = new AuthUser(ACTOR_REF, "actor@brasi.de");
@@ -1743,7 +1746,10 @@ class CommentServiceTest {
         attachmentWriter,
         attachmentModelMapper,
         attachmentProperties,
-        mentionRecipientService()) {
+        mentionRecipientService(),
+        personalScopeForTest(),
+        foreignRecipientReader,
+        foreignParticipationService) {
       @Override
       protected void onAfterAttachmentsStoredForTest(final Long commentId) {
         events.add("seam:" + commentId);
@@ -2130,5 +2136,37 @@ class CommentServiceTest {
         new de.brasi.nova.taskmanagement.entity.TaskUserState();
     state.setUserRef(ref);
     return state;
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: Verdrahtung fremder Empfaenger (B4b) ----
+
+  /** Fremde Empfaenger: standardmaessig keine (leere Lesungen, kein Mute). */
+  private final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader foreignRecipientReader =
+      emptyForeignRecipientReader();
+
+  private static de.brasi.nova.taskmanagement.notification.ForeignRecipientReader emptyForeignRecipientReader() {
+    final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader reader =
+        org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.notification.ForeignRecipientReader.class);
+    org.mockito.Mockito.lenient()
+        .when(reader.memberRecipients(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
+    org.mockito.Mockito.lenient()
+        .when(reader.assigneeRecipients(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
+    return reader;
+  }
+
+  /** Fremde Beteiligung (Intake #153, Thema 5 Teil 2): standardmaessig keine. */
+  private final de.brasi.nova.taskmanagement.participant.ForeignParticipationService foreignParticipationService =
+      org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.participant.ForeignParticipationService.class);
+
+  /** Echter PersonalScope ueber den Test-Mocks (Bump, Signal, Emit verifizierbar); jede Firma bekannt. */
+  private de.brasi.nova.taskmanagement.participant.PersonalScope personalScopeForTest() {
+    final de.brasi.nova.taskmanagement.refentity.FirmReadRepository firms =
+        org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.refentity.FirmReadRepository.class);
+    org.mockito.Mockito.lenient()
+        .when(firms.findUuidByTenantId(org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(java.util.Optional.of(java.util.UUID.randomUUID()));
+    return new de.brasi.nova.taskmanagement.participant.PersonalScope(firms, inboxGenerationService, inboxSignalService, notificationService);
   }
 }
