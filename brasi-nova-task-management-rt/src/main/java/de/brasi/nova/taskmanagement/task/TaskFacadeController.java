@@ -374,7 +374,10 @@ public class TaskFacadeController {
               + " wird, erhaelt nur die MENTION. Alles oder nichts: eine"
               + " unbekannte, nicht aktive oder mandantenfremde Abteilung oder mehr als 200"
               + " Personen in den erwaehnten Abteilungen (Vorgabe) ergeben 400, und nichts wird"
-              + " geaendert, auch die Beschreibung nicht.")
+              + " geaendert, auch die Beschreibung nicht."
+              + " Fremde Teilnehmer (Nutzer einer betreuten Firma, die an einer Aufgabe ihres"
+              + " Dienstleisters mitarbeiten): tagIds wird ignoriert, die Tags der Aufgabe gehoeren"
+              + " dem Dienstleister und bleiben unveraendert.")
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Aufgabe erfolgreich aktualisiert."),
     @ApiResponse(
@@ -532,7 +535,13 @@ public class TaskFacadeController {
       summary = "Aufgabe laden",
       description =
           "Liefert alle Details einer Aufgabe inkl. Historieneintraegen."
-              + " Setzt READ_AT fuer den angemeldeten Benutzer (Best-Effort).")
+              + " Setzt READ_AT fuer den angemeldeten Benutzer (Best-Effort)."
+              + " assignees und participantIds enthalten auch aktive fremde Teilnehmer (Nutzer"
+              + " betreuter Firmen), je Benutzer einmal; exit zeigt den Austritt des Aufrufers aus"
+              + " seiner eigenen Zeile."
+              + " Fremde Teilnehmer (Nutzer einer betreuten Firma, die an einer Aufgabe ihres"
+              + " Dienstleisters mitarbeiten): READ_AT wird fuer sie nicht gesetzt, und source ist"
+              + " fuer sie null.")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
