@@ -17,12 +17,16 @@ import java.util.UUID;
  * <p>{@code removable} (Intake #153, Thema 6): wahr genau dann, wenn die betrachtende Firma die
  * setzende Firma der Zuordnung ist; Altbestand ohne setzende Firma zaehlt als vom Mandanten der
  * Aufgabe gesetzt. Im eigenen Pfad ist die betrachtende Firma der Mandant der Aufgabe, im Fremdpfad
- * die Firma der Beteiligung des fremden Teilnehmers.
+ * die Firma der Beteiligung des fremden Teilnehmers. {@code removable} ist ein Kennzeichen der
+ * setzenden Firma, nicht die tatsaechliche Schreibberechtigung: ob die Aufgabe bearbeitet werden
+ * darf, zeigen die Links der Aufgabe (z. B. {@code update}); bei beendeter Beteiligung bleibt das
+ * Detail lesbar, ein PATCH wird abgelehnt.
  *
  * @param id externe UUID des Tags (TASK_TAG.EXTERNALID)
  * @param name Tag-Name (BEZEICHNUNG / entryValue)
  * @param color UI-Farbe als Hex-String ({@code #RRGGBB}/{@code #RGB}) oder {@code null}
- * @param removable ob die betrachtende Firma die Zuordnung entfernen darf (sie hat sie gesetzt)
+ * @param removable ob die betrachtende Firma die setzende Firma der Zuordnung ist (Kennzeichen,
+ *     keine Schreibberechtigung; die steht in den Links der Aufgabe)
  */
 public record TagRefModel(
     @Schema(
@@ -38,8 +42,11 @@ public record TagRefModel(
         String color,
     @Schema(
             description =
-                "Ob die betrachtende Firma diese Zuordnung entfernen darf: wahr genau dann, wenn"
-                    + " sie die Zuordnung gesetzt hat. Zuordnungen ohne setzende Firma"
+                "Kennzeichen, ob die betrachtende Firma die setzende Firma dieser Zuordnung ist"
+                    + " (wahr genau dann, wenn sie die Zuordnung gesetzt hat). Keine"
+                    + " Schreibberechtigung: ob die Aufgabe bearbeitet werden darf, zeigen die"
+                    + " Links der Aufgabe (z. B. update); bei beendeter Beteiligung bleibt das"
+                    + " Detail lesbar, ein PATCH wird abgelehnt. Zuordnungen ohne setzende Firma"
                     + " (Altbestand) gelten als vom Mandanten der Aufgabe gesetzt.",
             example = "true")
         boolean removable) {}
