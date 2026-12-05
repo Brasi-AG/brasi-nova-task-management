@@ -1374,7 +1374,8 @@ class CommentConcurrencyIT {
         final InboxSignalService inboxSignalService,
         final InboxGenerationService inboxGenerationService,
         final UserAccessor userAccessor,
-        final TaskMembershipGuard membershipGuard) {
+        final TaskMembershipGuard membershipGuard,
+        final PersonalScope personalScope) {
       return new MarkerService(
           taskRepository,
           userStateQueryRepository,
@@ -1382,7 +1383,8 @@ class CommentConcurrencyIT {
           inboxSignalService,
           inboxGenerationService,
           userAccessor,
-          membershipGuard);
+          membershipGuard,
+          personalScope);
     }
 
     /** Intake #152: Abbildung der Anhaenge (Links ohne oeffentliche Basis). */

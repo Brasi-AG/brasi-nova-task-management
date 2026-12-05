@@ -6,10 +6,9 @@ import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
 import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
-import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import io.keel.framework.api.exception.EntityNotFoundException;
-import io.keel.framework.api.security.permission.PermissionDeniedException;
 import io.keel.framework.api.security.user.UserAccessor;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -44,6 +43,7 @@ public class MarkerService {
   private final InboxGenerationService inboxGenerationService;
   private final UserAccessor userAccessor;
   private final TaskMembershipGuard membershipGuard;
+  private final PersonalScope personalScope;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public MarkerService(
@@ -53,7 +53,9 @@ public class MarkerService {
       final InboxSignalService inboxSignalService,
       final InboxGenerationService inboxGenerationService,
       final UserAccessor userAccessor,
-      final TaskMembershipGuard membershipGuard) {
+      final TaskMembershipGuard membershipGuard,
+      final PersonalScope personalScope) {
+    this.personalScope = personalScope;
     this.taskRepository = taskRepository;
     this.userStateQueryRepository = userStateQueryRepository;
     this.userStateService = userStateService;
@@ -169,32 +171,43 @@ public class MarkerService {
     final long tenantId = actor.tenant().id();
     final UUID userRef = actor.user().id();
 
-    final Optional<Task> own = requireOwnTask(taskExternalId, tenantId, userRef);
-    if (own.isEmpty()) {
-      // Fremder Teilnehmer (Entscheid 8a): ohne Wirkung bis zum Inbox-Folgethema, kein Fehler.
-      log.debug(
-          "MarkerService.markSeen: fremder Teilnehmer, SEEN_AT nicht gesetzt fuer Task {}.",
-          taskExternalId);
-      return;
+    // Fremder Teilnehmer (Thema 5 Teil 2): Lesezugang genuegt, auch bei beendeter Beziehung.
+    final Target target =
+        requireTarget(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.READ);
+    final Long taskId = target.task().getId();
+
+    if (target.foreign() == null) {
+      // READ-Guard wie GET /tasks/{id}, VOR ensure (kein Orphan-State fuer Nicht-Mitglieder).
+      membershipGuard.requireReadMember(taskId, userRef, tenantId);
     }
-    final Task task = own.get();
-    final Long taskId = task.getId();
 
-    // READ-Guard wie GET /tasks/{id}, VOR ensure (kein Orphan-State fuer Nicht-Mitglieder).
-    membershipGuard.requireReadMember(taskId, userRef, tenantId);
-
-    final boolean created = userStateService.ensure(taskId, userRef, tenantId);
-    // Sperrfolge State vor Aufgabe (siehe Javadoc): erst die eigene State-Zeile, dann die Aufgabe.
+    // Persoenliche Zeile immer im Mandanten der Person (X); im eigenen Pfad ist das der Kontext.
+    final boolean[] created = new boolean[1];
     final TaskUserState state =
-        userStateQueryRepository.lockByTaskIdAndUserRef(taskId, userRef).get(0);
+        personalScope.inTenantOf(
+            tenantId,
+            () -> {
+              created[0] = userStateService.ensure(taskId, userRef, tenantId);
+              // Sperrfolge State vor Aufgabe (siehe Javadoc): erst die eigene State-Zeile.
+              return userStateQueryRepository.lockByTaskIdAndUserRef(taskId, userRef).get(0);
+            });
     // Wartet einen laufenden Kommentar (TASK-save gehalten) bis zu dessen Commit ab; SEEN_AT wird
-    // erst danach gestempelt.
-    taskRepository.lockById(taskId);
-    state.setSeenAt(LocalDateTime.now());
-    userStateQueryRepository.save(state);
+    // erst danach gestempelt. Die Aufgabe eines fremden Teilnehmers liegt in D: Sperre unter D.
+    if (target.foreign() == null) {
+      taskRepository.lockById(taskId);
+    } else {
+      target.foreign().run(() -> taskRepository.lockById(taskId));
+    }
+    personalScope.inTenantOf(
+        tenantId,
+        () -> {
+          state.setSeenAt(LocalDateTime.now());
+          userStateQueryRepository.save(state);
+          return state;
+        });
     log.debug("MarkerService.markSeen: SEEN_AT gesetzt fuer Task {}.", taskExternalId);
 
-    if (created) {
+    if (created[0]) {
       inboxGenerationService.bump(tenantId, userRef);
       inboxSignalService.invalidate(tenantId, List.of(userRef));
     }
@@ -223,34 +236,39 @@ public class MarkerService {
     final long tenantId = actor.tenant().id();
     final UUID userRef = actor.user().id();
 
-    final Task task =
-        requireOwnTask(taskExternalId, tenantId, userRef)
-            .orElseThrow(
-                () ->
-                    // Fremder Teilnehmer (Entscheid 8a): Marker erst mit dem Inbox-Folgethema.
-                    new PermissionDeniedException(
-                        TaskManagementPermissions.TASK_WRITE,
-                        "Fremde Teilnehmer koennen an dieser Aufgabe keine Marker setzen."));
-    final Long taskId = task.getId();
+    // Fremder Teilnehmer (Thema 5 Teil 2): nur mit laufender Beziehung ohne eigenen Austritt
+    // (resolveForeign WRITE). Beendet oder ausgetreten -> dieselbe neutrale 404 wie ein
+    // ausgetretenes eigenes Mitglied (requireWriteMember unten).
+    final Target target =
+        requireTarget(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.WRITE);
+    final Long taskId = target.task().getId();
 
     // Standard-Selfservice (Slice 2, Henne-Ei): WRITE-Member-Guard VOR dem ensure-Pfad. Heute legt
     // ensure eine TASK_USER_STATE-Zeile an -> ein pin/flag/mute auf eine Fremd-Task erzeugte bisher
     // Inbox-Sichtbarkeit ohne Membership (Orphan-State). Mit Guard-vor-ensure wird fuer einen
-    // Non-/Ex-Member KEINE neue state-Zeile mehr angelegt; er erhaelt neutrale 404.
-    membershipGuard.requireWriteMember(taskId, userRef, tenantId);
+    // Non-/Ex-Member KEINE neue state-Zeile mehr angelegt; er erhaelt neutrale 404. Im Fremdpfad
+    // hat resolveForeign (WRITE) diese Pruefung schon geleistet.
+    if (target.foreign() == null) {
+      membershipGuard.requireWriteMember(taskId, userRef, tenantId);
+    }
 
     // UserState sicherstellen: ensure legt an (falls nicht vorhanden),
     // aendert UNSUBSCRIBED_AT NICHT (Inbox-Invariante). created=true bedeutet, dass durch
     // diesen Aufruf erstmals ein aktiver UserState entsteht -> der Task wird fuer den Benutzer
-    // inbox-faehig.
-    final boolean created = userStateService.ensure(taskId, userRef, tenantId);
-
-    final List<TaskUserState> states =
-        userStateQueryRepository.findByTaskIdAndUserRef(taskId, userRef);
-    final TaskUserState state = states.get(0);
-
-    markerSetter.accept(state);
-    userStateQueryRepository.save(state);
+    // inbox-faehig. Die Zeile liegt immer im Mandanten der Person (X), auch fuer eine Aufgabe in D.
+    // Keine Sperre der Aufgabe (wie im eigenen Pfad): eine Aufgabensperre vor der State-Schreibung
+    // kehrte die Sperrfolge State vor Aufgabe um.
+    final boolean created =
+        personalScope.inTenantOf(
+            tenantId,
+            () -> {
+              final boolean isNew = userStateService.ensure(taskId, userRef, tenantId);
+              final TaskUserState state =
+                  userStateQueryRepository.findByTaskIdAndUserRef(taskId, userRef).get(0);
+              markerSetter.accept(state);
+              userStateQueryRepository.save(state);
+              return isNew;
+            });
 
     // Finding 2 / Option B / Codex #6 (dritter Membership-Fall): Entstand durch diesen Marker
     // erstmals ein aktiver UserState (created), ETABLIERT das die Inbox-Membership des Benutzers -
@@ -276,28 +294,32 @@ public class MarkerService {
    * {@link EntityNotFoundException} (HTTP 404), um keine Existenz-Information preiszugeben (arch-v2
    * §8 / Cross-Tenant-Disclosure-Schutz).
    *
-   * <p>Fremdpfad (Intake #153, Thema 5, Entscheid 8a): fehlt die Aufgabe im Kontext-Mandanten und
-   * ist der Akteur fremder Teilnehmer mit Lesezugang ({@link TaskMembershipGuard#resolveForeign},
-   * {@code READ}), kommt ein leeres Ergebnis; der Aufrufer entscheidet (Marker 403, gesehen ohne
-   * Wirkung). Marker und „gesehen“ brauchen einen UserState im Mandanten des Akteurs (Folgethema
-   * Inbox); im Mandanten der Aufgabe entsteht fuer ihn keiner.
+   * <p>Fremdpfad (Intake #153, Thema 5 Teil 2): fehlt die Aufgabe im Kontext-Mandanten und ist der
+   * Akteur fremder Teilnehmer im verlangten Modus ({@link TaskMembershipGuard#resolveForeign}:
+   * Marker {@code WRITE}, „gesehen“ {@code READ}), kommt die Aufgabe aus D mit dem fremden Zugang.
+   * Die persoenliche Zeile schreibt der Aufrufer im Mandanten des Akteurs (X, {@link
+   * PersonalScope#inTenantOf}); im Mandanten der Aufgabe entsteht fuer ihn keine. Ohne passenden
+   * Zugang bleibt es bei derselben neutralen 404 (auch bei beendeter Beziehung fuer Marker, wie
+   * bei ausgetretenen Mitgliedern).
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId erwarteter Mandanten-Schluessel
    * @param userRef handelnde Person
-   * @return die gefundene eigene Aufgabe, leer bei fremdem Lesezugang
+   * @param foreignMode verlangter Modus im Fremdpfad
+   * @return die eigene Aufgabe oder die fremde mit ihrem Zugang
    * @throws EntityNotFoundException wenn nicht gefunden oder fremdem Tenant zugehoerig (HTTP 404)
    */
-  private Optional<Task> requireOwnTask(
-      final UUID taskExternalId, final long tenantId, final UUID userRef) {
+  private Target requireTarget(
+      final UUID taskExternalId,
+      final long tenantId,
+      final UUID userRef,
+      final TaskMembershipGuard.Mode foreignMode) {
     final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
     if (opt.isEmpty()) {
-      if (membershipGuard
-          .resolveForeign(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.READ)
-          .isPresent()) {
-        return Optional.empty();
-      }
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      return membershipGuard
+          .resolveForeign(taskExternalId, tenantId, userRef, foreignMode)
+          .map(access -> new Target(access.task(), access))
+          .orElseThrow(() -> new EntityNotFoundException("Aufgabe nicht gefunden."));
     }
     final Task task = opt.get();
     if (!Objects.equals(tenantId, task.getTenantId())) {
@@ -307,6 +329,14 @@ public class MarkerService {
     if (task.getEntityState() != io.keel.framework.api.model.EntityState.ACTIVE) {
       throw new EntityNotFoundException("Aufgabe nicht gefunden.");
     }
-    return opt;
+    return new Target(task, null);
   }
+
+  /**
+   * Gepruefte Zielaufgabe eines Marker-Kommandos.
+   *
+   * @param task die Aufgabe (eigener Mandant oder D)
+   * @param foreign fremder Zugang oder {@code null} im eigenen Pfad
+   */
+  private record Target(Task task, ForeignTaskAccess foreign) {}
 }
