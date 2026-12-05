@@ -377,8 +377,8 @@ public class InboxSnapshotService {
    * mit {@code TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer, taskTenant)}):
    * zusaetzlich treffen Tags, die der Aufgaben-Mandant D gesetzt hat und selbst sieht; dafuer gehen
    * je laufendem oder beendetem D die Paare {@code "D:Eigentuemer"} in die Query ({@link
-   * #taskTenantOwnerPairs}). Eine Aenderung des Konzerngraphen zwischen zwei Seiten
-   * erhoeht keine Generation und kann Treffer verschieben (wie die Umbenennung eines Tags).
+   * #taskTenantOwnerPairs}). Eine Aenderung des Konzerngraphen zwischen zwei Seiten erhoeht keine
+   * Generation und kann Treffer verschieben (wie die Umbenennung eines Tags).
    *
    * @param userRef UUID des Benutzers
    * @param query Suchbegriff (Pflicht; wird getrimmt, 1 bis 200 Zeichen)
@@ -471,9 +471,7 @@ public class InboxSnapshotService {
    * @return Paare, nie leer
    */
   static List<String> taskTenantOwnerPairs(
-      final List<Long> taskTenantIds,
-      final List<Long> ownerIds,
-      final TagVisibilityPolicy policy) {
+      final List<Long> taskTenantIds, final List<Long> ownerIds, final TagVisibilityPolicy policy) {
     final List<String> pairs = new ArrayList<>();
     for (final Long taskTenantId : taskTenantIds) {
       for (final Long ownerId :

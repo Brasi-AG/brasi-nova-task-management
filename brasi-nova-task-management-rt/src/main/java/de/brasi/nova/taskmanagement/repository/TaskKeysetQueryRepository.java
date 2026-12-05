@@ -265,8 +265,8 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    *     (MSSQL {@code IN ()}); im fremden Zweig die sichtbaren Eigentuemer des Kontext-Mandanten
    * @param taskTenantOwnerPairs nur fremder Zweig: Paare {@code "D:Eigentuemer"} je laufendem oder
    *     beendetem Eigentuemer-Mandanten D mit den fuer D sichtbaren Verbund-Eigentuemern; greift
-   *     nur fuer Zuordnungen, die D gesetzt hat ({@code COALESCE(SETZENDE_FIRMA_ID, D) = D}). Paritaet
-   *     mit {@code TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer,
+   *     nur fuer Zuordnungen, die D gesetzt hat ({@code COALESCE(SETZENDE_FIRMA_ID, D) = D}).
+   *     Paritaet mit {@code TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer,
    *     taskTenant)}; leer Sentinel {@code '-1:-1'}
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
    * @param lastActivityAt Keyset-Cursor

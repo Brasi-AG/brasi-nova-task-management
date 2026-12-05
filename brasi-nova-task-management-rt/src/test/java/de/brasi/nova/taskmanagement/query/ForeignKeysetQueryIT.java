@@ -347,8 +347,7 @@ class ForeignKeysetQueryIT {
   @DisplayName("archivsuche_findet_verbund_tag_von_x_an_der_d_aufgabe")
   void archivsuche_findet_verbund_tag_von_x_an_der_d_aufgabe() {
     assertThat(ids(searchTag("%tagxverbund%", VIEWER_OWNERS, D_PAIRS))).containsExactly(TASK_TAG);
-    assertThat(ids(searchTag("%tagxverbund%", VIEWER_OWNERS, NO_PAIRS)))
-        .containsExactly(TASK_TAG);
+    assertThat(ids(searchTag("%tagxverbund%", VIEWER_OWNERS, NO_PAIRS))).containsExactly(TASK_TAG);
   }
 
   @Test
@@ -366,8 +365,7 @@ class ForeignKeysetQueryIT {
     assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_TAG, ONLY_D))
         .containsExactlyInAnyOrder(OWNER_D_GROUP, OWNER_X_GROUP, OWNER_FOREIGN_GROUP);
     assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_TAG, NONE)).isEmpty();
-    assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_SEARCH, ONLY_D))
-        .isEmpty();
+    assertThat(tagAssignmentRepo.findGroupTagOwnerIdsOfForeignTasks(USER_SEARCH, ONLY_D)).isEmpty();
   }
 
   // ---- (g) NONE/NONE -> nur eigene Aufgaben --------------------------------------------------
