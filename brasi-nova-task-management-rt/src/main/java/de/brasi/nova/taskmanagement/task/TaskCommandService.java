@@ -1195,6 +1195,7 @@ public class TaskCommandService {
       // des Empfaengers, sortiert nach (Mandant, Person): Statusbenachrichtigung und MENTION wie
       // bei eigenen Empfaengern (kein Selbst-Ping, keine Deduplizierung ueber die Typen).
       final List<ForeignNotice> foreignNotices = new ArrayList<>();
+      final String foreignStatusType = statusNotificationType;
       foreignStatusRecipients.forEach(
           (firm, refs) ->
               refs.stream()
@@ -1205,8 +1206,8 @@ public class TaskCommandService {
                               new ForeignNotice(
                                   firm,
                                   ref,
-                                  statusNotificationType,
-                                  statusNotificationText(statusNotificationType)))));
+                                  foreignStatusType,
+                                  statusNotificationText(foreignStatusType)))));
       mentionRecipients
           .foreignTargets()
           .forEach(
