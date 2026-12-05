@@ -1,44 +1,31 @@
 package de.brasi.nova.taskmanagement.participant;
 
-import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
-import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
-import io.keel.framework.api.security.tenant.TenantContextHolder;
+import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
  * Aufnahme-Regel fuer fremde Teilnehmer (Intake #153, Thema 5).
  *
- * <p>Ein Nutzer einer fremden Firma X darf nur dann Teilnehmer einer Aufgabe werden, wenn der
- * Eigentuemer-Mandant der Aufgabe laut Dienstleister-Projektion ({@link FirmRelationReadService},
- * nur lesend) GERADE Dienstleister von X ist. Dienstleister ist jede Firma der synchronisierten
- * Beziehung, nicht fest Brasi oder Firma 1. Mandantengleiche Aufnahmen bleiben unveraendert
- * zulaessig und fragen nichts ab.
- *
- * <p>Die Projektion arbeitet mit Firmen-UUIDs ({@code PROD_FIRMA.EXTERNALID}), Aufgaben und
- * Teilnehmer mit {@code PROD_FIRMA.ID}; die Abbildung laeuft ueber {@link FirmReadRepository} unter
- * {@code runAsSystem}. Die Gueltigkeit wird beim Lesen ausgewertet: endet die Beziehung, gilt das
- * ohne neues Ereignis. Fehlt die Projektion (Bean) oder eine Firma, wird fail-closed abgelehnt.
+ * <p>Ein Nutzer einer fremden Firma X darf nur dann Teilnehmer einer Aufgabe werden, wenn eine der
+ * austauschbaren {@link ForeignAdmissionRule Regeln} es fuer den Eigentuemer-Mandanten der Aufgabe
+ * und X jetzt zulaesst. Heute gibt es nur die Regel „Dienstleister“ ({@link
+ * ProviderAdmissionRule}); ein weiterer Grund (Verbund, Folgethema {@code tm-group-participants})
+ * kommt als weitere Bean dazu, ohne diese Klasse umzubauen. Mandantengleiche Aufnahmen bleiben
+ * unveraendert zulaessig und fragen keine Regel. Ohne zulassende Regel wird fail-closed abgelehnt.
  */
 @Component
 public class ForeignParticipantPolicy {
 
-  private final ObjectProvider<FirmRelationReadService> readServiceProvider;
-  private final FirmReadRepository firms;
+  private final List<ForeignAdmissionRule> rules;
 
   /**
    * Konstruktor-Injektion.
    *
-   * @param readServiceProvider Dienstleister-Projektion, optional
-   * @param firms Firmen fuer die Abbildung ID und UUID
+   * @param rules alle Aufnahme-Regeln fuer fremde Firmen (Reihenfolge nach {@code @Order})
    */
-  public ForeignParticipantPolicy(
-      final ObjectProvider<FirmRelationReadService> readServiceProvider,
-      final FirmReadRepository firms) {
-    this.readServiceProvider = readServiceProvider;
-    this.firms = firms;
+  public ForeignParticipantPolicy(final List<ForeignAdmissionRule> rules) {
+    this.rules = List.copyOf(rules);
   }
 
   /**
@@ -47,36 +34,28 @@ public class ForeignParticipantPolicy {
    *
    * @param ownerTenantId Mandant der Aufgabe (Eigentuemer)
    * @param participantTenantId Firma des aufzunehmenden Nutzers ({@code PARTICIPANT_TENANT_ID})
-   * @return {@code true} bei gleichem Mandanten oder wenn der Eigentuemer gerade Dienstleister der
-   *     Firma ist
+   * @return {@code true} bei gleichem Mandanten oder wenn eine Regel jetzt zulaesst
    */
   public boolean mayAdmit(final long ownerTenantId, final long participantTenantId) {
     return ownerTenantId == participantTenantId
-        || isCurrentProvider(ownerTenantId, participantTenantId);
+        || currentReason(ownerTenantId, participantTenantId).isPresent();
   }
 
   /**
-   * Ob {@code providerTenantId} jetzt Dienstleister von {@code firmTenantId} ist.
+   * Grund, aus dem die fremde Firma {@code firmTenantId} jetzt an Aufgaben des Mandanten {@code
+   * ownerTenantId} teilnehmen darf: der Grund der ersten zulassenden Regel.
    *
-   * @param providerTenantId moeglicher Dienstleister (interne Firmen-ID)
-   * @param firmTenantId betreute Firma (interne Firmen-ID)
-   * @return {@code true}, wenn die Projektion eine laufende Beziehung zeigt; fail-closed {@code
-   *     false} ohne Projektion oder bei unbekannter Firma
+   * @param ownerTenantId Mandant der Aufgabe (Eigentuemer)
+   * @param firmTenantId fremde Firma ({@code PARTICIPANT_TENANT_ID})
+   * @return der Grund, leer, wenn keine Regel zulaesst (Beziehung beendet oder nie bestanden)
    */
-  public boolean isCurrentProvider(final long providerTenantId, final long firmTenantId) {
-    final FirmRelationReadService readService = readServiceProvider.getIfAvailable();
-    if (readService == null) {
-      return false;
+  public Optional<AdmissionReason> currentReason(
+      final long ownerTenantId, final long firmTenantId) {
+    for (final ForeignAdmissionRule rule : rules) {
+      if (rule.admits(ownerTenantId, firmTenantId)) {
+        return Optional.of(rule.reason());
+      }
     }
-    final Optional<UUID> providerRef = uuidOf(providerTenantId);
-    final Optional<UUID> firmRef = uuidOf(firmTenantId);
-    if (providerRef.isEmpty() || firmRef.isEmpty()) {
-      return false;
-    }
-    return readService.isCurrentProvider(providerRef.get(), firmRef.get());
-  }
-
-  private Optional<UUID> uuidOf(final long firmId) {
-    return TenantContextHolder.runAsSystem(() -> firms.findUuidByTenantId(firmId));
+    return Optional.empty();
   }
 }

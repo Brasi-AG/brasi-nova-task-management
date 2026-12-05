@@ -5,6 +5,7 @@ import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -23,7 +24,7 @@ import org.springframework.stereotype.Service;
  * arbeitet im Mandanten X; deshalb liest {@link
  * TaskParticipantQueryRepository#findForeignPersonRows} unter {@code runAsSystem}, eingegrenzt auf
  * Aufgabe und Nutzer. Ob die Beziehung laeuft, entscheidet {@link
- * ForeignParticipantPolicy#isCurrentProvider} beim Lesen (ohne neues Ereignis wirksam). Bei
+ * ForeignParticipantPolicy#currentReason} beim Lesen (ohne neues Ereignis wirksam). Bei
  * mehreren fremden Beteiligungen desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden
  * und diese vor einer beendeten; sonst die kleinste Firmen-ID.
  */
@@ -37,7 +38,7 @@ public class ForeignParticipationService {
    * Konstruktor-Injektion.
    *
    * @param participants Teilnehmer-Repository (fremde Zeilen per {@code @GlobalQuery})
-   * @param policy Dienstleister-Regel
+   * @param policy Aufnahme-Regel (austauschbare Gruende)
    */
   public ForeignParticipationService(
       final TaskParticipantQueryRepository participants, final ForeignParticipantPolicy policy) {
@@ -64,12 +65,11 @@ public class ForeignParticipationService {
         continue;
       }
       final long firm = row.getParticipantTenantId();
+      final Optional<AdmissionReason> reason = policy.currentReason(taskTenantId, firm);
       final ForeignParticipationStatus status =
-          policy.isCurrentProvider(taskTenantId, firm)
-              ? ForeignParticipationStatus.ACTIVE
-              : ForeignParticipationStatus.ENDED;
+          reason.isPresent() ? ForeignParticipationStatus.ACTIVE : ForeignParticipationStatus.ENDED;
       final ForeignParticipation candidate =
-          new ForeignParticipation(status, firm, row.getExitKind() != null);
+          new ForeignParticipation(status, firm, reason.orElse(null), row.getExitKind() != null);
       if (rank(candidate) > rank(best)
           || (rank(candidate) == rank(best) && firm < best.firmTenantId())) {
         best = candidate;

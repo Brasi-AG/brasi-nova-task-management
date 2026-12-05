@@ -1,0 +1,31 @@
+package de.brasi.nova.taskmanagement.participant;
+
+/**
+ * Austauschbare Aufnahme-Regel fuer fremde Teilnehmer (Intake #153, Thema 5).
+ *
+ * <p>{@link ForeignParticipantPolicy} fragt alle Regeln (Spring-Beans dieses Typs) der Reihe nach;
+ * die erste, die zulaesst, liefert den Grund der Beteiligung. Eine neue Regel (etwa Verbund,
+ * Folgethema {@code tm-group-participants}) ist eine weitere Bean mit eigenem {@link
+ * AdmissionReason}; Policy und Aufrufer bleiben unveraendert. Regeln entscheiden nur ueber fremde
+ * Firmen; mandantengleiche Aufnahmen prueft die Policy selbst und fragt keine Regel.
+ */
+public interface ForeignAdmissionRule {
+
+  /**
+   * Grund, den diese Regel liefert, wenn sie zulaesst.
+   *
+   * @return der Grund, nie {@code null}
+   */
+  AdmissionReason reason();
+
+  /**
+   * Ob ein Nutzer der Firma {@code firmTenantId} jetzt Teilnehmer einer Aufgabe des Mandanten
+   * {@code ownerTenantId} sein darf. Die Gueltigkeit wird beim Aufruf ausgewertet; fehlt eine
+   * Grundlage, muss die Regel fail-closed {@code false} liefern.
+   *
+   * @param ownerTenantId Mandant der Aufgabe (Eigentuemer)
+   * @param firmTenantId fremde Firma des Nutzers ({@code PARTICIPANT_TENANT_ID})
+   * @return {@code true}, wenn die Regel zulaesst
+   */
+  boolean admits(long ownerTenantId, long firmTenantId);
+}

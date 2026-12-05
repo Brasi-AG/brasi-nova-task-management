@@ -9,23 +9,29 @@ import java.util.Objects;
  * @param status Stand der fremden Beteiligung
  * @param firmTenantId Firma der Beteiligung ({@code PARTICIPANT_TENANT_ID}, interne ID der Firma
  *     X); {@code null} bei {@link ForeignParticipationStatus#NONE}
+ * @param reason Grund der laufenden Beteiligung ({@link AdmissionReason}); nur bei {@link
+ *     ForeignParticipationStatus#ACTIVE} gesetzt, sonst {@code null}
  * @param exited ob der Teilnehmer selbst ausgetreten ist ({@code EXIT_KIND} gesetzt)
  */
 public record ForeignParticipation(
-    ForeignParticipationStatus status, Long firmTenantId, boolean exited) {
+    ForeignParticipationStatus status, Long firmTenantId, AdmissionReason reason, boolean exited) {
 
   private static final ForeignParticipation NONE =
-      new ForeignParticipation(ForeignParticipationStatus.NONE, null, false);
+      new ForeignParticipation(ForeignParticipationStatus.NONE, null, null, false);
 
   /**
    * Kompakter Konstruktor: Status Pflicht; eine Firma genau dann, wenn eine fremde Beteiligung
-   * besteht.
+   * besteht; ein Grund genau bei laufender Beteiligung.
    */
   public ForeignParticipation {
     Objects.requireNonNull(status, "status");
     if ((status == ForeignParticipationStatus.NONE) != (firmTenantId == null)) {
       throw new IllegalArgumentException(
           "Firma der Beteiligung genau bei fremder Beteiligung erwartet: " + status);
+    }
+    if ((status == ForeignParticipationStatus.ACTIVE) != (reason != null)) {
+      throw new IllegalArgumentException(
+          "Grund der Beteiligung genau bei laufender Beteiligung erwartet: " + status);
     }
   }
 
