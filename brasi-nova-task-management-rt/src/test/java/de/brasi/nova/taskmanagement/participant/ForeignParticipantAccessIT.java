@@ -265,8 +265,7 @@ class ForeignParticipantAccessIT {
       "fremder_teilnehmer_sieht_detail_mit_schreib_und_marker_links_ohne_pflege: 200,"
           + " update/add-comment/pin/flag/mute, keine participants/assignees, Tags von D, ohne"
           + " source")
-  void fremder_teilnehmer_sieht_detail_mit_schreib_und_marker_links_ohne_pflege()
-      throws Exception {
+  void fremder_teilnehmer_sieht_detail_mit_schreib_und_marker_links_ohne_pflege() throws Exception {
     final MockMvc mvc = buildMvc();
     final UUID taskId = createTaskWithForeignParticipant(mvc, "Foreign-Access-Detail");
 

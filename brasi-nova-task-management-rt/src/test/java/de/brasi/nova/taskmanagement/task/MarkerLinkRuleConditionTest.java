@@ -11,11 +11,11 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /**
- * Prueft ohne Spring-Kontext die Bedingung der Marker-Links am {@link TaskFacadeController}
- * (Intake #153, Thema 5 Teil 2): pin, flag und mute haengen an {@link
- * TaskHateoas.Specs#IS_WRITE_MEMBER}. Fuer Aufgaben im Kontext-Mandanten liefert die Spec die
- * Schreibmitgliedschaft, fuer fremde Aufgaben {@code isForeignWriteMember} (ACTIVE true, ENDED
- * false). Marker liegen im Mandanten der Person, fremde Teilnehmer duerfen sie also setzen.
+ * Prueft ohne Spring-Kontext die Bedingung der Marker-Links am {@link TaskFacadeController} (Intake
+ * #153, Thema 5 Teil 2): pin, flag und mute haengen an {@link TaskHateoas.Specs#IS_WRITE_MEMBER}.
+ * Fuer Aufgaben im Kontext-Mandanten liefert die Spec die Schreibmitgliedschaft, fuer fremde
+ * Aufgaben {@code isForeignWriteMember} (ACTIVE true, ENDED false). Marker liegen im Mandanten der
+ * Person, fremde Teilnehmer duerfen sie also setzen.
  */
 class MarkerLinkRuleConditionTest {
 
