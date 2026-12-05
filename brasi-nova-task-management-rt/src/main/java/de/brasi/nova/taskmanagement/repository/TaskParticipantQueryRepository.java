@@ -245,6 +245,117 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
   List<TaskParticipant> findActiveAssigneesByTaskId(@Param("taskId") Long taskId);
 
   /**
+   * Unique-Key-exakter Lookup der Teilnehmerzeile eines fremden Nutzers (Intake #153, Thema 5),
+   * OHNE Status-/{@code EXIT_KIND}-/{@code PARTICIPANT_KIND}-Filter. Gegenstueck zu {@link
+   * #findRowByUniqueKey} fuer Nutzer einer betreuten Firma: der V3-Unique-Key {@code (TASK_ID,
+   * PARTICIPANT_TENANT_ID, PARTICIPANT_REF)} wird mit der Firma des Nutzers statt mit dem Mandanten
+   * der Aufgabe belegt.
+   *
+   * <p>Anders als {@link #findRowByUniqueKey} ist {@code TENANT_ID = :tenantId} Teil des
+   * Praedikats: die Zeile eines fremden Teilnehmers liegt immer im Mandanten der Aufgabe (des
+   * Dienstleisters); eine Zeile mit abweichendem Basis-{@code TENANT_ID} gehoert nicht zu dieser
+   * Aufnahme. {@code :tenantId} wird automatisch vom KSF-{@code NovaQueryTenantValidator} aus dem
+   * {@code TenantContextHolder} gebunden. Die Klassifikation (reaktivieren, uebergehen, 409)
+   * erfolgt im Aufrufer.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param firmTenantId interne ID der Firma des Nutzers ({@code PARTICIPANT_TENANT_ID})
+   * @param participantRef UUID des Teilnehmers (PROD_BENUTZER.EXTERNALID)
+   * @return Liste mit 0 oder 1 Eintraegen (Unique-Key)
+   */
+  @NovaQuery(
+      value =
+          "SELECT * FROM TASK_PARTICIPANT "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID = :firmTenantId "
+              + "AND TASK_ID = :taskId "
+              + "AND PARTICIPANT_REF = :participantRef",
+      mssql =
+          "SELECT * FROM [dbo].[TASK_PARTICIPANT] "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID = :firmTenantId "
+              + "AND TASK_ID = :taskId "
+              + "AND PARTICIPANT_REF = :participantRef")
+  List<TaskParticipant> findForeignRowByUniqueKey(
+      @Param("taskId") Long taskId,
+      @Param("firmTenantId") Long firmTenantId,
+      @Param("participantRef") UUID participantRef);
+
+  /**
+   * Liefert alle aktiven fremden Assignees (ASSIGNEE_FLAG=1) einer Aufgabe (Intake #153, Thema 5):
+   * PERSON-Zeilen im Mandanten der Aufgabe, deren {@code PARTICIPANT_TENANT_ID} davon abweicht.
+   *
+   * <p>Gegenstueck zu {@link #findActiveAssigneesByTaskId}; {@code AssigneeService#updateAssignees}
+   * vergleicht die gewuenschte Menge mit beiden Listen (mandantengleiche und fremde Assignees).
+   * {@code :tenantId} wird automatisch vom KSF-{@code NovaQueryTenantValidator} aus dem {@code
+   * TenantContextHolder} gebunden.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @return alle aktiven fremden Assignee-Teilnehmer
+   */
+  @NovaQuery(
+      value =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM TASK_PARTICIPANT "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID = :taskId "
+              + "AND ASSIGNEE_FLAG = 1 "
+              + "AND EXIT_KIND IS NULL "
+              + "AND ENTITY_STATUS = 'ACTIVE'",
+      mssql =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM [dbo].[TASK_PARTICIPANT] "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID = :taskId "
+              + "AND ASSIGNEE_FLAG = 1 "
+              + "AND EXIT_KIND IS NULL "
+              + "AND ENTITY_STATUS = 'ACTIVE'")
+  List<TaskParticipant> findActiveForeignAssigneesByTaskId(@Param("taskId") Long taskId);
+
+  /**
+   * Sucht die aktiven fremden PERSON-Zeilen eines Nutzers an einer Aufgabe (Intake #153, Thema 5):
+   * Zeilen im Mandanten der Aufgabe, deren {@code PARTICIPANT_TENANT_ID} davon abweicht, auch
+   * ausgetretene ({@code EXIT_KIND} bleibt dem Aufrufer).
+   *
+   * <p>Gegenstueck zu {@link #findByTaskIdAndParticipantRef} fuer das Entfernen eines Nutzers ohne
+   * eigene mandantengleiche Zeile. Anders als {@link #findForeignPersonRows} keine
+   * {@code @GlobalQuery}: der Aufrufer arbeitet im Mandanten der Aufgabe. {@code :tenantId} wird
+   * automatisch vom KSF-{@code NovaQueryTenantValidator} aus dem {@code TenantContextHolder}
+   * gebunden.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param participantRef UUID des Teilnehmers (PROD_BENUTZER.EXTERNALID)
+   * @return die fremden Zeilen, nach {@code PARTICIPANT_TENANT_ID} sortiert
+   */
+  @NovaQuery(
+      value =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM TASK_PARTICIPANT "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID = :taskId "
+              + "AND PARTICIPANT_REF = :participantRef "
+              + "AND ENTITY_STATUS = 'ACTIVE' "
+              + "ORDER BY PARTICIPANT_TENANT_ID",
+      mssql =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM [dbo].[TASK_PARTICIPANT] "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID = :taskId "
+              + "AND PARTICIPANT_REF = :participantRef "
+              + "AND ENTITY_STATUS = 'ACTIVE' "
+              + "ORDER BY PARTICIPANT_TENANT_ID")
+  List<TaskParticipant> findForeignByTaskIdAndParticipantRef(
+      @Param("taskId") Long taskId, @Param("participantRef") UUID participantRef);
+
+  /**
    * Batch-Variante fuer die Inbox-Read-Anreicherung (BE-1): liefert ALLE aktiven {@link
    * TaskParticipant}-Rows der uebergebenen Aufgaben-Seite in EINER Abfrage (konstante Query-Zahl,
    * kein N+1).
