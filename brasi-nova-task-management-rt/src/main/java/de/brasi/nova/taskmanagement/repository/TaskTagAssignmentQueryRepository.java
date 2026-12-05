@@ -139,21 +139,26 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * korrekt, ohne dass sie im aktiven Katalog (GET /tags, snapshot.tags) wieder auftauchen. Nur die
    * Assignment-Seite ist tenant-scoped ({@code a.TENANT_ID = :tenantId}); die Tag-Seite umfasst
    * globale und Verbund-Tags, unsichtbare Verbund-Zuordnungen filtert der Aufrufer ({@link
-   * #findGroupTagRowsByTaskIds}). Alle drei Spalten stammen je Ergebniszeile aus derselben Zeile
-   * (auf {@link TaskTagRefRow} gemappt), nie ueber Listenreihenfolge. Genau EIN gebundener {@code
-   * :taskId}-Parameter (plus auto-{@code :tenantId}) -&gt; kein SQL-Parameterlimit-Risiko.
+   * #findGroupTagRowsByTaskIds}). Die setzende Firma der Zuordnung ({@code SETZENDE_FIRMA_ID},
+   * Intake #153, Thema 6) liefert das Feld {@code removable} im Detail. Alle Spalten stammen je
+   * Ergebniszeile aus derselben Zeile (auf {@link TaskTagRefRow} gemappt), nie ueber
+   * Listenreihenfolge. Genau EIN gebundener {@code :taskId}-Parameter (plus auto-{@code :tenantId})
+   * -&gt; kein SQL-Parameterlimit-Risiko.
    *
    * @param taskId interne Aufgaben-ID
-   * @return {@code (uuid, name, color)}-Tripel der aktiv zugeordneten Tags (beliebige Reihenfolge)
+   * @return {@code (uuid, name, color, settingFirmId)} der aktiv zugeordneten Tags (beliebige
+   *     Reihenfolge)
    */
   @NovaQuery(
       value =
-          "SELECT tag.EXTERNALID AS uuid, tag.BEZEICHNUNG AS name, tag.COLOR AS color"
+          "SELECT tag.EXTERNALID AS uuid, tag.BEZEICHNUNG AS name, tag.COLOR AS color,"
+              + " a.SETZENDE_FIRMA_ID AS settingFirmId"
               + " FROM TASK_TAG_ASSIGNMENT a"
               + " JOIN TASK_TAG tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId AND a.TASK_ID = :taskId",
       mssql =
-          "SELECT tag.EXTERNALID AS uuid, tag.BEZEICHNUNG AS name, tag.COLOR AS color"
+          "SELECT tag.EXTERNALID AS uuid, tag.BEZEICHNUNG AS name, tag.COLOR AS color,"
+              + " a.SETZENDE_FIRMA_ID AS settingFirmId"
               + " FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
               + " JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID"
               + " WHERE a.ENTITY_STATUS = 'ACTIVE' AND a.TENANT_ID = :tenantId AND a.TASK_ID = :taskId")

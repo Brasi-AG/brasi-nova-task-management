@@ -16,7 +16,15 @@ import java.util.UUID;
  *
  * @param id externe UUID des Tags (TASK_TAG.EXTERNALID)
  * @param name Tag-Name (BEZEICHNUNG / entryValue)
+ * <p>{@code removable} (Intake #153, Thema 6): wahr genau dann, wenn die betrachtende Firma die
+ * setzende Firma der Zuordnung ist; Altbestand ohne setzende Firma zaehlt als vom Mandanten der
+ * Aufgabe gesetzt. Im eigenen Pfad ist die betrachtende Firma der Mandant der Aufgabe, im Fremdpfad
+ * die Firma der Beteiligung des fremden Teilnehmers.
+ *
+ * @param id externe UUID des Tags (TASK_TAG.EXTERNALID)
+ * @param name Tag-Name (BEZEICHNUNG / entryValue)
  * @param color UI-Farbe als Hex-String ({@code #RRGGBB}/{@code #RGB}) oder {@code null}
+ * @param removable ob die betrachtende Firma die Zuordnung entfernen darf (sie hat sie gesetzt)
  */
 public record TagRefModel(
     @Schema(
@@ -29,4 +37,11 @@ public record TagRefModel(
                 "UI-Farbe des Tags als Hex-String (#RRGGBB oder #RGB) oder null bei neutralem Tag.",
             example = "#F87171",
             nullable = true)
-        String color) {}
+        String color,
+    @Schema(
+            description =
+                "Ob die betrachtende Firma diese Zuordnung entfernen darf: wahr genau dann, wenn"
+                    + " sie die Zuordnung gesetzt hat. Zuordnungen ohne setzende Firma"
+                    + " (Altbestand) gelten als vom Mandanten der Aufgabe gesetzt.",
+            example = "true")
+        boolean removable) {}
