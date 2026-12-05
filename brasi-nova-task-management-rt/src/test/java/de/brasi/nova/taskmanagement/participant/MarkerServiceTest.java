@@ -536,14 +536,11 @@ class MarkerServiceTest {
     givenForeignRead();
 
     assertThatThrownBy(() -> markerService.setPinned(TASK_EXTERNAL_ID, true))
-        .isInstanceOf(
-            io.keel.framework.api.security.permission.PermissionDeniedException.class);
+        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
     assertThatThrownBy(() -> markerService.setFlagged(TASK_EXTERNAL_ID, true))
-        .isInstanceOf(
-            io.keel.framework.api.security.permission.PermissionDeniedException.class);
+        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
     assertThatThrownBy(() -> markerService.setMuted(TASK_EXTERNAL_ID, true))
-        .isInstanceOf(
-            io.keel.framework.api.security.permission.PermissionDeniedException.class);
+        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
 
     org.mockito.Mockito.verifyNoInteractions(
         userStateService, userStateQueryRepository, inboxGenerationService, inboxSignalService);

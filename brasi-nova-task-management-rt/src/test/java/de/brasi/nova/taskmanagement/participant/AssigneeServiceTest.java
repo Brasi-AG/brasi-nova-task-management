@@ -5416,9 +5416,7 @@ class AssigneeServiceTest {
     when(membershipGuard.isWriteMember(taskId, target, PROVIDER_ID)).thenReturn(false);
 
     assertThatThrownBy(
-            () ->
-                service.exit(
-                    taskUuid, new ExitInput(ExitKind.HANDOVER, List.of(target), false)))
+            () -> service.exit(taskUuid, new ExitInput(ExitKind.HANDOVER, List.of(target), false)))
         .isInstanceOf(PermissionDeniedException.class);
     verify(membershipGuard).isWriteMember(taskId, target, PROVIDER_ID);
     verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
