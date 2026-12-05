@@ -29,6 +29,7 @@ import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.resolver.DictionaryResolverException;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.TaskCreateInput;
@@ -72,6 +73,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskCommandService {
 
   private static final Logger log = LoggerFactory.getLogger(TaskCommandService.class);
+
+  /** Neutrale 404-Meldung fuer unbekannte oder nicht sichtbare Aufgaben. */
+  private static final String TASK_NOT_FOUND = "Aufgabe nicht gefunden.";
 
   /** Text der MENTION aus der Aufgabenbeschreibung (Intake #190). */
   static final String DESCRIPTION_MENTION_TEXT = "Du wurdest in der Aufgabenbeschreibung erwaehnt.";
@@ -683,17 +687,61 @@ public class TaskCommandService {
    */
   @Transactional
   public void patch(final UUID taskExternalId, final TaskPatchInput input) {
+    // Akteurdaten VOR einem moeglichen Kontextwechsel lesen (CurrentActor liest den Mandanten aus
+    // dem TenantContextHolder).
     final CurrentActor actor = CurrentActor.require(userAccessor);
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
-    final Long taskId = task.getId();
+    // Eigene Lesung unveraendert zuerst. Nur wenn die Aufgabe im Kontext-Mandanten fehlt, der
+    // Fremdpfad (Intake #153, Thema 5): fremder Teilnehmer mit laufender Beziehung (WRITE), Rumpf
+    // unter dem Mandanten der Aufgabe; sonst neutrale 404.
+    final Optional<Task> own = taskRepository.findByUuid(taskExternalId.toString());
+    if (own.isEmpty()) {
+      final ForeignTaskAccess foreign =
+          membershipGuard
+              .resolveForeign(taskExternalId, tenantId, actorRef, TaskMembershipGuard.Mode.WRITE)
+              .orElseThrow(() -> new EntityNotFoundException(TASK_NOT_FOUND));
+      foreign.run(
+          () ->
+              doPatch(
+                  taskExternalId, foreign.task(), foreign.taskTenantId(), actorRef, input, true));
+      return;
+    }
+    final Task task = requireVisible(own.get(), tenantId);
 
     // Standard-Selfservice (Slice 2): WRITE-Member-Guard NACH Tenant-/ACTIVE-Check und VOR jeder
     // Mutation. Nur aktive, nicht ausgetretene PERSON-Mitglieder duerfen patchen; Non-/Ex-Member ->
     // neutrale 404 (keine History, kein Save, kein Bump/Invalidate).
-    membershipGuard.requireWriteMember(taskId, actorRef, tenantId);
+    membershipGuard.requireWriteMember(task.getId(), actorRef, tenantId);
+    doPatch(taskExternalId, task, tenantId, actorRef, input, false);
+  }
+
+  /**
+   * Rumpf von {@link #patch} nach Laden und Mitgliedschaftspruefung.
+   *
+   * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der Aufgabe
+   * ({@code tenantId} = D), der Verlauf wird in D geschrieben. Ein mitgeschicktes {@code tagIds}
+   * wird ignoriert (Entscheid 8b: die Tags von D bleiben unveraendert, kein 403). Fuer den fremden
+   * Akteur selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein Signal; Leser
+   * und Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden nicht
+   * aufgenommen ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
+   *
+   * @param taskExternalId externe UUID der Aufgabe (fuer Logs)
+   * @param task geladene, sichtbare Aufgabe
+   * @param tenantId Mandant der Aufgabe
+   * @param actorRef handelnde Person
+   * @param input Patch-Eingabe
+   * @param foreign ob der Akteur fremder Teilnehmer ist
+   */
+  private void doPatch(
+      final UUID taskExternalId,
+      final Task task,
+      final long tenantId,
+      final UUID actorRef,
+      final TaskPatchInput input,
+      final boolean foreign) {
+    final Long taskId = task.getId();
 
     // priorityCode (Intake #183): den Ziel-Code VOR jeder Mutation gegen das Dictionary aufloesen,
     // damit ein ungueltiger Code die Aufgabe unveraendert laesst (kein Verlauf, auch nicht fuer
@@ -827,8 +875,15 @@ public class TaskCommandService {
           newPriorityCode);
     }
 
+    // tagIds im Fremdpfad (Entscheid 8b): ignorieren, die Tags von D bleiben unveraendert.
+    if (foreign && input.tagIds().isPresent()) {
+      log.info(
+          "TaskCommandService.patch: tagIds eines fremden Teilnehmers fuer Aufgabe {} ignoriert.",
+          taskExternalId);
+    }
+
     // tagIds: PUT-Set-Semantik (R-PATCH)
-    if (input.tagIds().isPresent()) {
+    if (!foreign && input.tagIds().isPresent()) {
       final Set<UUID> desiredTagUuids =
           input.tagIds().get() != null ? input.tagIds().get() : Set.of();
 
@@ -1105,6 +1160,11 @@ public class TaskCommandService {
             mentionRecipients.notifyTargets().size(),
             mentionRecipients.admitted().size());
       }
+      // Fremder Akteur (Intake #153, Thema 5): kein Bump und kein Signal fuer ihn selbst, nur fuer
+      // Leser und Teilnehmer aus D.
+      if (foreign) {
+        readerRefs.remove(actorRef);
+      }
       // Gleiche deduplizierte Menge fuer atomaren Generation-Bump und Signal nach Commit.
       if (!readerRefs.isEmpty()) {
         inboxGenerationService.bumpSorted(tenantId, readerRefs);
@@ -1306,29 +1366,21 @@ public class TaskCommandService {
   }
 
   /**
-   * Laedt eine Aufgabe anhand ihrer externen UUID und prueft die Mandantenzugehoerigkeit.
+   * Mandantenfremde oder logisch deaktivierte Aufgabe ergibt dieselbe neutrale 404 wie eine
+   * unbekannte.
    *
-   * <p>Beide Fehlerfaelle (nicht gefunden / fremder Mandant) liefern eine identische, neutrale
-   * {@link EntityNotFoundException} (HTTP 404), um keine Existenz-Information preiszugeben (arch-v2
-   * §8 / Cross-Tenant-Disclosure-Schutz).
-   *
-   * @param taskExternalId externe UUID der Aufgabe
+   * @param task geladene Aufgabe
    * @param tenantId erwarteter Mandanten-Schluessel
-   * @return die gefundene Aufgabe
-   * @throws EntityNotFoundException wenn nicht gefunden oder fremdem Tenant zugehoerig (HTTP 404)
+   * @return die Aufgabe
+   * @throws EntityNotFoundException wenn fremdem Tenant zugehoerig oder deaktiviert (HTTP 404)
    */
-  private Task requireTask(final UUID taskExternalId, final long tenantId) {
-    final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
-    if (opt.isEmpty()) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
-    }
-    final Task task = opt.get();
+  private static Task requireVisible(final Task task, final long tenantId) {
     if (!Objects.equals(tenantId, task.getTenantId())) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
     // Final-Review P1-1: logisch deaktivierte Aufgaben neutral wie fremder Tenant maskieren (404).
     if (task.getEntityState() != io.keel.framework.api.model.EntityState.ACTIVE) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
     return task;
   }

@@ -1,7 +1,6 @@
 package de.brasi.nova.taskmanagement.attachment;
 
 import de.brasi.nova.taskmanagement.attachment.model.AttachmentModel;
-import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.repository.TaskAttachmentQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
 import io.keel.framework.api.security.user.UserAccessor;
@@ -69,8 +68,12 @@ public class AttachmentUploadService {
    */
   public List<AttachmentModel> upload(final UUID taskExternalId, final List<MultipartFile> files) {
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    final Task task = taskAccess.requireWriteMember(taskExternalId, actor);
-    final long activeCount = attachmentRepository.countActiveTaskAttachments(task.getId());
+    // Fremdpfad (Intake #153, Thema 5): die Zaehlung laeuft im Mandanten der Aufgabe.
+    final long activeCount =
+        taskAccess.withWriteMember(
+            taskExternalId,
+            actor,
+            (task, foreign) -> attachmentRepository.countActiveTaskAttachments(task.getId()));
     final List<PreparedAttachment> prepared =
         preparer.prepare(actor.tenant().id(), Math.toIntExact(activeCount), files);
     return commandService.storeTaskAttachments(taskExternalId, prepared);

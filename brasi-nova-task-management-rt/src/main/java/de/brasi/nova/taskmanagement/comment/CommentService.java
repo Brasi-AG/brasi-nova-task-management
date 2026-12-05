@@ -23,6 +23,7 @@ import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
@@ -60,6 +61,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class CommentService {
 
   private static final Logger log = LoggerFactory.getLogger(CommentService.class);
+
+  /** Neutrale 404-Meldung fuer unbekannte oder nicht sichtbare Aufgaben. */
+  private static final String TASK_NOT_FOUND = "Aufgabe nicht gefunden.";
 
   private final BaseTaskRepository taskRepository;
   private final BaseTaskCommentRepository commentRepository;
@@ -184,18 +188,70 @@ public class CommentService {
     Objects.requireNonNull(
         attachments, "Die Liste der Anhänge darf nicht null sein (leer für keinen Anhang).");
 
+    // Akteurdaten VOR einem moeglichen Kontextwechsel lesen (CurrentActor liest den Mandanten aus
+    // dem TenantContextHolder).
     final CurrentActor actor = CurrentActor.require(userAccessor);
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
 
-    final Task task = requireTask(taskExternalId, tenantId);
-    final Long taskId = task.getId();
+    // Eigene Lesung unveraendert zuerst. Nur wenn die Aufgabe im Kontext-Mandanten fehlt, der
+    // Fremdpfad (Intake #153, Thema 5): fremder Teilnehmer mit laufender Beziehung (WRITE), Rumpf
+    // unter dem Mandanten der Aufgabe; sonst neutrale 404.
+    final Optional<Task> own = taskRepository.findByUuid(taskExternalId.toString());
+    if (own.isEmpty()) {
+      final ForeignTaskAccess foreign =
+          membershipGuard
+              .resolveForeign(taskExternalId, tenantId, actorRef, TaskMembershipGuard.Mode.WRITE)
+              .orElseThrow(() -> new EntityNotFoundException(TASK_NOT_FOUND));
+      return foreign.call(
+          () ->
+              doCreateComment(
+                  taskExternalId,
+                  foreign.task(),
+                  foreign.taskTenantId(),
+                  actorRef,
+                  input,
+                  attachments,
+                  true));
+    }
+    final Task task = requireVisible(own.get(), tenantId);
 
     // Standard-Selfservice (Slice 3): WRITE-Member-Guard NACH Tenant-/ACTIVE-Check und VOR jeder
     // Mutation. Nur aktive, nicht ausgetretene PERSON-Mitglieder duerfen kommentieren;
     // Non-/Ex-Member
     // -> neutrale 404 (kein Kommentar, kein Count/Activity-Bump, kein Notify).
-    membershipGuard.requireWriteMember(taskId, actorRef, tenantId);
+    membershipGuard.requireWriteMember(task.getId(), actorRef, tenantId);
+    return doCreateComment(taskExternalId, task, tenantId, actorRef, input, attachments, false);
+  }
+
+  /**
+   * Rumpf von {@link #createComment(UUID, CommentCreateInput, List)} nach Laden und
+   * Mitgliedschaftspruefung.
+   *
+   * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der Aufgabe
+   * ({@code tenantId} = D). Erwaehnte Nicht-Mitglieder werden verworfen ({@code
+   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch); fuer den fremden Akteur
+   * selbst gibt es keinen Generation-Bump und kein Signal, Leser und Teilnehmer aus D werden wie
+   * bisher bedient.
+   *
+   * @param taskExternalId externe UUID der Aufgabe
+   * @param task geladene, sichtbare Aufgabe
+   * @param tenantId Mandant der Aufgabe
+   * @param actorRef kommentierende Person
+   * @param input Kommentar-Eingabe
+   * @param attachments vorbereitete Anhaenge, nie {@code null}
+   * @param foreign ob der Akteur fremder Teilnehmer ist
+   * @return {@link CommentModel} des neuen Kommentars
+   */
+  private CommentModel doCreateComment(
+      final UUID taskExternalId,
+      final Task task,
+      final long tenantId,
+      final UUID actorRef,
+      final CommentCreateInput input,
+      final List<PreparedAttachment> attachments,
+      final boolean foreign) {
+    final Long taskId = task.getId();
 
     // Eltern-Kommentar aufloesen (falls angegeben)
     TaskComment parentComment = null;
@@ -412,6 +468,10 @@ public class CommentService {
           assigneeRef);
     }
 
+    // Fremder Akteur (Intake #153, Thema 5): kein Bump und kein Signal fuer ihn selbst.
+    if (foreign) {
+      readerRefs.remove(actorRef);
+    }
     // TASK-save vor global UUID-sortiertem Bump; Signal fuer exakt dieselbe deduplizierte Menge.
     if (!readerRefs.isEmpty()) {
       inboxGenerationService.bumpSorted(tenantId, readerRefs);
@@ -517,29 +577,21 @@ public class CommentService {
   }
 
   /**
-   * Laedt eine Aufgabe anhand ihrer externen UUID und prueft die Mandantenzugehoerigkeit.
+   * Mandantenfremde oder logisch deaktivierte Aufgabe ergibt dieselbe neutrale 404 wie eine
+   * unbekannte.
    *
-   * <p>Beide Fehlerfaelle (nicht gefunden / fremder Mandant) liefern eine identische, neutrale
-   * {@link EntityNotFoundException} (HTTP 404), um keine Existenz-Information preiszugeben (arch-v2
-   * §8 / Cross-Tenant-Disclosure-Schutz).
-   *
-   * @param taskExternalId externe UUID der Aufgabe
+   * @param task geladene Aufgabe
    * @param tenantId erwarteter Mandanten-Schluessel
-   * @return die gefundene Aufgabe
-   * @throws EntityNotFoundException wenn nicht gefunden oder fremdem Tenant zugehoerig (HTTP 404)
+   * @return die Aufgabe
+   * @throws EntityNotFoundException wenn fremdem Tenant zugehoerig oder deaktiviert (HTTP 404)
    */
-  private Task requireTask(final UUID taskExternalId, final long tenantId) {
-    final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
-    if (opt.isEmpty()) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
-    }
-    final Task task = opt.get();
+  private static Task requireVisible(final Task task, final long tenantId) {
     if (!Objects.equals(tenantId, task.getTenantId())) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
     // Final-Review P1-1: logisch deaktivierte Aufgaben neutral wie fremder Tenant maskieren (404).
     if (task.getEntityState() != io.keel.framework.api.model.EntityState.ACTIVE) {
-      throw new EntityNotFoundException("Aufgabe nicht gefunden.");
+      throw new EntityNotFoundException(TASK_NOT_FOUND);
     }
     return task;
   }

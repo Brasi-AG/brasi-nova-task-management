@@ -2032,4 +2032,103 @@ class CommentServiceTest {
     u.setLoginName("test");
     return u;
   }
+
+  // ---- Intake #153 Thema 5: fremde Teilnehmer schreiben ---------------------------------------
+
+  private static final long FOREIGN_TASK_TENANT_ID = 591L;
+  private static final UUID FOREIGN_TASK_TENANT_UUID =
+      UUID.fromString("00000059-0000-0059-0000-000000000591");
+  private static final UUID FOREIGN_TASK_UUID =
+      UUID.fromString("00000059-0000-0059-0000-0000000005a1");
+  private static final Long FOREIGN_TASK_ID = 5910L;
+  private static final UUID D_READER = UUID.fromString("00000059-0000-0059-0000-0000000005b1");
+
+  @Test
+  @DisplayName(
+      "#153 fremd ACTIVE: Kommentar unter D, Erwaehnung eines Nicht-Mitglieds verworfen,"
+          + " kein Bump/Signal fuer den Akteur")
+  void i153_foreign_active_comments_and_drops_non_member_mention() {
+    givenForeignWrite();
+    stubSave();
+    final java.util.concurrent.atomic.AtomicReference<Long> tenantInside =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(FOREIGN_TASK_ID))
+        .thenAnswer(
+            inv -> {
+              tenantInside.set(TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+              return List.of(userState(ACTOR_REF), userState(D_READER));
+            });
+    when(userReadRepository.findActiveByUuids(any()))
+        .thenReturn(List.of(userWith(ALICE_UUID), userWith(BOB_UUID)));
+    when(membershipGuard.isWriteMember(any(), eq(ALICE_UUID), anyLong())).thenReturn(true);
+    when(membershipGuard.isWriteMember(any(), eq(BOB_UUID), anyLong())).thenReturn(false);
+    // Wie AssigneeService#mayAddParticipants: im Fremd-Kontext nie.
+    when(assigneeService.mayAddParticipants())
+        .thenAnswer(
+            inv -> !de.brasi.nova.taskmanagement.security.ForeignTaskAccess.foreignScopeActive());
+
+    service.createComment(
+        FOREIGN_TASK_UUID,
+        new CommentCreateInput("Hallo.", null, List.of(ALICE_UUID, BOB_UUID), List.of()));
+
+    assertThat(tenantInside.get()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+    verify(membershipGuard, never()).requireWriteMember(any(), any(), anyLong());
+    verify(commentRepository).save(any());
+    verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
+    verifyMention(ALICE_UUID, FOREIGN_TASK_ID);
+    verify(notificationService, never())
+        .emit(eq(BOB_UUID), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(D_READER)));
+    verify(inboxGenerationService, never())
+        .bumpSorted(anyLong(), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+    verify(inboxSignalService, never())
+        .invalidate(anyLong(), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+    assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
+  }
+
+  @Test
+  @DisplayName("#153 fremd ohne WRITE-Zugang (z. B. ENDED): neutrale 404 ohne Kommentar")
+  void i153_foreign_without_write_access_is_404() {
+    when(taskRepository.findByUuid(FOREIGN_TASK_UUID.toString())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                service.createComment(
+                    FOREIGN_TASK_UUID,
+                    new CommentCreateInput("Hallo.", null, List.of(), List.of())))
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
+    verify(membershipGuard)
+        .resolveForeign(FOREIGN_TASK_UUID, TENANT_ID, ACTOR_REF, TaskMembershipGuard.Mode.WRITE);
+    verify(commentRepository, never()).save(any());
+  }
+
+  /** Fremde Aufgabe in D, fuer den Akteur aus X per WRITE aufloesbar (laufende Beziehung). */
+  private void givenForeignWrite() {
+    final Task task = taskWithId(FOREIGN_TASK_ID, FOREIGN_TASK_UUID, 0);
+    task.setTenantId(FOREIGN_TASK_TENANT_ID);
+    when(taskRepository.findByUuid(FOREIGN_TASK_UUID.toString())).thenReturn(Optional.empty());
+    when(membershipGuard.resolveForeign(
+            FOREIGN_TASK_UUID, TENANT_ID, ACTOR_REF, TaskMembershipGuard.Mode.WRITE))
+        .thenReturn(
+            Optional.of(
+                new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
+                    task,
+                    new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT_ID),
+                    new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+                        de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+                        TENANT_ID,
+                        de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+                        false))));
+  }
+
+  private static de.brasi.nova.taskmanagement.entity.TaskUserState userState(final UUID ref) {
+    final de.brasi.nova.taskmanagement.entity.TaskUserState state =
+        new de.brasi.nova.taskmanagement.entity.TaskUserState();
+    state.setUserRef(ref);
+    return state;
+  }
 }

@@ -21,6 +21,8 @@ import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -159,11 +161,26 @@ public class AttachmentCommandService {
   @Transactional
   public List<AttachmentModel> storeTaskAttachments(
       final UUID taskExternalId, final List<PreparedAttachment> prepared) {
+    // Akteurdaten VOR einem moeglichen Kontextwechsel lesen (Fremdpfad, Intake #153 Thema 5).
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
+    return taskAccess.withWriteMember(
+        taskExternalId,
+        actor,
+        (task, foreign) -> doStoreTaskAttachments(taskExternalId, task, actorRef, prepared, foreign));
+  }
 
-    final Task task = taskAccess.requireWriteMember(taskExternalId, actor);
+  /**
+   * Rumpf von {@link #storeTaskAttachments} nach Laden und Mitgliedschaftspruefung; laeuft beim
+   * fremden Teilnehmer unter dem Mandanten der Aufgabe (D), ohne Bump und Signal fuer ihn selbst.
+   */
+  private List<AttachmentModel> doStoreTaskAttachments(
+      final UUID taskExternalId,
+      final Task task,
+      final UUID actorRef,
+      final List<PreparedAttachment> prepared,
+      final boolean foreign) {
+    final long tenantId = task.getTenantId();
     final Long taskId = task.getId();
 
     final long activeCount = attachmentRepository.countActiveTaskAttachments(taskId);
@@ -187,9 +204,7 @@ public class AttachmentCommandService {
       historyService.record(taskId, tenantId, actorRef, HISTORY_ATTACHED, attachment.getFileName());
     }
 
-    readerRefs.add(actorRef);
-    inboxGenerationService.bumpSorted(tenantId, readerRefs);
-    inboxSignalService.invalidate(tenantId, readerRefs);
+    bumpReadersAndActor(tenantId, readerRefs, actorRef, foreign);
 
     log.info(
         "AttachmentCommandService.storeTaskAttachments: {} Anhang/Anhaenge an Aufgabe {} (id={})"
@@ -242,11 +257,32 @@ public class AttachmentCommandService {
    */
   @Transactional
   public void remove(final UUID taskExternalId, final UUID attachmentId) {
+    // Akteurdaten VOR einem moeglichen Kontextwechsel lesen (Fremdpfad, Intake #153 Thema 5).
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    final long tenantId = actor.tenant().id();
+    final long contextTenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
+    taskAccess.withWriteMember(
+        taskExternalId,
+        actor,
+        (task, foreign) -> {
+          doRemove(taskExternalId, attachmentId, task, actorRef, contextTenantId, foreign);
+          return null;
+        });
+  }
 
-    final Task task = taskAccess.requireWriteMember(taskExternalId, actor);
+  /**
+   * Rumpf von {@link #remove} nach Laden und Mitgliedschaftspruefung; laeuft beim fremden
+   * Teilnehmer unter dem Mandanten der Aufgabe (D), ohne Bump und Signal fuer ihn selbst. Die
+   * Ersteller-Rolle prueft der Fremdpfad an der fremden Teilnehmerzeile der Firma des Akteurs.
+   */
+  private void doRemove(
+      final UUID taskExternalId,
+      final UUID attachmentId,
+      final Task task,
+      final UUID actorRef,
+      final long contextTenantId,
+      final boolean foreign) {
+    final long tenantId = task.getTenantId();
     final Long taskId = task.getId();
 
     // Kommentar-Anhaenge sind unveraenderlich und ueber die Aufgabe nicht entfernbar.
@@ -256,7 +292,7 @@ public class AttachmentCommandService {
             .findFirst()
             .orElseThrow(() -> new EntityNotFoundException(ATTACHMENT_NOT_FOUND));
 
-    requireMayRemove(taskId, actorRef, attachment);
+    requireMayRemove(taskId, actorRef, attachment, foreign ? contextTenantId : null);
 
     // Leser VOR der ersten Schreibung materialisieren (Sperrfolge, Karte participants-actions).
     final Set<UUID> readerRefs = readerRefs(taskId);
@@ -273,9 +309,7 @@ public class AttachmentCommandService {
 
     historyService.record(taskId, tenantId, actorRef, HISTORY_REMOVED, attachment.getFileName());
 
-    readerRefs.add(actorRef);
-    inboxGenerationService.bumpSorted(tenantId, readerRefs);
-    inboxSignalService.invalidate(tenantId, readerRefs);
+    bumpReadersAndActor(tenantId, readerRefs, actorRef, foreign);
 
     log.info(
         "AttachmentCommandService.remove: Anhang {} der Aufgabe {} (id={}) von Akteur {} in Mandant"
@@ -306,18 +340,51 @@ public class AttachmentCommandService {
    * hochgeladen, ist keine Lesung der Teilnehmerzeile noetig.
    */
   private void requireMayRemove(
-      final Long taskId, final UUID actorRef, final TaskAttachment attachment) {
+      final Long taskId,
+      final UUID actorRef,
+      final TaskAttachment attachment,
+      final Long foreignFirmTenantId) {
     if (actorRef.equals(attachment.getUploadedByRef())) {
       return;
     }
+    // Fremder Teilnehmer (Intake #153, Thema 5): die eigene Zeile ist die fremde Teilnehmerzeile
+    // der Firma des Akteurs (Kontext-Mandant), nicht die Zeile aus D.
+    final Optional<TaskParticipant> ownRow =
+        foreignFirmTenantId == null
+            ? participantQueryRepository.findByTaskIdAndParticipantRef(taskId, actorRef).stream()
+                .findFirst()
+            : participantQueryRepository
+                .findForeignByTaskIdAndParticipantRef(taskId, actorRef)
+                .stream()
+                .filter(
+                    row ->
+                        Objects.equals(
+                            row.getParticipantTenantId(), foreignFirmTenantId))
+                .findFirst();
     final boolean creator =
-        participantQueryRepository.findByTaskIdAndParticipantRef(taskId, actorRef).stream()
-            .findFirst()
-            .map(row -> row.getExitKind() == null && row.isCreatorFlag())
-            .orElse(false);
+        ownRow.map(row -> row.getExitKind() == null && row.isCreatorFlag()).orElse(false);
     if (!creator) {
       throw new PermissionDeniedException(REMOVE_REQUIRED_ROLE, REMOVE_ROLE_MESSAGE);
     }
+  }
+
+  /**
+   * Genau ein sortierter Bump und ein Signal fuer die Leser und den Akteur. Ein fremder Teilnehmer
+   * (Intake #153, Thema 5) hat in D keinen eigenen Posteingang: er faellt heraus, Leser und
+   * Teilnehmer aus D bleiben.
+   */
+  private void bumpReadersAndActor(
+      final long tenantId, final Set<UUID> readerRefs, final UUID actorRef, final boolean foreign) {
+    if (foreign) {
+      readerRefs.remove(actorRef);
+    } else {
+      readerRefs.add(actorRef);
+    }
+    if (readerRefs.isEmpty()) {
+      return;
+    }
+    inboxGenerationService.bumpSorted(tenantId, readerRefs);
+    inboxSignalService.invalidate(tenantId, readerRefs);
   }
 
   /**

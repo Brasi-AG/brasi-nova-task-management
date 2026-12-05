@@ -77,7 +77,9 @@ public class CommentAttachmentService {
   public CommentModel createCommentWithAttachments(
       final UUID taskExternalId, final CommentCreateInput input, final List<MultipartFile> files) {
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    taskAccess.requireWriteMember(taskExternalId, actor);
+    // Nur Vorpruefung (404 vor jeder Dateipruefung), auch fuer fremde Teilnehmer (Intake #153,
+    // Thema 5); den Fremdpfad der Schreibung geht CommentService selbst.
+    taskAccess.withWriteMember(taskExternalId, actor, (task, foreign) -> task);
     final List<PreparedAttachment> prepared =
         preparer.prepare(actor.tenant().id(), NO_ACTIVE_ATTACHMENTS, files);
     return commentService.createComment(taskExternalId, input, prepared);

@@ -5283,4 +5283,30 @@ class AssigneeServiceTest {
     verify(inboxSignalService).invalidate(eq(TENANT_ID), signalled.capture());
     assertThat(signalled.getValue()).contains(OWN_REF).doesNotContain(FOREIGN_REF);
   }
+
+  @Test
+  @DisplayName(
+      "#153 mayAddParticipants: im Fremd-Kontext nie, auch mit TASK_WRITE; danach wieder wie"
+          + " bisher")
+  void i153_may_add_participants_false_in_foreign_scope() {
+    when(permissionEvaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE))
+        .thenReturn(true);
+    final de.brasi.nova.taskmanagement.entity.Task task =
+        new de.brasi.nova.taskmanagement.entity.Task();
+    task.setId(5910L);
+    task.setTenantId(591L);
+    final de.brasi.nova.taskmanagement.security.ForeignTaskAccess foreign =
+        new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
+            task,
+            new io.keel.framework.api.security.tenant.TenantInfo(
+                UUID.fromString("00000059-0000-0059-0000-000000000591"), 591L),
+            new ForeignParticipation(
+                ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, false));
+
+    final Boolean insideForeignScope = foreign.call(() -> service.mayAddParticipants());
+    final boolean afterForeignScope = service.mayAddParticipants();
+
+    assertThat(insideForeignScope).isFalse();
+    assertThat(afterForeignScope).isTrue();
+  }
 }

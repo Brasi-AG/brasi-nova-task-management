@@ -23,6 +23,7 @@ import de.brasi.nova.taskmanagement.repository.TaskHandoverQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
+import de.brasi.nova.taskmanagement.security.ForeignTaskAccess;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import de.brasi.nova.taskmanagement.task.TaskHistoryService;
@@ -1382,10 +1383,14 @@ public class AssigneeService {
    * <p>Genutzt vom Kommentar mit Erwaehnung (Intake #156) und von der Uebergabe an Nicht-Mitglieder
    * ({@link #exit}), die effektiv ebenfalls jemanden hinzufuegt.
    *
-   * @return {@code true}, wenn der Akteur die Berechtigung hat
+   * <p>Im Fremd-Kontext ({@link ForeignTaskAccess#foreignScopeActive()}, Intake #153 Thema 5) nie:
+   * ein fremder Teilnehmer nimmt weder ueber Erwaehnung noch ueber Uebergabe jemanden auf.
+   *
+   * @return {@code true}, wenn der Akteur die Berechtigung hat und nicht im Fremd-Kontext handelt
    */
   public boolean mayAddParticipants() {
-    return permissionEvaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE);
+    return permissionEvaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE)
+        && !ForeignTaskAccess.foreignScopeActive();
   }
 
   /**
