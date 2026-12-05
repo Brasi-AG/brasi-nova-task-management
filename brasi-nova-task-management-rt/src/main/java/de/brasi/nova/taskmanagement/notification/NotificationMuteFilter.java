@@ -4,9 +4,12 @@ import de.brasi.nova.taskmanagement.entity.TaskUserState;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -158,5 +161,45 @@ public class NotificationMuteFilter {
       return List.copyOf(candidates);
     }
     return candidates.stream().filter(ref -> !muted.contains(ref)).toList();
+  }
+
+  /**
+   * Entfernt die stummgeschalteten fremden Personen aus den Empfaengern je Firma (Intake #153,
+   * Thema 5 Teil 2). Gleiche Ausnahmeliste wie {@link #withoutMuted}.
+   *
+   * <p>Ohne eigene Abfrage: das Mute-Ergebnis stammt aus der State-Lesung in X, die {@link
+   * ForeignRecipientReader} je Firma genau einmal unter {@code PersonalScope#inTenantOf}(X) macht
+   * (zugleich Quelle der Abmeldung). Eine Lesung im Kontext D saehe den State von X nicht, ein Scan
+   * ueber fremde {@code USER_TENANT_ID} ist wegen des Deadlock-Musters (#167) ausgeschlossen.
+   *
+   * @param typeCode Typ-CODE der geplanten Benachrichtigung
+   * @param recipients fremde Empfaenger samt Mute-Ergebnis je Firma
+   * @return Empfaenger je Firma ohne die stummen Personen (Reihenfolge bleibt erhalten); Firmen
+   *     ohne verbleibende Empfaenger fehlen
+   */
+  public Map<Long, List<UUID>> withoutMutedForeign(
+      final String typeCode, final ForeignRecipients recipients) {
+    if (!isMutable(typeCode) || recipients.mutedRefsByTenant().isEmpty()) {
+      return recipients.recipientsByTenant();
+    }
+    final Map<Long, List<UUID>> result = new TreeMap<>();
+    int suppressed = 0;
+    for (final Map.Entry<Long, List<UUID>> entry : recipients.recipientsByTenant().entrySet()) {
+      final Set<UUID> muted = recipients.mutedRefsByTenant().getOrDefault(entry.getKey(), Set.of());
+      final List<UUID> loud =
+          entry.getValue().stream().filter(ref -> !muted.contains(ref)).toList();
+      suppressed += entry.getValue().size() - loud.size();
+      if (!loud.isEmpty()) {
+        result.put(entry.getKey(), loud);
+      }
+    }
+    if (suppressed > 0) {
+      log.debug(
+          "NotificationMuteFilter: {} fremde Empfaenger haben die Aufgabe stummgeschaltet -"
+              + " {}-Benachrichtigung unterdrueckt.",
+          suppressed,
+          typeCode);
+    }
+    return Collections.unmodifiableMap(result);
   }
 }

@@ -81,7 +81,12 @@ class DueReminderEmitterTest {
         mock(BaseTaskReminderReceiptRepository.class);
     final NotificationService notifications = mock(NotificationService.class);
     final InboxSignalService signals = mock(InboxSignalService.class);
-    final DueReminderEmitter emitter = new DueReminderEmitter(receipts, notifications, signals);
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(
+            receipts,
+            notifications,
+            signals,
+            mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class));
     final UUID recipient = UUID.randomUUID();
 
     emitter.emitOnce(7L, 70L, recipient, LocalDate.now(), "Faellig", true);
@@ -98,7 +103,12 @@ class DueReminderEmitterTest {
         mock(BaseTaskReminderReceiptRepository.class);
     final NotificationService notifications = mock(NotificationService.class);
     final InboxSignalService signals = mock(InboxSignalService.class);
-    final DueReminderEmitter emitter = new DueReminderEmitter(receipts, notifications, signals);
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(
+            receipts,
+            notifications,
+            signals,
+            mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class));
     final UUID recipient = UUID.randomUUID();
 
     emitter.emitOnce(7L, 70L, recipient, LocalDate.now(), "Faellig", false);
@@ -107,5 +117,56 @@ class DueReminderEmitterTest {
     verify(notifications, times(1))
         .emit(eq(recipient), eq(70L), eq(NotificationTypeCodes.DUE), any(), any(), any(), any());
     verify(signals, times(1)).invalidate(7L, List.of(recipient));
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: DUE an fremde Assignees ----
+
+  @Test
+  void foreignRecipientGetsDueInFirmXWhileReceiptStaysInTaskTenant() {
+    final BaseTaskReminderReceiptRepository receipts =
+        mock(BaseTaskReminderReceiptRepository.class);
+    final NotificationService notifications = mock(NotificationService.class);
+    final InboxSignalService signals = mock(InboxSignalService.class);
+    final de.brasi.nova.taskmanagement.participant.PersonalScope scope =
+        mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class);
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(receipts, notifications, signals, scope);
+    final java.util.UUID ref = java.util.UUID.randomUUID();
+
+    emitter.emitOnce(7L, 42L, ref, 9L, java.time.LocalDate.of(2026, 12, 5), "Titel", false);
+
+    verify(receipts)
+        .save(org.mockito.ArgumentMatchers.argThat(r -> Long.valueOf(7L).equals(r.getTenantId())));
+    verify(scope)
+        .emit(
+            eq(9L),
+            eq(ref),
+            eq(42L),
+            eq(de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes.DUE),
+            eq(de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationSeverityCodes.WARN),
+            eq("Aufgabe faellig: Titel"),
+            eq("Titel"),
+            org.mockito.ArgumentMatchers.isNull());
+    org.mockito.Mockito.verifyNoInteractions(notifications);
+    verify(signals).invalidate(9L, java.util.List.of(ref));
+  }
+
+  @Test
+  void mutedForeignRecipientGetsSignalButNoDue() {
+    final BaseTaskReminderReceiptRepository receipts =
+        mock(BaseTaskReminderReceiptRepository.class);
+    final NotificationService notifications = mock(NotificationService.class);
+    final InboxSignalService signals = mock(InboxSignalService.class);
+    final de.brasi.nova.taskmanagement.participant.PersonalScope scope =
+        mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class);
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(receipts, notifications, signals, scope);
+    final java.util.UUID ref = java.util.UUID.randomUUID();
+
+    emitter.emitOnce(7L, 42L, ref, 9L, java.time.LocalDate.of(2026, 12, 5), "Titel", true);
+
+    verify(receipts).save(any());
+    org.mockito.Mockito.verifyNoInteractions(scope, notifications);
+    verify(signals).invalidate(9L, java.util.List.of(ref));
   }
 }

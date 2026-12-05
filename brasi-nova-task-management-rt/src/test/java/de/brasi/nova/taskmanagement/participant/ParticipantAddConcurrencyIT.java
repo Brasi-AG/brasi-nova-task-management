@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
@@ -663,6 +664,8 @@ class ParticipantAddConcurrencyIT {
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
         final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader,
         final JdbcTemplate probeJdbc) {
       super(
           taskRepository,
@@ -681,7 +684,9 @@ class ParticipantAddConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
       this.probeJdbc = probeJdbc;
     }
 
@@ -897,6 +902,8 @@ class ParticipantAddConcurrencyIT {
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
         final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader,
         final JdbcTemplate jdbcTemplate) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
@@ -921,6 +928,8 @@ class ParticipantAddConcurrencyIT {
           foreignParticipantPolicy,
           foreignParticipationService,
           firmReadRepository,
+          personalScope,
+          foreignRecipientReader,
           jdbcTemplate);
     }
   }

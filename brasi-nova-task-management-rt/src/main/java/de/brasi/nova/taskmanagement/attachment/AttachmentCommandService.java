@@ -6,7 +6,9 @@ import de.brasi.nova.taskmanagement.entity.TaskAttachment;
 import de.brasi.nova.taskmanagement.entity.TaskParticipant;
 import de.brasi.nova.taskmanagement.entity.TaskUserState;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskAttachmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
@@ -19,11 +21,14 @@ import io.keel.framework.api.security.permission.PermissionDeniedException;
 import io.keel.framework.api.security.user.UserAccessor;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,6 +87,8 @@ public class AttachmentCommandService {
   private final InboxSignalService inboxSignalService;
   private final AttachmentModelMapper modelMapper;
   private final AttachmentProperties properties;
+  private final PersonalScope personalScope;
+  private final ForeignRecipientReader foreignRecipientReader;
 
   /**
    * Konstruktor-Injektion aller Abhaengigkeiten. Oeffentlich, weil Test-Unterklassen den Seam
@@ -112,7 +119,9 @@ public class AttachmentCommandService {
       final InboxGenerationService inboxGenerationService,
       final InboxSignalService inboxSignalService,
       final AttachmentModelMapper modelMapper,
-      final AttachmentProperties properties) {
+      final AttachmentProperties properties,
+      final PersonalScope personalScope,
+      final ForeignRecipientReader foreignRecipientReader) {
     this.userAccessor = userAccessor;
     this.taskAccess = taskAccess;
     this.attachmentRepository = attachmentRepository;
@@ -125,6 +134,8 @@ public class AttachmentCommandService {
     this.inboxSignalService = inboxSignalService;
     this.modelMapper = modelMapper;
     this.properties = properties;
+    this.personalScope = personalScope;
+    this.foreignRecipientReader = foreignRecipientReader;
   }
 
   /**
@@ -163,24 +174,27 @@ public class AttachmentCommandService {
       final UUID taskExternalId, final List<PreparedAttachment> prepared) {
     // Akteurdaten VOR einem moeglichen Kontextwechsel lesen (Fremdpfad, Intake #153 Thema 5).
     final CurrentActor actor = CurrentActor.require(userAccessor);
+    final long contextTenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
     return taskAccess.withWriteMember(
         taskExternalId,
         actor,
         (task, foreign) ->
-            doStoreTaskAttachments(taskExternalId, task, actorRef, prepared, foreign));
+            doStoreTaskAttachments(
+                taskExternalId, task, actorRef, prepared, foreign ? contextTenantId : null));
   }
 
   /**
    * Rumpf von {@link #storeTaskAttachments} nach Laden und Mitgliedschaftspruefung; laeuft beim
-   * fremden Teilnehmer unter dem Mandanten der Aufgabe (D), ohne Bump und Signal fuer ihn selbst.
+   * fremden Teilnehmer unter dem Mandanten der Aufgabe (D); sein Bump und Signal laufen in seiner
+   * Firma X (Intake #153, Thema 5 Teil 2).
    */
   private List<AttachmentModel> doStoreTaskAttachments(
       final UUID taskExternalId,
       final Task task,
       final UUID actorRef,
       final List<PreparedAttachment> prepared,
-      final boolean foreign) {
+      final Long foreignActorFirm) {
     final long tenantId = task.getTenantId();
     final Long taskId = task.getId();
 
@@ -188,7 +202,7 @@ public class AttachmentCommandService {
     requireRoomFor(activeCount, prepared.size());
 
     // Leser VOR der ersten Schreibung materialisieren (Sperrfolge, Karte participants-actions).
-    final Set<UUID> readerRefs = readerRefs(taskId);
+    final Map<Long, Set<UUID>> readerRefs = readerRefs(taskId, tenantId);
 
     final List<TaskAttachment> stored = writer.store(task, null, actorRef, prepared);
 
@@ -205,7 +219,7 @@ public class AttachmentCommandService {
       historyService.record(taskId, tenantId, actorRef, HISTORY_ATTACHED, attachment.getFileName());
     }
 
-    bumpReadersAndActor(tenantId, readerRefs, actorRef, foreign);
+    bumpReadersAndActor(tenantId, readerRefs, actorRef, foreignActorFirm);
 
     log.info(
         "AttachmentCommandService.storeTaskAttachments: {} Anhang/Anhaenge an Aufgabe {} (id={})"
@@ -296,7 +310,7 @@ public class AttachmentCommandService {
     requireMayRemove(taskId, actorRef, attachment, foreign ? contextTenantId : null);
 
     // Leser VOR der ersten Schreibung materialisieren (Sperrfolge, Karte participants-actions).
-    final Set<UUID> readerRefs = readerRefs(taskId);
+    final Map<Long, Set<UUID>> readerRefs = readerRefs(taskId, tenantId);
 
     // Erste Schreibung: nur die Zeile wird deaktiviert, die Datei bleibt im Speicher.
     attachment.setEntityState(EntityState.DEACTIVE);
@@ -310,7 +324,7 @@ public class AttachmentCommandService {
 
     historyService.record(taskId, tenantId, actorRef, HISTORY_REMOVED, attachment.getFileName());
 
-    bumpReadersAndActor(tenantId, readerRefs, actorRef, foreign);
+    bumpReadersAndActor(tenantId, readerRefs, actorRef, foreign ? contextTenantId : null);
 
     log.info(
         "AttachmentCommandService.remove: Anhang {} der Aufgabe {} (id={}) von Akteur {} in Mandant"
@@ -367,22 +381,27 @@ public class AttachmentCommandService {
   }
 
   /**
-   * Genau ein sortierter Bump und ein Signal fuer die Leser und den Akteur. Ein fremder Teilnehmer
-   * (Intake #153, Thema 5) hat in D keinen eigenen Posteingang: er faellt heraus, Leser und
-   * Teilnehmer aus D bleiben.
+   * Genau ein Bump-Aufruf und ein Signal fuer die Leser und den Akteur, ueber alle Mandanten
+   * ({@link PersonalScope#bumpAndSignal}). Ein fremder Akteur (Intake #153, Thema 5 Teil 2) wird in
+   * seiner Firma X gebumpt, nicht im Mandanten der Aufgabe.
+   *
+   * @param tenantId Mandant D der Aufgabe
+   * @param readers Leser je Mandant (veraenderlich)
+   * @param actorRef UUID des Akteurs
+   * @param foreignActorFirm Firma X eines fremden Akteurs, {@code null} beim eigenen Akteur
    */
   private void bumpReadersAndActor(
-      final long tenantId, final Set<UUID> readerRefs, final UUID actorRef, final boolean foreign) {
-    if (foreign) {
-      readerRefs.remove(actorRef);
+      final long tenantId,
+      final Map<Long, Set<UUID>> readers,
+      final UUID actorRef,
+      final Long foreignActorFirm) {
+    if (foreignActorFirm != null) {
+      readers.getOrDefault(tenantId, new HashSet<>()).remove(actorRef);
+      readers.computeIfAbsent(foreignActorFirm, f -> new HashSet<>()).add(actorRef);
     } else {
-      readerRefs.add(actorRef);
+      readers.computeIfAbsent(tenantId, t -> new HashSet<>()).add(actorRef);
     }
-    if (readerRefs.isEmpty()) {
-      return;
-    }
-    inboxGenerationService.bumpSorted(tenantId, readerRefs);
-    inboxSignalService.invalidate(tenantId, readerRefs);
+    personalScope.bumpAndSignal(readers);
   }
 
   /**
@@ -412,8 +431,21 @@ public class AttachmentCommandService {
     }
   }
 
+  /**
+   * Leser der Aufgabe je Mandant: im Mandanten der Aufgabe persoenliche Zustaende und Archiv-Leser,
+   * dazu fremde Leser je Firma X mit laufender Beziehung (Intake #153, Thema 5 Teil 2).
+   */
+  private Map<Long, Set<UUID>> readerRefs(final Long taskId, final long tenantId) {
+    final Map<Long, Set<UUID>> readers = new TreeMap<>();
+    readers.put(tenantId, ownReaderRefs(taskId));
+    foreignRecipientReader
+        .readers(taskId, tenantId)
+        .forEach((firm, refs) -> readers.computeIfAbsent(firm, f -> new HashSet<>()).addAll(refs));
+    return readers;
+  }
+
   /** Aktive Leser der Aufgabe (persoenliche Zustaende und Archiv-Leser), ohne Duplikate. */
-  private Set<UUID> readerRefs(final Long taskId) {
+  private Set<UUID> ownReaderRefs(final Long taskId) {
     final Set<UUID> readerRefs = new LinkedHashSet<>();
     userStateQueryRepository.findActiveUserRefsByTaskId(taskId).stream()
         .map(TaskUserState::getUserRef)

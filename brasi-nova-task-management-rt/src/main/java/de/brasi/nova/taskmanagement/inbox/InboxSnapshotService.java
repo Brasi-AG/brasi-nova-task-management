@@ -127,6 +127,7 @@ public class InboxSnapshotService {
   private final AuditTimeConverter auditTimeConverter;
   private final InboxGenerationService inboxGenerationService;
   private final TagVisibilityPolicy tagVisibilityPolicy;
+  private final ForeignInboxScope foreignInboxScope;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public InboxSnapshotService(
@@ -142,7 +143,8 @@ public class InboxSnapshotService {
       final DictionaryCodeResolver resolver,
       final AuditTimeConverter auditTimeConverter,
       final InboxGenerationService inboxGenerationService,
-      final TagVisibilityPolicy tagVisibilityPolicy) {
+      final TagVisibilityPolicy tagVisibilityPolicy,
+      final ForeignInboxScope foreignInboxScope) {
     this.taskQueryRepository = taskQueryRepository;
     this.participantQueryRepository = participantQueryRepository;
     this.tagAssignmentQueryRepository = tagAssignmentQueryRepository;
@@ -156,6 +158,7 @@ public class InboxSnapshotService {
     this.auditTimeConverter = auditTimeConverter;
     this.inboxGenerationService = inboxGenerationService;
     this.tagVisibilityPolicy = tagVisibilityPolicy;
+    this.foreignInboxScope = foreignInboxScope;
   }
 
   /**
@@ -184,6 +187,10 @@ public class InboxSnapshotService {
     final Long openStatusId = resolver.resolveTaskStatusOpen();
     final Long doneId = resolver.resolveTaskStatusDone();
     final Long cancelledId = resolver.resolveTaskStatusCancelled();
+    // Fremder Zweig: Eigentuemer-Mandanten einmal je Aufruf, Beziehung zum Stand jetzt.
+    final ForeignInboxScope.ForeignOwners owners = foreignInboxScope.resolve(userRef);
+    final List<Long> foreignOwnerIds = owners.activeOwnerIds();
+    final List<Long> endedOwnerIds = owners.endedOwnerIds();
 
     // Generation-Bracket um die requester-membership-abhaengigen Querys (aktive Seite + Counts +
     // Anreicherung). Die Anreicherung laeuft VOR dem abschliessenden Generation-Read (g2).
@@ -193,12 +200,14 @@ public class InboxSnapshotService {
       final LocalDateTime asOf = now();
       final List<Task> rawActive =
           taskQueryRepository.findActivePage(
-              userRef, openStatusId, asOf, asOf, MAX_UUID, effLimit + 1);
+              userRef, foreignOwnerIds, openStatusId, asOf, asOf, MAX_UUID, effLimit + 1);
       final ArchiveTotals archiveTotals =
           new ArchiveTotals(
-              taskQueryRepository.countArchiveAll(userRef, doneId, cancelledId, asOf),
-              taskQueryRepository.countArchiveDone(userRef, doneId, cancelledId, asOf),
-              taskQueryRepository.countArchiveLeft(userRef, asOf));
+              taskQueryRepository.countArchiveAll(
+                  userRef, foreignOwnerIds, endedOwnerIds, doneId, cancelledId, asOf),
+              taskQueryRepository.countArchiveDone(
+                  userRef, foreignOwnerIds, doneId, cancelledId, asOf),
+              taskQueryRepository.countArchiveLeft(userRef, foreignOwnerIds, endedOwnerIds, asOf));
       final boolean hasMore = rawActive.size() > effLimit;
       final List<Task> pageTasks = hasMore ? rawActive.subList(0, effLimit) : rawActive;
       final Map<Long, TaskEnrichment> enrichment = enrich(pageTasks, userRef, asOf);
@@ -265,13 +274,20 @@ public class InboxSnapshotService {
       final UUID userRef, final String cursor, final int limit) {
     final int effLimit = clampLimit(limit);
     final Long openStatusId = resolver.resolveTaskStatusOpen();
+    final List<Long> foreignOwnerIds = foreignInboxScope.resolve(userRef).activeOwnerIds();
     return readPage(
         userRef,
         cursor,
         effLimit,
         (asOf, lastActivityAt, externalId) ->
             taskQueryRepository.findActivePage(
-                userRef, openStatusId, asOf, lastActivityAt, externalId, effLimit + 1),
+                userRef,
+                foreignOwnerIds,
+                openStatusId,
+                asOf,
+                lastActivityAt,
+                externalId,
+                effLimit + 1),
         null);
   }
 
@@ -291,6 +307,9 @@ public class InboxSnapshotService {
       final UUID userRef, final String filter, final String cursor, final int limit) {
     final String resolvedFilter = resolveArchiveFilter(filter);
     final int effLimit = clampLimit(limit);
+    final ForeignInboxScope.ForeignOwners owners = foreignInboxScope.resolve(userRef);
+    final List<Long> foreignOwnerIds = owners.activeOwnerIds();
+    final List<Long> endedOwnerIds = owners.endedOwnerIds();
     final PageFetch fetch =
         switch (resolvedFilter) {
           case FILTER_DONE -> {
@@ -298,18 +317,39 @@ public class InboxSnapshotService {
             final Long cancelledId = resolver.resolveTaskStatusCancelled();
             yield (asOf, lastActivityAt, externalId) ->
                 taskQueryRepository.findArchiveDonePage(
-                    userRef, doneId, cancelledId, asOf, lastActivityAt, externalId, effLimit + 1);
+                    userRef,
+                    foreignOwnerIds,
+                    doneId,
+                    cancelledId,
+                    asOf,
+                    lastActivityAt,
+                    externalId,
+                    effLimit + 1);
           }
           case FILTER_LEFT ->
               (asOf, lastActivityAt, externalId) ->
                   taskQueryRepository.findArchiveLeftPage(
-                      userRef, asOf, lastActivityAt, externalId, effLimit + 1);
+                      userRef,
+                      foreignOwnerIds,
+                      endedOwnerIds,
+                      asOf,
+                      lastActivityAt,
+                      externalId,
+                      effLimit + 1);
           default -> {
             final Long doneId = resolver.resolveTaskStatusDone();
             final Long cancelledId = resolver.resolveTaskStatusCancelled();
             yield (asOf, lastActivityAt, externalId) ->
                 taskQueryRepository.findArchiveAllPage(
-                    userRef, doneId, cancelledId, asOf, lastActivityAt, externalId, effLimit + 1);
+                    userRef,
+                    foreignOwnerIds,
+                    endedOwnerIds,
+                    doneId,
+                    cancelledId,
+                    asOf,
+                    lastActivityAt,
+                    externalId,
+                    effLimit + 1);
           }
         };
     return readPage(userRef, cursor, effLimit, fetch, null);
@@ -360,6 +400,9 @@ public class InboxSnapshotService {
             tagAssignmentQueryRepository.findGroupTagOwnerIds(),
             tagVisibilityPolicy,
             TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+    final ForeignInboxScope.ForeignOwners owners = foreignInboxScope.resolve(userRef);
+    final List<Long> foreignOwnerIds = owners.activeOwnerIds();
+    final List<Long> endedOwnerIds = owners.endedOwnerIds();
     return readPage(
         userRef,
         cursor,
@@ -367,6 +410,8 @@ public class InboxSnapshotService {
         (asOf, lastActivityAt, externalId) ->
             taskQueryRepository.findArchiveSearchPage(
                 userRef,
+                foreignOwnerIds,
+                endedOwnerIds,
                 doneId,
                 cancelledId,
                 includeDone,

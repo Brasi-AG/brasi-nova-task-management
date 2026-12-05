@@ -1942,6 +1942,7 @@ class TaskFacadeControllerIT {
       final List<Task> activeTasks =
           keysetQueryRepository.findActivePage(
               USER_A_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,

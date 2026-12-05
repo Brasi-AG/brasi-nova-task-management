@@ -41,24 +41,25 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /**
- * Diskriminator-IT fuer P1: {@link TaskKeysetQueryRepository}-Membership-Praedikate muessen
- * auf {@code asOf} gebunden sein (arch-v2 Snapshot-Watermark-Invariante).
+ * Diskriminator-IT fuer P1: {@link TaskKeysetQueryRepository}-Membership-Praedikate muessen auf
+ * {@code asOf} gebunden sein (arch-v2 Snapshot-Watermark-Invariante).
  *
  * <p>Beweist (mutation-after-asOf-Beweis):
+ *
  * <ul>
- *   <li>IT 1: findActivePage liefert Task, wenn Benutzer NACH asOf abgemeldet wurde
- *       (bei asOf war er noch aktiv, war auch VOR asOf beigetreten).
- *   <li>IT 2: findArchiveLeftPage liefert Task NICHT, wenn Abmeldung NACH asOf erfolgte
- *       (bei asOf war er noch NICHT abgemeldet).
+ *   <li>IT 1: findActivePage liefert Task, wenn Benutzer NACH asOf abgemeldet wurde (bei asOf war
+ *       er noch aktiv, war auch VOR asOf beigetreten).
+ *   <li>IT 2: findArchiveLeftPage liefert Task NICHT, wenn Abmeldung NACH asOf erfolgte (bei asOf
+ *       war er noch NICHT abgemeldet).
  *   <li>IT 3: findArchiveLeftPage liefert Task NICHT, wenn Participant-Austritt (EXIT_AT) NACH asOf
  *       (bei asOf hatte der Teilnehmer die Aufgabe noch nicht verlassen).
- *   <li>IT 4 (ANGELEGT_AM-Bound UserState): findActivePage liefert Task NICHT, wenn Benutzer
- *       NACH asOf beigetreten ist (Mitgliedschaft existierte beim Wasserzeichen noch nicht).
- *   <li>IT 5 (EXIT_AT-Null-Fallback): findArchiveLeftPage liefert Task MIT null EXIT_AT
- *       (EXIT_KIND gesetzt + ANGELEGT_AM vor asOf -> als verlassen gewertet, kein Verschlucken).
+ *   <li>IT 4 (ANGELEGT_AM-Bound UserState): findActivePage liefert Task NICHT, wenn Benutzer NACH
+ *       asOf beigetreten ist (Mitgliedschaft existierte beim Wasserzeichen noch nicht).
+ *   <li>IT 5 (EXIT_AT-Null-Fallback): findArchiveLeftPage liefert Task MIT null EXIT_AT (EXIT_KIND
+ *       gesetzt + ANGELEGT_AM vor asOf -> als verlassen gewertet, kein Verschlucken).
  *   <li>IT 6 (ANGELEGT_AM-Bound Participant/null EXIT_AT): findArchiveLeftPage liefert Task NICHT
- *       wenn Participant NACH asOf erstellt wurde mit EXIT_KIND und EXIT_AT=null (kein Beitritt
- *       vor Wasserzeichen -> soll nicht im Archiv erscheinen).
+ *       wenn Participant NACH asOf erstellt wurde mit EXIT_KIND und EXIT_AT=null (kein Beitritt vor
+ *       Wasserzeichen -> soll nicht im Archiv erscheinen).
  * </ul>
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
@@ -84,10 +85,8 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 class TaskKeysetSnapshotIT {
 
   private static final long TENANT_ID = 590L;
-  private static final UUID TENANT_UUID =
-      UUID.fromString("00000059-0000-0059-0000-000000000590");
-  private static final UUID USER_A_REF =
-      UUID.fromString("00000059-0001-0059-0001-000000000590");
+  private static final UUID TENANT_UUID = UUID.fromString("00000059-0000-0059-0000-000000000590");
+  private static final UUID USER_A_REF = UUID.fromString("00000059-0001-0059-0001-000000000590");
 
   // feste Task-IDs (ausserhalb KSF-Sequenz >= 1 000 000 000; Namensraumtrennung von DIC-Seeds)
   private static final long TASK_ACTIVE_ID = 590001L;
@@ -123,20 +122,20 @@ class TaskKeysetSnapshotIT {
   private static final long DIRECTION_BRASI_CUSTOMER = 301L;
 
   /**
-   * Zeitachse:
-   * T_BEFORE (08:00) -> T0 = asOf (10:00) -> T_AFTER (12:00)
+   * Zeitachse: T_BEFORE (08:00) -> T0 = asOf (10:00) -> T_AFTER (12:00)
    * Mitglieder/Participant-Eintraege mit ANGELEGT_AM = T_BEFORE: existierten vor dem Wasserzeichen.
-   * Mitglieder/Participant-Eintraege mit ANGELEGT_AM = T_AFTER: existierten noch nicht beim Wasserzeichen.
+   * Mitglieder/Participant-Eintraege mit ANGELEGT_AM = T_AFTER: existierten noch nicht beim
+   * Wasserzeichen.
    */
   private static final LocalDateTime T0 = LocalDateTime.of(2026, 1, 1, 10, 0, 0);
+
   private static final LocalDateTime T_BEFORE = LocalDateTime.of(2026, 1, 1, 8, 0, 0);
   private static final LocalDateTime T_AFTER = LocalDateTime.of(2026, 1, 1, 12, 0, 0);
 
   /** Keyset-Cursor fuer erste Seite (groesser als T0, alle Tasks bis asOf enthalten). */
-  private static final LocalDateTime CURSOR_LAST_ACTIVITY =
-      LocalDateTime.of(9999, 12, 31, 0, 0, 0);
-  private static final UUID CURSOR_EXT_ID =
-      UUID.fromString("00000000-0000-0000-0000-000000000001");
+  private static final LocalDateTime CURSOR_LAST_ACTIVITY = LocalDateTime.of(9999, 12, 31, 0, 0, 0);
+
+  private static final UUID CURSOR_EXT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
   private static HikariDataSource master;
   private static String dbName;
@@ -185,7 +184,12 @@ class TaskKeysetSnapshotIT {
     //            Slice 6: Archiv-Queries verlangen READ-Member -> aktiver PERSON-Participant
     //            (ANGELEGT_AM = T_BEFORE), damit die DONE-Task in archive-all bleibt.
     insertTask(
-        jt, TASK_LEFT_UNSUB_ID, TASK_LEFT_UNSUB_UUID, TENANT_ID, STATUS_DONE, T0,
+        jt,
+        TASK_LEFT_UNSUB_ID,
+        TASK_LEFT_UNSUB_UUID,
+        TENANT_ID,
+        STATUS_DONE,
+        T0,
         "IT-P1-LeftUnsub");
     insertUserState(jt, 590020L, TASK_LEFT_UNSUB_ID, TENANT_ID, USER_A_REF, T_AFTER, T_BEFORE);
     insertActiveParticipant(jt, 590021L, TASK_LEFT_UNSUB_ID, TENANT_ID, USER_A_REF, T_BEFORE);
@@ -194,15 +198,19 @@ class TaskKeysetSnapshotIT {
     //            EXIT_AT > asOf -> war bei asOf noch NICHT ausgetreten
     //            -> darf NICHT in findArchiveLeftPage erscheinen.
     insertTask(
-        jt, TASK_LEFT_EXIT_ID, TASK_LEFT_EXIT_UUID, TENANT_ID, STATUS_OPEN, T0,
-        "IT-P1-LeftExit");
+        jt, TASK_LEFT_EXIT_ID, TASK_LEFT_EXIT_UUID, TENANT_ID, STATUS_OPEN, T0, "IT-P1-LeftExit");
     insertParticipant(jt, 590030L, TASK_LEFT_EXIT_ID, TENANT_ID, USER_A_REF, T_AFTER, T_BEFORE);
 
     // T4 (IT 4 - ANGELEGT_AM-Bound UserState): OPEN-Task, Benutzer erst bei T_AFTER beigetreten.
     //            ANGELEGT_AM > asOf -> Mitgliedschaft existierte beim Wasserzeichen noch nicht
     //            -> darf NICHT in findActivePage erscheinen.
     insertTask(
-        jt, TASK_ADDED_AFTER_ID, TASK_ADDED_AFTER_UUID, TENANT_ID, STATUS_OPEN, T0,
+        jt,
+        TASK_ADDED_AFTER_ID,
+        TASK_ADDED_AFTER_UUID,
+        TENANT_ID,
+        STATUS_OPEN,
+        T0,
         "IT-P1-AddedAfter");
     insertUserState(jt, 590040L, TASK_ADDED_AFTER_ID, TENANT_ID, USER_A_REF, null, T_AFTER);
 
@@ -210,17 +218,28 @@ class TaskKeysetSnapshotIT {
     //            aber ANGELEGT_AM = T_BEFORE (VOR asOf beigetreten).
     //            -> MUSS in findArchiveLeftPage erscheinen (Null-Fallback greift korrekt).
     insertTask(
-        jt, TASK_LEFT_EXIT_NULL_AT_ID, TASK_LEFT_EXIT_NULL_AT_UUID, TENANT_ID, STATUS_OPEN, T0,
+        jt,
+        TASK_LEFT_EXIT_NULL_AT_ID,
+        TASK_LEFT_EXIT_NULL_AT_UUID,
+        TENANT_ID,
+        STATUS_OPEN,
+        T0,
         "IT-P1-LeftExitNullAt");
     insertParticipantNullExit(
         jt, 590050L, TASK_LEFT_EXIT_NULL_AT_ID, TENANT_ID, USER_A_REF, T_BEFORE);
 
-    // T6 (IT 6 - ANGELEGT_AM-Bound Participant/null EXIT_AT): Participant mit EXIT_KIND + EXIT_AT=null,
+    // T6 (IT 6 - ANGELEGT_AM-Bound Participant/null EXIT_AT): Participant mit EXIT_KIND +
+    // EXIT_AT=null,
     //            aber ANGELEGT_AM = T_AFTER (NACH asOf erstellt).
     //            -> darf NICHT in findArchiveLeftPage erscheinen (Beitritt nach Wasserzeichen).
     insertTask(
-        jt, TASK_PARTICIPANT_AFTER_ASOF_ID, TASK_PARTICIPANT_AFTER_ASOF_UUID, TENANT_ID,
-        STATUS_OPEN, T0, "IT-P1-ParticipantAfterAsOf");
+        jt,
+        TASK_PARTICIPANT_AFTER_ASOF_ID,
+        TASK_PARTICIPANT_AFTER_ASOF_UUID,
+        TENANT_ID,
+        STATUS_OPEN,
+        T0,
+        "IT-P1-ParticipantAfterAsOf");
     insertParticipantNullExit(
         jt, 590060L, TASK_PARTICIPANT_AFTER_ASOF_ID, TENANT_ID, USER_A_REF, T_AFTER);
 
@@ -229,9 +248,15 @@ class TaskKeysetSnapshotIT {
     //            Mitgliedschaft existierte beim Wasserzeichen T0 noch nicht -> darf NICHT als
     //            "verlassen" in archive-left/archive-all erscheinen oder gezaehlt werden.
     insertTask(
-        jt, TASK_UNSUB_JOIN_AFTER_ID, TASK_UNSUB_JOIN_AFTER_UUID, TENANT_ID, STATUS_OPEN, T0,
+        jt,
+        TASK_UNSUB_JOIN_AFTER_ID,
+        TASK_UNSUB_JOIN_AFTER_UUID,
+        TENANT_ID,
+        STATUS_OPEN,
+        T0,
         "IT-P1-UnsubJoinAfter");
-    insertUserState(jt, 590070L, TASK_UNSUB_JOIN_AFTER_ID, TENANT_ID, USER_A_REF, T_BEFORE, T_AFTER);
+    insertUserState(
+        jt, 590070L, TASK_UNSUB_JOIN_AFTER_ID, TENANT_ID, USER_A_REF, T_BEFORE, T_AFTER);
   }
 
   @BeforeEach
@@ -247,8 +272,8 @@ class TaskKeysetSnapshotIT {
   // ---- IT 1: findActivePage – Benutzer war aktiv zum asOf-Wasserzeichen ----------------
 
   /**
-   * Diskriminator: UNSUBSCRIBED_AT > asOf UND ANGELEGT_AM < asOf -> bei asOf aktiv ->
-   * Task MUSS in der aktiven Inbox erscheinen.
+   * Diskriminator: UNSUBSCRIBED_AT > asOf UND ANGELEGT_AM < asOf -> bei asOf aktiv -> Task MUSS in
+   * der aktiven Inbox erscheinen.
    */
   @Test
   @DisplayName(
@@ -257,10 +282,12 @@ class TaskKeysetSnapshotIT {
   void findActivePage_liefert_task_bei_unsubscribed_at_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findActivePage(USER_A_REF, STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findActivePage(
+            USER_A_REF, List.of(-1L), STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
-        .as("T1 muss erscheinen: ANGELEGT_AM=%s < asOf=%s, UNSUBSCRIBED_AT=%s > asOf",
+        .as(
+            "T1 muss erscheinen: ANGELEGT_AM=%s < asOf=%s, UNSUBSCRIBED_AT=%s > asOf",
             T_BEFORE, T0, T_AFTER)
         .extracting(Task::getId)
         .contains(TASK_ACTIVE_ID);
@@ -269,8 +296,8 @@ class TaskKeysetSnapshotIT {
   // ---- IT 2: findArchiveLeftPage – Abmeldung NACH asOf -> Task darf NICHT erscheinen ----
 
   /**
-   * Diskriminator: UNSUBSCRIBED_AT > asOf -> bei asOf noch NICHT abgemeldet ->
-   * Task darf NICHT in archive-left erscheinen.
+   * Diskriminator: UNSUBSCRIBED_AT > asOf -> bei asOf noch NICHT abgemeldet -> Task darf NICHT in
+   * archive-left erscheinen.
    */
   @Test
   @DisplayName(
@@ -279,7 +306,8 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_nicht_bei_unsubscribed_at_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(
+            USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T2 darf NICHT erscheinen: UNSUBSCRIBED_AT=%s > asOf=%s", T_AFTER, T0)
@@ -290,8 +318,8 @@ class TaskKeysetSnapshotIT {
   // ---- IT 3: findArchiveLeftPage – Participant-Austritt NACH asOf -> nicht in archive-left --
 
   /**
-   * Diskriminator: EXIT_AT > asOf -> Teilnehmer war bei asOf noch aktiv ->
-   * Task darf NICHT in archive-left erscheinen.
+   * Diskriminator: EXIT_AT > asOf -> Teilnehmer war bei asOf noch aktiv -> Task darf NICHT in
+   * archive-left erscheinen.
    */
   @Test
   @DisplayName(
@@ -300,7 +328,8 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_nicht_bei_exit_at_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(
+            USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T3 darf NICHT erscheinen: EXIT_AT=%s > asOf=%s", T_AFTER, T0)
@@ -321,10 +350,12 @@ class TaskKeysetSnapshotIT {
   void findActivePage_enthaelt_task_nicht_bei_angelegt_am_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findActivePage(USER_A_REF, STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findActivePage(
+            USER_A_REF, List.of(-1L), STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
-        .as("T4 darf NICHT erscheinen: ANGELEGT_AM=%s > asOf=%s (Beitritt nach Wasserzeichen)",
+        .as(
+            "T4 darf NICHT erscheinen: ANGELEGT_AM=%s > asOf=%s (Beitritt nach Wasserzeichen)",
             T_AFTER, T0)
         .extracting(Task::getId)
         .doesNotContain(TASK_ADDED_AFTER_ID);
@@ -333,9 +364,9 @@ class TaskKeysetSnapshotIT {
   // ---- IT 5 (EXIT_AT-Null-Fallback positiv): VOR asOf erstellter Participant ----
 
   /**
-   * Diskriminator: EXIT_KIND gesetzt + EXIT_AT = NULL + ANGELEGT_AM < asOf ->
-   * Participant existierte beim Wasserzeichen und ist als verlassen gewertet ->
-   * Task MUSS in archive-left erscheinen (Null-Fallback greift korrekt, nicht verschluckt).
+   * Diskriminator: EXIT_KIND gesetzt + EXIT_AT = NULL + ANGELEGT_AM < asOf -> Participant
+   * existierte beim Wasserzeichen und ist als verlassen gewertet -> Task MUSS in archive-left
+   * erscheinen (Null-Fallback greift korrekt, nicht verschluckt).
    */
   @Test
   @DisplayName(
@@ -344,10 +375,12 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_mit_null_exit_at_und_angelegt_vor_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(
+            USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
-        .as("T5 muss erscheinen: EXIT_KIND=HANDOVER, EXIT_AT=null, ANGELEGT_AM=%s < asOf=%s",
+        .as(
+            "T5 muss erscheinen: EXIT_KIND=HANDOVER, EXIT_AT=null, ANGELEGT_AM=%s < asOf=%s",
             T_BEFORE, T0)
         .extracting(Task::getId)
         .contains(TASK_LEFT_EXIT_NULL_AT_ID);
@@ -356,9 +389,9 @@ class TaskKeysetSnapshotIT {
   // ---- IT 6 (ANGELEGT_AM-Bound Participant/null EXIT_AT): NACH asOf erstellter Participant ----
 
   /**
-   * Diskriminator: EXIT_KIND gesetzt + EXIT_AT = NULL + ANGELEGT_AM > asOf ->
-   * Participant-Beitritt war nach dem Wasserzeichen -> Membership existierte noch nicht ->
-   * Task darf NICHT in archive-left erscheinen.
+   * Diskriminator: EXIT_KIND gesetzt + EXIT_AT = NULL + ANGELEGT_AM > asOf -> Participant-Beitritt
+   * war nach dem Wasserzeichen -> Membership existierte noch nicht -> Task darf NICHT in
+   * archive-left erscheinen.
    */
   @Test
   @DisplayName(
@@ -367,10 +400,12 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_nicht_bei_participant_angelegt_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(
+            USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
-        .as("T6 darf NICHT erscheinen: EXIT_KIND=HANDOVER, EXIT_AT=null, ANGELEGT_AM=%s > asOf=%s",
+        .as(
+            "T6 darf NICHT erscheinen: EXIT_KIND=HANDOVER, EXIT_AT=null, ANGELEGT_AM=%s > asOf=%s",
             T_AFTER, T0)
         .extracting(Task::getId)
         .doesNotContain(TASK_PARTICIPANT_AFTER_ASOF_ID);
@@ -380,8 +415,8 @@ class TaskKeysetSnapshotIT {
 
   /**
    * Diskriminator (Finding #2): UNSUBSCRIBED_AT &lt;= asOf aber ANGELEGT_AM &gt; asOf
-   * (Backfill/Clock-Skew) -&gt; Mitgliedschaft existierte beim Wasserzeichen noch nicht -&gt;
-   * Task darf NICHT in findArchiveLeftPage erscheinen.
+   * (Backfill/Clock-Skew) -&gt; Mitgliedschaft existierte beim Wasserzeichen noch nicht -&gt; Task
+   * darf NICHT in findArchiveLeftPage erscheinen.
    */
   @Test
   @DisplayName(
@@ -390,10 +425,12 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_schliesst_nach_asof_beigetretenen_unsubscribed_aus(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+        repo.findArchiveLeftPage(
+            USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
 
     assertThat(page)
-        .as("T7 darf NICHT erscheinen: ANGELEGT_AM=%s > asOf=%s trotz UNSUBSCRIBED_AT=%s <= asOf",
+        .as(
+            "T7 darf NICHT erscheinen: ANGELEGT_AM=%s > asOf=%s trotz UNSUBSCRIBED_AT=%s <= asOf",
             T_AFTER, T0, T_BEFORE)
         .extracting(Task::getId)
         .doesNotContain(TASK_UNSUB_JOIN_AFTER_ID);
@@ -402,16 +439,16 @@ class TaskKeysetSnapshotIT {
   // ---- IT 8 (Finding #2 - countArchiveLeft) ----
 
   /**
-   * Zaehler-Deckungsgleichheit (Finding #2): countArchiveLeft darf den nach asOf beigetretenen,
-   * vor asOf abgemeldeten UserState nicht mitzaehlen. Zum Wasserzeichen T0 ist genau T5
-   * (Participant null-exit, ANGELEGT_AM vor asOf) verlassen -&gt; erwartete Zahl = 1.
+   * Zaehler-Deckungsgleichheit (Finding #2): countArchiveLeft darf den nach asOf beigetretenen, vor
+   * asOf abgemeldeten UserState nicht mitzaehlen. Zum Wasserzeichen T0 ist genau T5 (Participant
+   * null-exit, ANGELEGT_AM vor asOf) verlassen -&gt; erwartete Zahl = 1.
    */
   @Test
   @DisplayName(
       "countArchiveLeft_zaehlt_nach_asof_beigetretenen_unsubscribed_nicht: erwartet genau 1 (nur T5)")
   void countArchiveLeft_zaehlt_nach_asof_beigetretenen_unsubscribed_nicht(
       @Autowired TaskKeysetQueryRepository repo) {
-    final long count = repo.countArchiveLeft(USER_A_REF, T0);
+    final long count = repo.countArchiveLeft(USER_A_REF, List.of(-1L), List.of(-1L), T0);
 
     assertThat(count)
         .as("archive-left zum Wasserzeichen T0 = {T5}; T7 (ANGELEGT_AM>asOf) darf nicht zaehlen")
@@ -421,9 +458,10 @@ class TaskKeysetSnapshotIT {
   // ---- IT 9 (Finding #2 - archive-all Seite + Zaehler, s2-Zweig) ----
 
   /**
-   * Diskriminator + Zaehler (Finding #2, s2-Zweig): findArchiveAllPage/countArchiveAll duerfen
-   * den nach asOf beigetretenen, vor asOf abgemeldeten UserState nicht enthalten/zaehlen. Zum
-   * Wasserzeichen T0 ist archive-all = {T2 (DONE, bei asOf aktiv), T5 (verlassen)} -&gt; erwartet 2.
+   * Diskriminator + Zaehler (Finding #2, s2-Zweig): findArchiveAllPage/countArchiveAll duerfen den
+   * nach asOf beigetretenen, vor asOf abgemeldeten UserState nicht enthalten/zaehlen. Zum
+   * Wasserzeichen T0 ist archive-all = {T2 (DONE, bei asOf aktiv), T5 (verlassen)} -&gt; erwartet
+   * 2.
    */
   @Test
   @DisplayName(
@@ -432,8 +470,18 @@ class TaskKeysetSnapshotIT {
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
         repo.findArchiveAllPage(
-            USER_A_REF, STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
-    final long count = repo.countArchiveAll(USER_A_REF, STATUS_DONE, STATUS_CANCELLED, T0);
+            USER_A_REF,
+            List.of(-1L),
+            List.of(-1L),
+            STATUS_DONE,
+            STATUS_CANCELLED,
+            T0,
+            CURSOR_LAST_ACTIVITY,
+            CURSOR_EXT_ID,
+            50);
+    final long count =
+        repo.countArchiveAll(
+            USER_A_REF, List.of(-1L), List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0);
 
     assertThat(page)
         .as("T7 darf NICHT in archive-all erscheinen (s2-Zweig, ANGELEGT_AM>asOf)")
@@ -453,7 +501,10 @@ class TaskKeysetSnapshotIT {
             + "INSERT INTO [dbo].[PROD_FIRMA] "
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, GUELTIG_VON) "
             + "VALUES (?, 'ACTIVE', ?, 1, ?, CAST(GETDATE() AS DATE))",
-        id, id, externalId, id);
+        id,
+        id,
+        externalId,
+        id);
   }
 
   private static void insertTask(
@@ -471,17 +522,25 @@ class TaskKeysetSnapshotIT {
             + " PRIORITY_ID, DIRECTION_ID, ORIGIN_TENANT_ID, LAST_ACTIVITY_AT, COMMENT_COUNT, "
             + " ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, 'ACTIVE', ?, 1, ?, ?, ?, ?, ?, ?, ?, 0, 'it-seed', GETDATE())",
-        id, id, externalId, tenantId, title, statusId,
-        PRIORITY_LOW, DIRECTION_BRASI_CUSTOMER, tenantId, lastActivityAt);
+        id,
+        id,
+        externalId,
+        tenantId,
+        title,
+        statusId,
+        PRIORITY_LOW,
+        DIRECTION_BRASI_CUSTOMER,
+        tenantId,
+        lastActivityAt);
   }
 
   /**
-   * Fuegt einen TASK_USER_STATE-Eintrag mit explizitem ANGELEGT_AM ein (Beitrittszeitpunkt).
-   * {@code angelegtAm} vor asOf: Mitgliedschaft existierte beim Wasserzeichen.
-   * {@code angelegtAm} nach asOf: Mitgliedschaft existierte beim Wasserzeichen noch nicht.
+   * Fuegt einen TASK_USER_STATE-Eintrag mit explizitem ANGELEGT_AM ein (Beitrittszeitpunkt). {@code
+   * angelegtAm} vor asOf: Mitgliedschaft existierte beim Wasserzeichen. {@code angelegtAm} nach
+   * asOf: Mitgliedschaft existierte beim Wasserzeichen noch nicht.
    *
-   * @param unsubscribedAt  null = noch aktiv; Wert = Abmeldezeitpunkt
-   * @param angelegtAm      Beitrittszeitpunkt (ANGELEGT_AM, nie null)
+   * @param unsubscribedAt null = noch aktiv; Wert = Abmeldezeitpunkt
+   * @param angelegtAm Beitrittszeitpunkt (ANGELEGT_AM, nie null)
    */
   private static void insertUserState(
       final JdbcTemplate jt,
@@ -498,7 +557,14 @@ class TaskKeysetSnapshotIT {
             + " USER_TENANT_ID, IS_PINNED, IS_FLAGGED, IS_MUTED, UNSUBSCRIBED_AT, "
             + " ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, 'ACTIVE', NEWID(), 1, ?, ?, ?, ?, 0, 0, 0, ?, 'it-seed', ?)",
-        id, id, tenantId, taskId, userRef, tenantId, unsubscribedAt, angelegtAm);
+        id,
+        id,
+        tenantId,
+        taskId,
+        userRef,
+        tenantId,
+        unsubscribedAt,
+        angelegtAm);
   }
 
   /**
@@ -522,13 +588,19 @@ class TaskKeysetSnapshotIT {
             + " PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT, ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, 'ACTIVE', NEWID(), 1, ?, ?, ?, 'PERSON', ?, 0, 1, 1, NULL, NULL, "
             + " 'it-seed', ?)",
-        id, id, tenantId, taskId, participantRef, tenantId, angelegtAm);
+        id,
+        id,
+        tenantId,
+        taskId,
+        participantRef,
+        tenantId,
+        angelegtAm);
   }
 
   /**
    * Participant mit gesetztem EXIT_KIND und EXIT_AT.
    *
-   * @param angelegtAm  Beitrittszeitpunkt des Participants (ANGELEGT_AM)
+   * @param angelegtAm Beitrittszeitpunkt des Participants (ANGELEGT_AM)
    */
   private static void insertParticipant(
       final JdbcTemplate jt,
@@ -546,14 +618,21 @@ class TaskKeysetSnapshotIT {
             + " PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT, ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, 'ACTIVE', NEWID(), 1, ?, ?, ?, 'PERSON', ?, 0, 0, 1, 'HANDOVER', ?, "
             + " 'it-seed', ?)",
-        id, id, tenantId, taskId, participantRef, tenantId, exitAt, angelegtAm);
+        id,
+        id,
+        tenantId,
+        taskId,
+        participantRef,
+        tenantId,
+        exitAt,
+        angelegtAm);
   }
 
   /**
    * Participant mit gesetztem EXIT_KIND aber NULL EXIT_AT (Null-Fallback-Test).
    *
-   * @param angelegtAm  Beitrittszeitpunkt des Participants (ANGELEGT_AM);
-   *                    vor asOf -> erscheint; nach asOf -> erscheint nicht
+   * @param angelegtAm Beitrittszeitpunkt des Participants (ANGELEGT_AM); vor asOf -> erscheint;
+   *     nach asOf -> erscheint nicht
    */
   private static void insertParticipantNullExit(
       final JdbcTemplate jt,
@@ -570,7 +649,13 @@ class TaskKeysetSnapshotIT {
             + " PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT, ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, 'ACTIVE', NEWID(), 1, ?, ?, ?, 'PERSON', ?, 0, 0, 1, 'HANDOVER', NULL, "
             + " 'it-seed', ?)",
-        id, id, tenantId, taskId, participantRef, tenantId, angelegtAm);
+        id,
+        id,
+        tenantId,
+        taskId,
+        participantRef,
+        tenantId,
+        angelegtAm);
   }
 
   // ---- IT-Konfigurations-Context --------------------------------------------------------

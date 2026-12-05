@@ -438,6 +438,8 @@ class AssigneeControllerIT {
       final java.util.List<de.brasi.nova.taskmanagement.entity.Task> leftTasks =
           keysetQueryRepository.findArchiveLeftPage(
               ASSIGNEE_REF,
+              List.of(-1L),
+              List.of(-1L),
               asOf,
               asOf,
               UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff"),
@@ -536,6 +538,7 @@ class AssigneeControllerIT {
       final List<de.brasi.nova.taskmanagement.entity.Task> activeTasks =
           keysetQueryRepository.findActivePage(
               USER_A_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,
@@ -635,6 +638,7 @@ class AssigneeControllerIT {
       final List<de.brasi.nova.taskmanagement.entity.Task> activeTasks =
           keysetQueryRepository.findActivePage(
               ASSIGNEE_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,
@@ -767,6 +771,7 @@ class AssigneeControllerIT {
       final List<de.brasi.nova.taskmanagement.entity.Task> activeTasks =
           keysetQueryRepository.findActivePage(
               ASSIGNEE_REF,
+              List.of(-1L),
               openStatusId,
               asOf,
               asOf,
@@ -3670,6 +3675,8 @@ class AssigneeControllerIT {
               keysetQueryRepository
                   .findArchiveLeftPage(
                       ASSIGNEE_REF,
+                      List.of(-1L),
+                      List.of(-1L),
                       asOf,
                       asOf,
                       UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff"),

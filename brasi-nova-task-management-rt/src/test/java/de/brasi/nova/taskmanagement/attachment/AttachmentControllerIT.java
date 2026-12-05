@@ -21,7 +21,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.push.NoOpInboxSignalConfig;
 import de.brasi.nova.taskmanagement.push.NoOpNotificationPushConfig;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
@@ -2155,7 +2157,9 @@ class AttachmentControllerIT {
         final InboxGenerationService inboxGenerationService,
         final InboxSignalService inboxSignalService,
         final AttachmentModelMapper modelMapper,
-        final AttachmentProperties properties) {
+        final AttachmentProperties properties,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           userAccessor,
           taskAccess,
@@ -2168,7 +2172,9 @@ class AttachmentControllerIT {
           inboxGenerationService,
           inboxSignalService,
           modelMapper,
-          properties);
+          properties,
+          personalScope,
+          foreignRecipientReader);
     }
 
     @Override
@@ -2269,7 +2275,9 @@ class AttachmentControllerIT {
         final InboxGenerationService inboxGenerationService,
         final InboxSignalService inboxSignalService,
         final AttachmentModelMapper modelMapper,
-        final AttachmentProperties properties) {
+        final AttachmentProperties properties,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       return new SeamFailingCommandService(
           userAccessor,
           taskAccess,
@@ -2282,7 +2290,9 @@ class AttachmentControllerIT {
           inboxGenerationService,
           inboxSignalService,
           modelMapper,
-          properties);
+          properties,
+          personalScope,
+          foreignRecipientReader);
     }
   }
 }

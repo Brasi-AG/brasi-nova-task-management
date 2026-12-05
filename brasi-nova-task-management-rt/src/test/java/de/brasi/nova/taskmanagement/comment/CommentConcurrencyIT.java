@@ -15,12 +15,14 @@ import de.brasi.nova.taskmanagement.comment.model.CommentCreateInput;
 import de.brasi.nova.taskmanagement.division.DivisionMentionItWiring;
 import de.brasi.nova.taskmanagement.division.DivisionMentionResolver;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.AssigneeService;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipantPolicy;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.MarkerService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.participant.UserStateService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
@@ -1038,7 +1040,9 @@ class CommentConcurrencyIT {
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -1056,7 +1060,9 @@ class CommentConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     void armOrderBarrier() {
@@ -1111,7 +1117,10 @@ class CommentConcurrencyIT {
         final AttachmentWriter attachmentWriter,
         final AttachmentModelMapper attachmentModelMapper,
         final AttachmentProperties attachmentProperties,
-        final MentionRecipientService mentionRecipientService) {
+        final MentionRecipientService mentionRecipientService,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader,
+        final ForeignParticipationService foreignParticipationService) {
       super(
           taskRepository,
           commentRepository,
@@ -1128,7 +1137,10 @@ class CommentConcurrencyIT {
           attachmentWriter,
           attachmentModelMapper,
           attachmentProperties,
-          mentionRecipientService);
+          mentionRecipientService,
+          personalScope,
+          foreignRecipientReader,
+          foreignParticipationService);
     }
 
     void armTaskSaveInjector(final Runnable injector) {
@@ -1302,7 +1314,9 @@ class CommentConcurrencyIT {
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
           new ForeignParticipantPolicy(List.of());
@@ -1325,7 +1339,9 @@ class CommentConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     /**
@@ -1338,9 +1354,16 @@ class CommentConcurrencyIT {
         final UserReadRepository userReadRepository,
         final TaskMembershipGuard membershipGuard,
         final AssigneeService assigneeService,
-        final DivisionMentionResolver divisionMentionResolver) {
+        final DivisionMentionResolver divisionMentionResolver,
+        final TaskParticipantQueryRepository participantQueryRepository) {
+      // Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       return new MentionRecipientService(
-          userReadRepository, membershipGuard, assigneeService, divisionMentionResolver);
+          userReadRepository,
+          membershipGuard,
+          assigneeService,
+          divisionMentionResolver,
+          new ForeignParticipationService(
+              participantQueryRepository, new ForeignParticipantPolicy(List.of())));
     }
 
     @Bean
@@ -1436,6 +1459,33 @@ class CommentConcurrencyIT {
       return new AttachmentWriter(attachmentRepository, attachmentContentProvider);
     }
 
+    /**
+     * Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die echten Inbox- und
+     * Benachrichtigungs-Dienste dieses ITs.
+     */
+    @Bean
+    PersonalScope personalScope(
+        final FirmReadRepository firmReadRepository,
+        final InboxGenerationService inboxGenerationService,
+        final InboxSignalService inboxSignalService,
+        final NotificationService notificationService) {
+      return new PersonalScope(
+          firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
+    }
+
+    /** Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen. */
+    @Bean
+    ForeignRecipientReader foreignRecipientReader(
+        final TaskParticipantQueryRepository participantQueryRepository,
+        final TaskUserStateQueryRepository userStateQueryRepository,
+        final PersonalScope personalScope) {
+      return new ForeignRecipientReader(
+          participantQueryRepository,
+          userStateQueryRepository,
+          new ForeignParticipantPolicy(List.of()),
+          personalScope);
+    }
+
     @Bean
     TestCommentService testCommentService(
         final BaseTaskRepository taskRepository,
@@ -1451,7 +1501,9 @@ class CommentConcurrencyIT {
         final AttachmentWriter attachmentWriter,
         final AttachmentModelMapper attachmentModelMapper,
         final AttachmentProperties attachmentProperties,
-        final MentionRecipientService mentionRecipientService) {
+        final MentionRecipientService mentionRecipientService,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       return new TestCommentService(
           taskRepository,
           commentRepository,
@@ -1466,7 +1518,11 @@ class CommentConcurrencyIT {
           attachmentWriter,
           attachmentModelMapper,
           attachmentProperties,
-          mentionRecipientService);
+          mentionRecipientService,
+          personalScope,
+          foreignRecipientReader,
+          new ForeignParticipationService(
+              participantQueryRepository, new ForeignParticipantPolicy(List.of())));
     }
   }
 }

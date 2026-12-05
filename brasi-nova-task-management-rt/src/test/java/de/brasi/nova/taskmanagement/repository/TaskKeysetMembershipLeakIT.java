@@ -538,7 +538,8 @@ class TaskKeysetMembershipLeakIT {
           + " aktiver WRITE-Member sichtbar")
   void findActivePage_schliesst_orphan_state_aus(@Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findActivePage(USER_B_REF, STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+        repo.findActivePage(
+            USER_B_REF, List.of(-1L), STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
 
     assertThat(page)
         .as("Orphan-State (kein Participant) darf NICHT in der aktiven Inbox erscheinen")
@@ -559,8 +560,16 @@ class TaskKeysetMembershipLeakIT {
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
         repo.findArchiveDonePage(
-            USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
-    final long count = repo.countArchiveDone(USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0);
+            USER_B_REF,
+            List.of(-1L),
+            STATUS_DONE,
+            STATUS_CANCELLED,
+            T0,
+            CURSOR_LAST_ACTIVITY,
+            CURSOR_EXT_ID,
+            50);
+    final long count =
+        repo.countArchiveDone(USER_B_REF, List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0);
 
     assertThat(page)
         .as("Orphan-State DONE (kein Participant) darf NICHT in done erscheinen")
@@ -588,8 +597,9 @@ class TaskKeysetMembershipLeakIT {
   void findArchiveLeftPage_und_count_schliessen_orphan_left_und_fremde_exit_aus(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_B_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
-    final long count = repo.countArchiveLeft(USER_B_REF, T0);
+        repo.findArchiveLeftPage(
+            USER_B_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+    final long count = repo.countArchiveLeft(USER_B_REF, List.of(-1L), List.of(-1L), T0);
 
     assertThat(page)
         .as("Orphan-State abgemeldet (kein Participant) darf NICHT in left erscheinen")
@@ -617,8 +627,18 @@ class TaskKeysetMembershipLeakIT {
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
         repo.findArchiveAllPage(
-            USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
-    final long count = repo.countArchiveAll(USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0);
+            USER_B_REF,
+            List.of(-1L),
+            List.of(-1L),
+            STATUS_DONE,
+            STATUS_CANCELLED,
+            T0,
+            CURSOR_LAST_ACTIVITY,
+            CURSOR_EXT_ID,
+            50);
+    final long count =
+        repo.countArchiveAll(
+            USER_B_REF, List.of(-1L), List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0);
 
     assertThat(page)
         .as("Orphan-State DONE darf NICHT in all erscheinen")
@@ -688,7 +708,8 @@ class TaskKeysetMembershipLeakIT {
   void inbox_und_archiv_leser_werten_state_mit_fremdem_user_tenant_nicht_als_eigenen(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> active =
-        repo.findActivePage(USER_B_REF, STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+        repo.findActivePage(
+            USER_B_REF, List.of(-1L), STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
     assertThat(active)
         .as("aktiv: State mit fremdem USER_TENANT_ID zaehlt nicht als eigener State")
         .extracting(Task::getId)
@@ -700,7 +721,14 @@ class TaskKeysetMembershipLeakIT {
 
     final List<Task> done =
         repo.findArchiveDonePage(
-            USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+            USER_B_REF,
+            List.of(-1L),
+            STATUS_DONE,
+            STATUS_CANCELLED,
+            T0,
+            CURSOR_LAST_ACTIVITY,
+            CURSOR_EXT_ID,
+            50);
     assertThat(done)
         .as("done: State mit fremdem USER_TENANT_ID zaehlt nicht als aktiver eigener State")
         .extracting(Task::getId)
@@ -709,12 +737,13 @@ class TaskKeysetMembershipLeakIT {
         .as("done, Gegenprobe: mit eigener State-Zeile erscheint die Aufgabe")
         .extracting(Task::getId)
         .contains(TASK_MEMBER_DONE_ID);
-    assertThat(repo.countArchiveDone(USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0))
+    assertThat(repo.countArchiveDone(USER_B_REF, List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0))
         .as("done-Zaehler: nur {MemberDone}")
         .isEqualTo(1L);
 
     final List<Task> left =
-        repo.findArchiveLeftPage(USER_B_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+        repo.findArchiveLeftPage(
+            USER_B_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
     assertThat(left)
         .as("left: abgemeldeter State mit fremdem USER_TENANT_ID zaehlt nicht als eigenes Abmelden")
         .extracting(Task::getId)
@@ -723,18 +752,28 @@ class TaskKeysetMembershipLeakIT {
         .as("left, Gegenprobe: ausgetretener Member mit eigener State-Zeile erscheint")
         .extracting(Task::getId)
         .contains(TASK_EXMEMBER_LEFT_ID);
-    assertThat(repo.countArchiveLeft(USER_B_REF, T0))
+    assertThat(repo.countArchiveLeft(USER_B_REF, List.of(-1L), List.of(-1L), T0))
         .as("left-Zaehler: nur {ExMemberLeft}")
         .isEqualTo(1L);
 
     final List<Task> all =
         repo.findArchiveAllPage(
-            USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+            USER_B_REF,
+            List.of(-1L),
+            List.of(-1L),
+            STATUS_DONE,
+            STATUS_CANCELLED,
+            T0,
+            CURSOR_LAST_ACTIVITY,
+            CURSOR_EXT_ID,
+            50);
     assertThat(all)
         .as("all: weder fremd-done noch fremd-left erscheinen")
         .extracting(Task::getId)
         .doesNotContain(TASK_FOREIGN_USER_TENANT_DONE_ID, TASK_FOREIGN_USER_TENANT_LEFT_ID);
-    assertThat(repo.countArchiveAll(USER_B_REF, STATUS_DONE, STATUS_CANCELLED, T0))
+    assertThat(
+            repo.countArchiveAll(
+                USER_B_REF, List.of(-1L), List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0))
         .as("all-Zaehler: nur {ExMemberLeft, MemberDone}")
         .isEqualTo(2L);
   }
@@ -818,6 +857,8 @@ class TaskKeysetMembershipLeakIT {
       final TaskKeysetQueryRepository repo, final int includeDone, final int includeLeft) {
     return repo.findArchiveSearchPage(
         USER_C_REF,
+        List.of(-1L),
+        List.of(-1L),
         STATUS_DONE,
         STATUS_CANCELLED,
         includeDone,

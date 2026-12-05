@@ -335,7 +335,13 @@ class InboxReadEnrichmentIT {
             resolver,
             new AuditTimeConverter("Europe/Berlin"),
             generation,
-            null);
+            null,
+            new ForeignInboxScope(null, null) {
+              @Override
+              public ForeignOwners resolve(final UUID userRef) {
+                return new ForeignOwners(NONE, NONE);
+              }
+            });
   }
 
   @AfterEach

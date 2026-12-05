@@ -6,9 +6,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
+import de.brasi.nova.taskmanagement.notification.NotificationService;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipantPolicy;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NoOpInboxSignalConfig;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskAttachmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskHistoryEntryQueryRepository;
@@ -399,7 +404,9 @@ class AttachmentCountConcurrencyIT {
         final InboxGenerationService inboxGenerationService,
         final InboxSignalService inboxSignalService,
         final AttachmentModelMapper modelMapper,
-        final AttachmentProperties properties) {
+        final AttachmentProperties properties,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           userAccessor,
           taskAccess,
@@ -412,7 +419,9 @@ class AttachmentCountConcurrencyIT {
           inboxGenerationService,
           inboxSignalService,
           modelMapper,
-          properties);
+          properties,
+          personalScope,
+          foreignRecipientReader);
     }
 
     void armAfterStore(final Runnable hook) {
@@ -533,7 +542,23 @@ class AttachmentCountConcurrencyIT {
         final InboxGenerationService inboxGenerationService,
         final InboxSignalService inboxSignalService,
         final AttachmentModelMapper modelMapper,
-        final AttachmentProperties properties) {
+        final AttachmentProperties properties,
+        final FirmReadRepository firmReadRepository) {
+      // Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die echten Inbox-Dienste; ohne
+      // Aufnahme-Regel, dieser IT kennt keine fremden Firmen (NotificationService bleibt
+      // ungenutzt).
+      final PersonalScope personalScope =
+          new PersonalScope(
+              firmReadRepository,
+              inboxGenerationService,
+              inboxSignalService,
+              org.mockito.Mockito.mock(NotificationService.class));
+      final ForeignRecipientReader foreignRecipientReader =
+          new ForeignRecipientReader(
+              participantQueryRepository,
+              userStateQueryRepository,
+              new ForeignParticipantPolicy(List.of()),
+              personalScope);
       return new SeamCommandService(
           userAccessor,
           new AttachmentTaskAccess(taskRepository, membershipGuard),
@@ -546,7 +571,9 @@ class AttachmentCountConcurrencyIT {
           inboxGenerationService,
           inboxSignalService,
           modelMapper,
-          properties);
+          properties,
+          personalScope,
+          foreignRecipientReader);
     }
   }
 }

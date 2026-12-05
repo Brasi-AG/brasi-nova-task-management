@@ -5,6 +5,7 @@ import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationSeverityC
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.repository.BaseTaskReminderReceiptRepository;
 import java.time.LocalDate;
 import java.util.List;
@@ -39,15 +40,18 @@ public class DueReminderEmitter {
   private final BaseTaskReminderReceiptRepository receiptRepository;
   private final NotificationService notificationService;
   private final InboxSignalService inboxSignalService;
+  private final PersonalScope personalScope;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public DueReminderEmitter(
       final BaseTaskReminderReceiptRepository receiptRepository,
       final NotificationService notificationService,
-      final InboxSignalService inboxSignalService) {
+      final InboxSignalService inboxSignalService,
+      final PersonalScope personalScope) {
     this.receiptRepository = receiptRepository;
     this.notificationService = notificationService;
     this.inboxSignalService = inboxSignalService;
+    this.personalScope = personalScope;
   }
 
   /**
@@ -97,6 +101,32 @@ public class DueReminderEmitter {
       final LocalDate occurrenceDate,
       final String taskTitle,
       final boolean recipientMuted) {
+    emitOnce(tenantId, taskId, recipientRef, tenantId, occurrenceDate, taskTitle, recipientMuted);
+  }
+
+  /**
+   * Wie {@link #emitOnce(long, Long, UUID, LocalDate, String, boolean)}, fuer einen Empfaenger in
+   * einer fremden Firma X (Intake #153, Thema 5 Teil 2): die Quittung bleibt im Mandanten der
+   * Aufgabe (eindeutig je Mandant, Aufgabe, Empfaenger und Tag), Benachrichtigung und Signal
+   * entstehen im Mandanten des Empfaengers. Stumm: Signal ja, Benachrichtigung nein.
+   *
+   * @param tenantId Mandant D der Aufgabe (Quittung)
+   * @param taskId interne Aufgaben-Id
+   * @param recipientRef UUID des Empfaengers
+   * @param recipientTenantId Mandant des Empfaengers (D oder X)
+   * @param occurrenceDate Faelligkeitstag
+   * @param taskTitle Aufgabentitel (Vorschau/Anzeigetext)
+   * @param recipientMuted {@code true}, wenn der Empfaenger die Aufgabe stummgeschaltet hat
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void emitOnce(
+      final long tenantId,
+      final Long taskId,
+      final UUID recipientRef,
+      final long recipientTenantId,
+      final LocalDate occurrenceDate,
+      final String taskTitle,
+      final boolean recipientMuted) {
 
     // Receipt ZUERST: UNIQUE-Konflikt bricht ab, bevor eine zweite DUE-Notification entsteht.
     final TaskReminderReceipt receipt = new TaskReminderReceipt();
@@ -117,8 +147,19 @@ public class DueReminderEmitter {
           recipientRef,
           occurrenceDate,
           tenantId);
-    } else {
+    } else if (recipientTenantId == tenantId) {
       notificationService.emit(
+          recipientRef,
+          taskId,
+          NotificationTypeCodes.DUE,
+          NotificationSeverityCodes.WARN,
+          truncate("Aufgabe faellig: " + taskTitle, MAX_NOTIFICATION_TEXT),
+          truncate(taskTitle, MAX_NOTIFICATION_TEXT),
+          null);
+    } else {
+      // Fremder Empfaenger (Teil 2): Benachrichtigung in seiner Firma X.
+      personalScope.emit(
+          recipientTenantId,
           recipientRef,
           taskId,
           NotificationTypeCodes.DUE,
@@ -128,8 +169,9 @@ public class DueReminderEmitter {
           null);
     }
 
-    // Snapshot-Invalidierung nach Commit (arch-v2 §3: Due aendert die Inbox-Liste).
-    inboxSignalService.invalidate(tenantId, List.of(recipientRef));
+    // Snapshot-Invalidierung nach Commit (arch-v2 §3: Due aendert die Inbox-Liste), im Mandanten
+    // des Empfaengers.
+    inboxSignalService.invalidate(recipientTenantId, List.of(recipientRef));
 
     log.info(
         "DueReminderEmitter: DUE-Erinnerung fuer Aufgabe {} / Empfaenger {} (Tag {}, Mandant {}).",

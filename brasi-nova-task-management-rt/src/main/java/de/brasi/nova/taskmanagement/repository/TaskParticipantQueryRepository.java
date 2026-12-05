@@ -465,4 +465,37 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
               + "AND s.USER_REF = p.PARTICIPANT_REF "
               + "AND s.ENTITY_STATUS = 'ACTIVE' AND s.UNSUBSCRIBED_AT IS NOT NULL))")
   List<TaskParticipant> findArchiveReadersByTaskId(@Param("taskId") Long taskId);
+
+  /**
+   * Eigentuemer-Mandanten, in denen der Nutzer des Kontext-Mandanten als fremder Teilnehmer
+   * gefuehrt wird (Intake #153, Thema 5 Teil 2): Mandanten der aktiven PERSON-Zeilen mit {@code
+   * PARTICIPANT_TENANT_ID = :tenantId} und abweichendem {@code TENANT_ID}, auch ausgetretene
+   * ({@code EXIT_KIND} bleibt den Inbox-Abfragen).
+   *
+   * <p>Kandidatenliste fuer {@code inbox.ForeignInboxScope}; ob die Beziehung laeuft oder beendet
+   * ist, entscheidet dort die {@code ForeignParticipantPolicy}. {@code :tenantId} wird automatisch
+   * vom KSF-{@code NovaQueryTenantValidator} aus dem {@code TenantContextHolder} gebunden und
+   * grenzt auf die Firma des Nutzers ein.
+   *
+   * @param participantRef UUID des Nutzers (PROD_BENUTZER.EXTERNALID)
+   * @return die distinkten Eigentuemer-Mandanten
+   */
+  @NovaQuery(
+      value =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT DISTINCT p.TENANT_ID FROM TASK_PARTICIPANT p "
+              + "WHERE p.PARTICIPANT_TENANT_ID = :tenantId "
+              + "AND p.PARTICIPANT_REF = :participantRef "
+              + "AND p.TENANT_ID <> :tenantId "
+              + "AND p.PARTICIPANT_KIND = 'PERSON' "
+              + "AND p.ENTITY_STATUS = 'ACTIVE'",
+      mssql =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT DISTINCT p.TENANT_ID FROM [dbo].[TASK_PARTICIPANT] p "
+              + "WHERE p.PARTICIPANT_TENANT_ID = :tenantId "
+              + "AND p.PARTICIPANT_REF = :participantRef "
+              + "AND p.TENANT_ID <> :tenantId "
+              + "AND p.PARTICIPANT_KIND = 'PERSON' "
+              + "AND p.ENTITY_STATUS = 'ACTIVE'")
+  List<Long> findForeignTaskTenantIds(@Param("participantRef") UUID participantRef);
 }

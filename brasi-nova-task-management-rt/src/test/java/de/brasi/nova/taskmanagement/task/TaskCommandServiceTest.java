@@ -145,7 +145,9 @@ class TaskCommandServiceTest {
             sourceRegistry,
             new NotificationMuteFilter(userStateQueryRepository),
             mentionRecipientService,
-            tagVisibilityPolicy);
+            tagVisibilityPolicy,
+            personalScopeForTest(),
+            foreignRecipientReader);
 
     when(tagVisibilityPolicy.scoped()).thenReturn(tagVisibilityPolicy);
     // Verbund-Tags (Intake #153, Thema 4): globale Tags sind wie in der echten Policy immer
@@ -3504,5 +3506,43 @@ class TaskCommandServiceTest {
         PatchValue.absent(),
         List.of(),
         List.of());
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: Verdrahtung fremder Empfaenger (B4b) ----
+
+  /** Fremde Empfaenger: standardmaessig keine (leere Lesungen, kein Mute). */
+  private final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader
+      foreignRecipientReader = emptyForeignRecipientReader();
+
+  private static de.brasi.nova.taskmanagement.notification.ForeignRecipientReader
+      emptyForeignRecipientReader() {
+    final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader reader =
+        org.mockito.Mockito.mock(
+            de.brasi.nova.taskmanagement.notification.ForeignRecipientReader.class);
+    org.mockito.Mockito.lenient()
+        .when(
+            reader.memberRecipients(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
+    org.mockito.Mockito.lenient()
+        .when(
+            reader.assigneeRecipients(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
+    return reader;
+  }
+
+  /**
+   * Echter PersonalScope ueber den Test-Mocks (Bump, Signal, Emit verifizierbar); jede Firma
+   * bekannt.
+   */
+  private de.brasi.nova.taskmanagement.participant.PersonalScope personalScopeForTest() {
+    final de.brasi.nova.taskmanagement.refentity.FirmReadRepository firms =
+        org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.refentity.FirmReadRepository.class);
+    org.mockito.Mockito.lenient()
+        .when(firms.findUuidByTenantId(org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(java.util.Optional.of(java.util.UUID.randomUUID()));
+    return new de.brasi.nova.taskmanagement.participant.PersonalScope(
+        firms, inboxGenerationService, inboxSignalService, notificationService);
   }
 }
