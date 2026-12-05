@@ -560,9 +560,17 @@ function Assert-ManifestValid([object]$Manifest) {
     $filesPerClassification[$classification] = 0
   }
   $totalFiles = 0
-  foreach ($file in @(Get-ManifestValue $Manifest "files")) {
-    if ($null -eq $file) { continue }
-    if ($file -isnot [System.Management.Automation.PSCustomObject]) {
+  # files[] ist Pflicht: fehlend oder null wird abgewiesen (sonst wuerde @($null) als Ein-Element-Liste durchlaufen);
+  # ein null-Eintrag in files[] ist ungueltig und wird nicht uebersprungen. Direkt ueber die Eigenschaft gelesen:
+  # die Rueckgabe von Get-ManifestValue rollt [] zu $null und [null] zu $null aus.
+  $filesProperty = $Manifest.PSObject.Properties["files"]
+  $manifestFiles = $null
+  if ($filesProperty) { $manifestFiles = $filesProperty.Value }
+  if ($null -eq $manifestFiles) {
+    Stop-InvalidManifest "files" "fehlt"
+  }
+  foreach ($file in @($manifestFiles)) {
+    if ($null -eq $file -or $file -isnot [System.Management.Automation.PSCustomObject]) {
       Stop-InvalidManifest "files[]" "kein Objekt"
     }
     $filePath = Get-ManifestText $file "path"
