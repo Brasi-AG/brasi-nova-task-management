@@ -4905,4 +4905,386 @@ class AssigneeServiceTest {
     s.setUserRef(ref);
     return s;
   }
+
+  // ---- Intake #153, Thema 5: Aufnahme fremder Teilnehmer (Nutzer betreuter Firmen) ----
+
+  /** Interne ID der betreuten Firma X (fremder Mandant der aufzunehmenden Person). */
+  private static final long FIRM_X_ID = 600L;
+
+  private static final UUID FIRM_X_UUID = UUID.fromString("00000153-0005-4000-8000-00000000f001");
+
+  /** Mandant eines Dienstleisters, dem eine Aufgabe gehoert, an der der Akteur fremd ist. */
+  private static final long PROVIDER_ID = 700L;
+
+  private static final UUID FOREIGN_REF = UUID.fromString("00000153-0005-4000-8000-000000000a01");
+
+  private static final UUID OWN_REF = UUID.fromString("00000153-0005-4000-8000-000000000b01");
+
+  private static final String FOREIGN_NAME = "Frieda Fremd";
+
+  private static final String HISTORY_PARTICIPANT_REMOVED = "hat einen Beteiligten entfernt";
+
+  /**
+   * Stubt eine Aufgabe des Akteur-Mandanten, die Firma X als bekannte Firma (beide Richtungen der
+   * UUID-/ID-Abbildung) mit der gegebenen Aufnahme-Regel und ein echoendes {@code save}.
+   */
+  private Task foreignStubTask(final Long taskId, final boolean admitted) {
+    final UUID taskUuid = UUID.randomUUID();
+    final Task task = taskWithId(taskId, taskUuid);
+    when(taskRepository.findByUuid(taskUuid.toString())).thenReturn(Optional.of(task));
+    when(firmReadRepository.findTenantIdByUuid(FIRM_X_UUID)).thenReturn(Optional.of(FIRM_X_ID));
+    when(firmReadRepository.findUuidByTenantId(FIRM_X_ID)).thenReturn(Optional.of(FIRM_X_UUID));
+    when(foreignParticipantPolicy.mayAdmit(TENANT_ID, FIRM_X_ID)).thenReturn(admitted);
+    when(participantQueryRepository.save(any(TaskParticipant.class)))
+        .thenAnswer(inv -> inv.getArgument(0));
+    return task;
+  }
+
+  /**
+   * Benutzerstamm mandantengetreu: die fremde Person ist nur unter dem Mandanten der Firma X aktiv
+   * (und nur, wenn {@code foreignActive}), alle anderen Personen nur unter dem Mandanten der
+   * Aufgabe. Haelt je Abfrage den Mandanten des Kontexts fest.
+   *
+   * @return die Mandanten-IDs der Abfragen in Aufrufreihenfolge
+   */
+  private List<Long> stubUserDirectory(final boolean foreignActive) {
+    final List<Long> tenants = new ArrayList<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final Collection<UUID> requested = inv.getArgument(0);
+              final Long tenant = TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+              tenants.add(tenant);
+              final List<User> users = new ArrayList<>();
+              for (final UUID ref : requested) {
+                final boolean foreign = FOREIGN_REF.equals(ref);
+                final boolean active =
+                    foreign
+                        ? foreignActive && Long.valueOf(FIRM_X_ID).equals(tenant)
+                        : Long.valueOf(TENANT_ID).equals(tenant);
+                if (active) {
+                  final User u = org.mockito.Mockito.mock(User.class);
+                  when(u.getUuid()).thenReturn(ref);
+                  when(u.getFullName()).thenReturn(foreign ? FOREIGN_NAME : null);
+                  users.add(u);
+                }
+              }
+              return users;
+            })
+        .when(userReadRepository)
+        .findActiveByUuids(any());
+    return tenants;
+  }
+
+  /** Aktive fremde PERSON-Zeile (Firma X) im Mandanten der Aufgabe. */
+  private static TaskParticipant foreignRow(final Long taskId, final boolean assignee) {
+    final TaskParticipant p = personRow(taskId, FOREIGN_REF, EntityState.ACTIVE);
+    p.setId(153L);
+    p.setParticipantTenantId(FIRM_X_ID);
+    p.setAssigneeFlag(assignee);
+    return p;
+  }
+
+  /** Keine Schreibung, kein Verlauf, keine Benachrichtigung nach einer abgelehnten Aufnahme. */
+  private void assertNoAdmissionMutation() {
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+    verify(userStateService, never()).ensure(any(), any(), any(), any());
+    verify(taskHistoryService, never()).record(any(), any(), any(), any(), any());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @Test
+  @DisplayName(
+      "i153_betreute_firma_aufgenommen: Firmenfeld einer betreuten Firma -> Zeile im Mandanten der"
+          + " Aufgabe mit PARTICIPANT_TENANT_ID = Firma, Benutzer unter dem Mandanten der Firma"
+          + " geprueft, Verlauf mit dem Namen aus der Firma")
+  void i153_admitted_firm_participant_saved_with_firm_tenant() {
+    final Long taskId = 15301L;
+    final Task task = foreignStubTask(taskId, true);
+    final List<Long> lookupTenants = stubUserDirectory(true);
+
+    service.addParticipants(
+        task.getUuid(),
+        new ParticipantAddInput(List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    final ArgumentCaptor<TaskParticipant> saved = ArgumentCaptor.forClass(TaskParticipant.class);
+    verify(participantQueryRepository).save(saved.capture());
+    final TaskParticipant row = saved.getValue();
+    assertThat(row.getParticipantRef()).isEqualTo(FOREIGN_REF);
+    assertThat(row.getTenantId()).as("Zeile im Mandanten der Aufgabe").isEqualTo(TENANT_ID);
+    assertThat(row.getParticipantTenantId())
+        .as("PARTICIPANT_TENANT_ID = betreute Firma")
+        .isEqualTo(FIRM_X_ID);
+    assertThat(row.getParticipantKind()).isEqualTo(ParticipantKind.PERSON);
+    assertThat(row.isParticipantFlag()).isTrue();
+    assertThat(row.isAssigneeFlag()).as("Aufnahme verleiht nie Assignee").isFalse();
+    assertThat(lookupTenants)
+        .as("die fremde Person nur unter dem Mandanten ihrer Firma gesucht")
+        .containsExactly(FIRM_X_ID);
+    verify(participantQueryRepository).findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF);
+    verify(participantQueryRepository, never()).findRowByUniqueKey(anyLong(), any());
+    verify(taskHistoryService)
+        .record(
+            taskId,
+            TENANT_ID,
+            ACTOR_REF,
+            AssigneeService.HISTORY_PARTICIPANT_ADDED,
+            FOREIGN_NAME);
+    verify(taskRepository).save(task);
+  }
+
+  @Test
+  @DisplayName(
+      "i153_nicht_betreute_firma_400: mayAdmit false -> 400 Unbekannte oder nicht zugelassene"
+          + " Teilnehmer-Benutzer, ohne Benutzerabfrage und ohne Mutation")
+  void i153_not_admitted_firm_rejected_400() {
+    final Task task = foreignStubTask(15302L, false);
+    stubUserDirectory(true);
+
+    assertThatThrownBy(
+            () ->
+                service.addParticipants(
+                    task.getUuid(),
+                    new ParticipantAddInput(
+                        List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(AssigneeService.UNKNOWN_PARTICIPANTS_MESSAGE)
+        .hasMessageContaining(FOREIGN_REF.toString());
+
+    verify(foreignParticipantPolicy).mayAdmit(TENANT_ID, FIRM_X_ID);
+    verify(userReadRepository, never()).findActiveByUuids(any());
+    assertNoAdmissionMutation();
+  }
+
+  @Test
+  @DisplayName(
+      "i153_nutzer_in_firma_nicht_aktiv_400: betreute Firma, aber die Person ist kein aktiver"
+          + " Benutzer der Firma -> 400 ohne Mutation")
+  void i153_user_not_active_in_firm_rejected_400() {
+    final Task task = foreignStubTask(15303L, true);
+    final List<Long> lookupTenants = stubUserDirectory(false);
+
+    assertThatThrownBy(
+            () ->
+                service.addParticipants(
+                    task.getUuid(),
+                    new ParticipantAddInput(
+                        List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(AssigneeService.UNKNOWN_PARTICIPANTS_MESSAGE)
+        .hasMessageContaining(FOREIGN_REF.toString());
+
+    assertThat(lookupTenants).containsExactly(FIRM_X_ID);
+    assertNoAdmissionMutation();
+  }
+
+  @Test
+  @DisplayName(
+      "i153_unbekannte_firma_400: Firmenfeld mit unbekannter Firma -> 400 Unbekannte Firma, ohne"
+          + " Aufnahme-Regel und ohne Mutation")
+  void i153_unknown_firm_rejected_400() {
+    final Task task = foreignStubTask(15304L, true);
+    stubUserDirectory(true);
+    final UUID unknownFirm = UUID.fromString("00000153-0005-4000-8000-00000000f0ff");
+    when(firmReadRepository.findTenantIdByUuid(unknownFirm)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                service.addParticipants(
+                    task.getUuid(),
+                    new ParticipantAddInput(
+                        List.of(FOREIGN_REF), Map.of(FOREIGN_REF, unknownFirm))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("Unbekannte Firma: " + unknownFirm);
+
+    verify(foreignParticipantPolicy, never()).mayAdmit(anyLong(), anyLong());
+    assertNoAdmissionMutation();
+  }
+
+  @Test
+  @DisplayName(
+      "i153_fremder_assignee_per_put: PUT mit Firmenfeld legt die fremde Assignee-Zeile an (ohne"
+          + " State, ohne ASSIGN); ein spaeterer PUT ohne sie waehlt sie ab: UNSUBSCRIBED, ohne"
+          + " UNASSIGN, ohne State, Verlauf mit dem Namen aus der Firma")
+  void i153_foreign_assignee_set_and_unset_by_put() {
+    final Long taskId = 15305L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+
+    // Phase 1: zuweisen
+    service.updateAssignees(
+        task.getUuid(),
+        new AssigneeUpdateInput(Set.of(ACTOR_REF, FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    final ArgumentCaptor<TaskParticipant> saved = ArgumentCaptor.forClass(TaskParticipant.class);
+    verify(participantQueryRepository).save(saved.capture());
+    final TaskParticipant row = saved.getValue();
+    assertThat(row.getParticipantRef()).isEqualTo(FOREIGN_REF);
+    assertThat(row.getTenantId()).isEqualTo(TENANT_ID);
+    assertThat(row.getParticipantTenantId()).isEqualTo(FIRM_X_ID);
+    assertThat(row.isAssigneeFlag()).isTrue();
+    verify(participantQueryRepository).findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF);
+    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
+    verify(userStateService, never()).reactivateAsAssignee(any(), eq(FOREIGN_REF), any(), any());
+    verify(notificationService, never())
+        .emit(eq(FOREIGN_REF), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_ASSIGNED, FOREIGN_NAME);
+
+    // Phase 2: abwaehlen (die fremde Zeile kommt aus der Fremdliste)
+    row.setId(153L);
+    row.setEntityState(EntityState.ACTIVE);
+    org.mockito.Mockito.clearInvocations(
+        participantQueryRepository,
+        userStateQueryRepository,
+        userStateService,
+        notificationService,
+        taskHistoryService,
+        inboxGenerationService);
+    when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
+        .thenReturn(List.of(row));
+
+    service.updateAssignees(task.getUuid(), new AssigneeUpdateInput(Set.of(ACTOR_REF)));
+
+    assertThat(row.isAssigneeFlag()).as("Zuweisung entfaellt").isFalse();
+    assertThat(row.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    verify(participantQueryRepository).save(row);
+    verify(participantQueryRepository, never()).findByTaskIdAndParticipantRef(taskId, FOREIGN_REF);
+    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
+    verify(userStateQueryRepository, never()).save(any());
+    verify(notificationService, never())
+        .emit(any(), any(), eq(I188_UNASSIGN), any(), any(), any(), any());
+    verify(notificationService, never())
+        .emit(eq(FOREIGN_REF), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, FOREIGN_NAME);
+  }
+
+  @Test
+  @DisplayName(
+      "i153_fremden_teilnehmer_entfernen: ohne eigene Zeile ueber die Fremdliste -> UNSUBSCRIBED,"
+          + " Zuweisung weg, Verlauf mit Namen aus der Firma, ohne State und ohne REMOVED")
+  void i153_remove_foreign_participant_unsubscribed() {
+    final Long taskId = 15306L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ACTOR_REF))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+    final TaskParticipant target = foreignRow(taskId, true);
+    when(participantQueryRepository.findForeignByTaskIdAndParticipantRef(taskId, FOREIGN_REF))
+        .thenReturn(List.of(target));
+
+    service.removeParticipant(task.getUuid(), FOREIGN_REF);
+
+    assertThat(target.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    assertThat(target.getExitAt()).isNotNull();
+    assertThat(target.isAssigneeFlag()).isFalse();
+    verify(participantQueryRepository).save(target);
+    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
+    verify(userStateQueryRepository, never()).save(any());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_NAME);
+    verify(taskRepository).save(task);
+  }
+
+  @Test
+  @DisplayName(
+      "i153_nur_fremder_teilnehmer_403: Aufgabe eines anderen Mandanten, an der der Akteur fremder"
+          + " Teilnehmer ist -> 403 bei Aufnehmen, Zuweisen und Entfernen, ohne Guard und Mutation")
+  void i153_foreign_actor_gets_403_on_add_update_remove() {
+    final Long taskId = 15307L;
+    final UUID taskUuid = UUID.randomUUID();
+    final Task providerTask = taskWithId(taskId, taskUuid);
+    providerTask.setTenantId(PROVIDER_ID);
+    // Mandantengefiltert unsichtbar, unter runAsSystem gefunden (je Aufruf ein Paar).
+    when(taskRepository.findByUuid(taskUuid.toString()))
+        .thenReturn(
+            Optional.empty(),
+            Optional.of(providerTask),
+            Optional.empty(),
+            Optional.of(providerTask),
+            Optional.empty(),
+            Optional.of(providerTask));
+    when(foreignParticipationService.check(taskId, PROVIDER_ID, ACTOR_REF))
+        .thenReturn(
+            new ForeignParticipation(
+                ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, false));
+
+    assertThatThrownBy(
+            () -> service.addParticipants(taskUuid, new ParticipantAddInput(List.of(OWN_REF))))
+        .isInstanceOf(PermissionDeniedException.class);
+    assertThatThrownBy(
+            () -> service.updateAssignees(taskUuid, new AssigneeUpdateInput(Set.of(OWN_REF))))
+        .isInstanceOf(PermissionDeniedException.class);
+    assertThatThrownBy(() -> service.removeParticipant(taskUuid, OWN_REF))
+        .isInstanceOf(PermissionDeniedException.class);
+
+    verify(foreignParticipationService, times(3)).check(taskId, PROVIDER_ID, ACTOR_REF);
+    verify(membershipGuard, never()).requireWriteMember(any(), any(), anyLong());
+    assertNoAdmissionMutation();
+  }
+
+  @Test
+  @DisplayName(
+      "i153_beendete_fremde_beteiligung_403: auch eine beendete fremde Beteiligung (ENDED) gibt"
+          + " beim Aufnehmen 403, keine neutrale 404")
+  void i153_ended_foreign_actor_gets_403() {
+    final Long taskId = 15309L;
+    final UUID taskUuid = UUID.randomUUID();
+    final Task providerTask = taskWithId(taskId, taskUuid);
+    providerTask.setTenantId(PROVIDER_ID);
+    when(taskRepository.findByUuid(taskUuid.toString()))
+        .thenReturn(Optional.empty(), Optional.of(providerTask));
+    when(foreignParticipationService.check(taskId, PROVIDER_ID, ACTOR_REF))
+        .thenReturn(
+            new ForeignParticipation(ForeignParticipationStatus.ENDED, TENANT_ID, null, false));
+
+    assertThatThrownBy(
+            () -> service.addParticipants(taskUuid, new ParticipantAddInput(List.of(OWN_REF))))
+        .isInstanceOf(PermissionDeniedException.class);
+    assertNoAdmissionMutation();
+  }
+
+  @Test
+  @DisplayName(
+      "i153_fremde_ohne_state_und_benachrichtigung: gemischte Aufnahme -> die eigene Person bekommt"
+          + " State, PARTICIPANT-Benachrichtigung und Bump, die fremde nichts davon")
+  void i153_foreign_user_gets_no_state_no_notification() {
+    final Long taskId = 15308L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+
+    service.addParticipants(
+        task.getUuid(),
+        new ParticipantAddInput(List.of(OWN_REF, FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    verify(participantQueryRepository, times(2)).save(any(TaskParticipant.class));
+    verify(userStateService).ensure(eq(taskId), eq(OWN_REF), any(), any());
+    verify(userStateService, never()).ensure(any(), eq(FOREIGN_REF), any(), any());
+    verify(userStateService, never()).reactivate(any(), eq(FOREIGN_REF), any(), any());
+    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
+    verify(notificationService)
+        .emit(
+            eq(OWN_REF),
+            eq(taskId),
+            eq(NotificationTypeCodes.PARTICIPANT),
+            any(),
+            any(),
+            any(),
+            eq(ACTOR_REF));
+    verify(notificationService, never())
+        .emit(eq(FOREIGN_REF), any(), any(), any(), any(), any(), any());
+    verify(inboxGenerationService).bump(TENANT_ID, OWN_REF);
+    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Collection<UUID>> signalled = ArgumentCaptor.forClass(Collection.class);
+    verify(inboxSignalService).invalidate(eq(TENANT_ID), signalled.capture());
+    assertThat(signalled.getValue()).contains(OWN_REF).doesNotContain(FOREIGN_REF);
+  }
 }
