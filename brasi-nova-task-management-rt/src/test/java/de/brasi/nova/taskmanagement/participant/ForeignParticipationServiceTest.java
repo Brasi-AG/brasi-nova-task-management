@@ -11,6 +11,7 @@ import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.entity.enums.ParticipantKind;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,7 +63,7 @@ class ForeignParticipationServiceTest {
     assertThat(result.isForeign()).isFalse();
     assertThat(result.mayRead()).isFalse();
     assertThat(result.mayWrite()).isFalse();
-    verify(policy, never()).isCurrentProvider(anyLong(), anyLong());
+    verify(policy, never()).currentReason(anyLong(), anyLong());
   }
 
   @Test
@@ -80,11 +81,12 @@ class ForeignParticipationServiceTest {
   void activeRelationIsActive() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(PROVIDER_ID, SERVED_ID, null)));
-    when(policy.isCurrentProvider(PROVIDER_ID, SERVED_ID)).thenReturn(true);
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
     assertThat(result.status()).isEqualTo(ForeignParticipationStatus.ACTIVE);
+    assertThat(result.reason()).isEqualTo(AdmissionReason.PROVIDER);
     assertThat(result.firmTenantId()).isEqualTo(SERVED_ID);
     assertThat(result.exited()).isFalse();
     assertThat(result.isForeign()).isTrue();
@@ -97,11 +99,12 @@ class ForeignParticipationServiceTest {
   void endedRelationIsEnded() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(PROVIDER_ID, SERVED_ID, null)));
-    when(policy.isCurrentProvider(PROVIDER_ID, SERVED_ID)).thenReturn(false);
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.empty());
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
     assertThat(result.status()).isEqualTo(ForeignParticipationStatus.ENDED);
+    assertThat(result.reason()).isNull();
     assertThat(result.firmTenantId()).isEqualTo(SERVED_ID);
     assertThat(result.mayRead()).isTrue();
     assertThat(result.mayWrite()).isFalse();
@@ -112,7 +115,7 @@ class ForeignParticipationServiceTest {
   void exitedForeignParticipantMayOnlyRead() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(PROVIDER_ID, SERVED_ID, ExitKind.HANDOVER)));
-    when(policy.isCurrentProvider(PROVIDER_ID, SERVED_ID)).thenReturn(true);
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
@@ -128,8 +131,8 @@ class ForeignParticipationServiceTest {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(
             List.of(row(PROVIDER_ID, SERVED_ID, null), row(PROVIDER_ID, SECOND_SERVED_ID, null)));
-    when(policy.isCurrentProvider(PROVIDER_ID, SERVED_ID)).thenReturn(false);
-    when(policy.isCurrentProvider(PROVIDER_ID, SECOND_SERVED_ID)).thenReturn(true);
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.empty());
+    when(policy.currentReason(PROVIDER_ID, SECOND_SERVED_ID)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
@@ -142,7 +145,7 @@ class ForeignParticipationServiceTest {
   void rowOfOtherTaskTenantIsIgnored() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(SECOND_SERVED_ID, SERVED_ID, null)));
-    when(policy.isCurrentProvider(anyLong(), anyLong())).thenReturn(true);
+    when(policy.currentReason(anyLong(), anyLong())).thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     assertThat(service.check(TASK_ID, PROVIDER_ID, USER).status())
         .isEqualTo(ForeignParticipationStatus.NONE);

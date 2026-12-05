@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,7 +58,9 @@ class ForeignParticipantPolicyTest {
     when(firms.findUuidByTenantId(SERVED_ID)).thenReturn(Optional.of(SERVED_UUID));
     when(firms.findUuidByTenantId(NOT_SERVED_ID)).thenReturn(Optional.of(NOT_SERVED_UUID));
     when(firms.findUuidByTenantId(UNKNOWN_ID)).thenReturn(Optional.empty());
-    policy = new ForeignParticipantPolicy(readServiceProvider, firms);
+    policy =
+        new ForeignParticipantPolicy(
+            List.of(new ProviderAdmissionRule(readServiceProvider, firms)));
   }
 
   @Test
@@ -73,7 +76,7 @@ class ForeignParticipantPolicyTest {
     when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(true);
 
     assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
-    assertThat(policy.isCurrentProvider(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(policy.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.PROVIDER);
   }
 
   @Test
@@ -104,7 +107,7 @@ class ForeignParticipantPolicyTest {
     when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(false);
 
     assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
-    assertThat(policy.isCurrentProvider(BRASI_ID, SERVED_ID)).isFalse();
+    assertThat(policy.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
   }
 
   @Test
@@ -113,7 +116,7 @@ class ForeignParticipantPolicyTest {
     when(readServiceProvider.getIfAvailable()).thenReturn(null);
 
     assertThat(policy.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
-    assertThat(policy.isCurrentProvider(BRASI_ID, SERVED_ID)).isFalse();
+    assertThat(policy.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
   }
 
   @Test
@@ -122,5 +125,40 @@ class ForeignParticipantPolicyTest {
     assertThat(policy.mayAdmit(BRASI_ID, UNKNOWN_ID)).isFalse();
     assertThat(policy.mayAdmit(UNKNOWN_ID, SERVED_ID)).isFalse();
     verifyNoInteractions(readService);
+  }
+
+  @Test
+  @DisplayName("Weitere Regel (z. B. spaeter Verbund) kommt ohne Umbau der Policy dazu")
+  void additionalRuleIsConsultedWithoutRebuild() {
+    when(readService.isCurrentProvider(BRASI_UUID, NOT_SERVED_UUID)).thenReturn(false);
+    final ForeignAdmissionRule extra =
+        new ForeignAdmissionRule() {
+          @Override
+          public AdmissionReason reason() {
+            return AdmissionReason.PROVIDER;
+          }
+
+          @Override
+          public boolean admits(final long ownerTenantId, final long firmTenantId) {
+            return ownerTenantId == BRASI_ID && firmTenantId == NOT_SERVED_ID;
+          }
+        };
+    final ForeignParticipantPolicy extended =
+        new ForeignParticipantPolicy(
+            List.of(new ProviderAdmissionRule(readServiceProvider, firms), extra));
+
+    assertThat(extended.mayAdmit(BRASI_ID, NOT_SERVED_ID)).isTrue();
+    assertThat(extended.currentReason(BRASI_ID, NOT_SERVED_ID)).contains(AdmissionReason.PROVIDER);
+    assertThat(extended.mayAdmit(OTHER_PROVIDER_ID, NOT_SERVED_ID)).isFalse();
+  }
+
+  @Test
+  @DisplayName("Ohne Regeln: nur mandantengleiche Aufnahme, fremde Firma fail-closed abgelehnt")
+  void noRulesRejectsForeign() {
+    final ForeignParticipantPolicy empty = new ForeignParticipantPolicy(List.of());
+
+    assertThat(empty.mayAdmit(SERVED_ID, SERVED_ID)).isTrue();
+    assertThat(empty.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
+    assertThat(empty.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
   }
 }
