@@ -65,9 +65,9 @@ import org.springframework.web.context.WebApplicationContext;
  * <ul>
  *   <li>Fall 1: Verbund-Tag von D ist fuer X sichtbar ({@code removable=false}), fehlt im Katalog
  *       von X; {@code tagIds: []} von X laesst ihn stehen
- *   <li>Fall 2: X setzt einen eigenen Verbund-Tag und einen globalen Tag (setzende Firma X,
- *       Mandant D); D sieht nur den globalen, kann ihn nicht entfernen und den Verbund-Tag von X
- *       nicht waehlen (400); Archivsuche und Verlauf von D kennen den Namen des Verbund-Tags nicht
+ *   <li>Fall 2: X setzt einen eigenen Verbund-Tag und einen globalen Tag (setzende Firma X, Mandant
+ *       D); D sieht nur den globalen, kann ihn nicht entfernen und den Verbund-Tag von X nicht
+ *       waehlen (400); Archivsuche und Verlauf von D kennen den Namen des Verbund-Tags nicht
  *   <li>Fall 3: ein Nutzer in D und X, mit Firma X aufgenommen, setzt im Kontext X mit Firma X
  *   <li>Fall 4: beendete Beziehung: PATCH mit {@code tagIds} 404, Zuordnungen unveraendert
  * </ul>
@@ -510,8 +510,7 @@ class ForeignProviderTagIT {
 
   /** Eintrag des Tags aus {@code tags} von GET /api/v1/tasks/{id} (200) oder {@code null}. */
   private static JsonNode detailTag(
-      final MockMvc mvc, final String token, final UUID taskId, final UUID tagId)
-      throws Exception {
+      final MockMvc mvc, final String token, final UUID taskId, final UUID tagId) throws Exception {
     final String body =
         perform(mvc, get(TASKS + "/" + taskId), token, null)
             .andExpect(status().isOk())
