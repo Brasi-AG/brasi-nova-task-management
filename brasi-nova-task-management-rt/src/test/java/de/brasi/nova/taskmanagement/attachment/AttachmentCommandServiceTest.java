@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -286,7 +287,11 @@ class AttachmentCommandServiceTest {
         .isInstanceOf(EntityNotFoundException.class)
         .hasMessage("Aufgabe nicht gefunden.");
 
-    verifyNoInteractions(guard, attachmentRepo, writer);
+    // Seit #153 Thema 5 fragt der Zugriff bei fehlender eigener Aufgabe den Fremdpfad
+    // (resolveForeign, hier leer); die Mitgliedschaftspruefung selbst bleibt aus.
+    verify(guard, never()).requireWriteMember(any(), any(), anyLong());
+    verify(guard, never()).requireReadMember(any(), any(), anyLong());
+    verifyNoInteractions(attachmentRepo, writer);
   }
 
   // ---- A9: Entfernen ---------------------------------------------------------------------------

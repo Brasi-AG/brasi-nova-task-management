@@ -130,9 +130,19 @@ Firma der Beziehung, nicht fest Brasi oder Firma 1.
 - Pruefung je Nutzer und Aufgabe: `ForeignParticipationService#check` (aktiv, beendet oder kein
   fremder Teilnehmer, mit der Firma der Beteiligung).
 
-Stand: Regel, Pruefung und Aufnahme (Teilnehmer, Assignees, Entfernen, Eigentuemerpruefung) sind
-gebaut; Guard der uebrigen Task-Pfade folgt in Thema 5, Inbox und Benachrichtigungen mit dem
-Folgethema `tm-foreign-participants-inbox`.
+- **Zugriff:** Der fremde Teilnehmer arbeitet im eigenen Mandanten X. Findet ein Task-Pfad die
+  Aufgabe dort nicht, prueft `TaskMembershipGuard#resolveForeign` die fremde Beteiligung (Firma der
+  Beteiligung = Mandant X); der Task-Teil laeuft dann unter dem Mandanten der Aufgabe
+  (`ForeignTaskAccess`). Lesen (Detail, Kommentare, Anhaenge) bei aktiver oder beendeter
+  Beziehung, Schreiben (Aendern, Kommentieren, Anhaenge, Austritt) nur bei aktiver Beziehung;
+  sonst die neutrale 404.
+- Bis zum Folgethema gilt: Marker (pin, flag, mute) sind fuer fremde Teilnehmer 403, `seen` ist
+  ohne Wirkung, die Marker-Links fehlen. Tags der Aufgabe werden lesend gezeigt, ein mitgeschicktes
+  `tagIds` beim Aendern wird ignoriert. Der Quellverweis (`source`) ist ausgeblendet. Eine
+  Uebergabe beim Austritt geht nur an Teilnehmer des Dienstleisters.
+
+Stand: Regel, Pruefung, Aufnahme und Zugriff der Task-Pfade samt Links sind gebaut; Inbox und
+Benachrichtigungen folgen mit dem Folgethema `tm-foreign-participants-inbox`.
 
 ## PR-Validierung und MSSQL-Gate
 
