@@ -287,8 +287,9 @@ public class AttachmentCommandService {
 
   /**
    * Rumpf von {@link #remove} nach Laden und Mitgliedschaftspruefung; laeuft beim fremden
-   * Teilnehmer unter dem Mandanten der Aufgabe (D), ohne Bump und Signal fuer ihn selbst. Die
-   * Ersteller-Rolle prueft der Fremdpfad an der fremden Teilnehmerzeile der Firma des Akteurs.
+   * Teilnehmer unter dem Mandanten der Aufgabe (D); Bump und Signal des fremden Akteurs laufen in
+   * seiner Firma X, nie in D (Teil 2). Die Ersteller-Rolle prueft der Fremdpfad an der fremden
+   * Teilnehmerzeile der Firma des Akteurs.
    */
   private void doRemove(
       final UUID taskExternalId,

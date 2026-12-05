@@ -806,10 +806,12 @@ public class TaskCommandService {
    * Rumpf von {@link #patch} nach Laden und Mitgliedschaftspruefung.
    *
    * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
-   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Fuer den fremden Akteur
-   * selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein Signal; Leser und
-   * Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden nicht aufgenommen
-   * ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
+   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Teil 2: Generation-Bump und
+   * Signal des fremden Akteurs laufen in seiner Firma X ({@code PersonalScope#bumpAndSignal}), nie
+   * in D; der Patch schreibt keine UserState-Zeile fuer ihn. Leser und Teilnehmer aus D werden wie
+   * bisher in D bedient, fremde Leser in ihrer Firma X gebumpt, fremde Empfaenger von Status und
+   * Erwaehnung in X benachrichtigt. Erwaehnte Nicht-Mitglieder werden nicht aufgenommen ({@code
+   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
    *
    * <p>Tags (Intake #153, Thema 6, loest Entscheid 8b ab): {@code tagIds} ist die Wunschmenge der
    * eigenen Zuordnungen der handelnden Firma ({@code actingFirmId}). Der fremde Teilnehmer setzt

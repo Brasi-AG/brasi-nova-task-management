@@ -2056,7 +2056,7 @@ class CommentServiceTest {
   @Test
   @DisplayName(
       "#153 fremd ACTIVE: Kommentar unter D, Erwaehnung eines Nicht-Mitglieds verworfen,"
-          + " kein Bump/Signal fuer den Akteur")
+          + " Bump/Signal des Akteurs in seiner Firma X, nicht in D")
   void i153_foreign_active_comments_and_drops_non_member_mention() {
     givenForeignWrite();
     stubSave();
@@ -2092,10 +2092,21 @@ class CommentServiceTest {
         .bumpSorted(
             eq(FOREIGN_TASK_TENANT_ID),
             org.mockito.ArgumentMatchers.argThat(c -> c.contains(D_READER)));
+    // Teil 2: Bump und Signal des fremden Akteurs liegen in seiner Firma X, nie in D.
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
     verify(inboxGenerationService, never())
-        .bumpSorted(anyLong(), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
     verify(inboxSignalService, never())
-        .invalidate(anyLong(), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
     assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
   }
 

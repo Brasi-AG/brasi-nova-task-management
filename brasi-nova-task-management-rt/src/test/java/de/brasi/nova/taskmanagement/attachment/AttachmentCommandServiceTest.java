@@ -373,7 +373,7 @@ class AttachmentCommandServiceTest {
       UUID.fromString("00000059-0000-0059-0000-000000000591");
 
   @Test
-  void i153_foreign_active_upload_runs_under_task_tenant_without_actor_bump() {
+  void i153_foreign_active_upload_runs_under_task_tenant_with_actor_bump_in_own_firm() {
     givenForeignWrite();
     final java.util.concurrent.atomic.AtomicReference<Long> tenantAtHistory =
         new java.util.concurrent.atomic.AtomicReference<>();
@@ -400,6 +400,11 @@ class AttachmentCommandServiceTest {
         .invalidate(
             eq(FOREIGN_TASK_TENANT),
             org.mockito.ArgumentMatchers.argThat(c -> c.contains(READER_1) && !c.contains(ACTOR)));
+    // Teil 2: der fremde Akteur wird in seiner Firma X gebumpt und signalisiert, nie in D.
+    verify(generation)
+        .bumpSorted(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR)));
+    verify(signal)
+        .invalidate(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR)));
     assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT);
   }
 

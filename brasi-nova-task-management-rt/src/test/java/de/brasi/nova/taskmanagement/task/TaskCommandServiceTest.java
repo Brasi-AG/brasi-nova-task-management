@@ -3406,7 +3406,8 @@ class TaskCommandServiceTest {
 
   @Test
   @DisplayName(
-      "#153 fremd ACTIVE: Patch laeuft unter D mit Verlauf, ohne Bump/UserState des Akteurs")
+      "#153 fremd ACTIVE: Patch laeuft unter D mit Verlauf, Bump des Akteurs in seiner Firma X,"
+          + " ohne UserState")
   void i153_foreign_active_patches_under_task_tenant() {
     final Task task = givenForeignWrite();
     final java.util.concurrent.atomic.AtomicReference<Long> tenantAtHistory =
@@ -3443,10 +3444,22 @@ class TaskCommandServiceTest {
     assertThat(task.getTitle()).isEqualTo("Neuer Titel");
     verify(taskRepository).save(task);
     verify(membershipGuard, never()).requireWriteMember(any(), any(), anyLong());
-    verify(inboxGenerationService).bump(FOREIGN_TASK_TENANT_ID, D_READER);
-    verify(inboxGenerationService, never()).bump(anyLong(), eq(USER_REF));
+    // Teil 2: Leser aus D werden in D gebumpt, der fremde Akteur in seiner Firma X (nie in D).
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(D_READER) && !c.contains(USER_REF)));
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
     verify(inboxSignalService, never())
-        .invalidate(anyLong(), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
     org.mockito.Mockito.verifyNoInteractions(userStateService);
     // Kontext nach dem Patch wieder X.
     assertThat(
