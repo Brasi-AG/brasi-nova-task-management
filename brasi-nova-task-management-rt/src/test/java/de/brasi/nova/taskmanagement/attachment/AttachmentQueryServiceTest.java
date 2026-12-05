@@ -563,7 +563,8 @@ class AttachmentQueryServiceTest {
     final AttachmentTaskAccess access = new AttachmentTaskAccess(taskRepo, guard);
     final CurrentActor actor = CurrentActor.require(userAccessor);
 
-    assertThat(access.withReadMember(TASK_UUID, actor, (t, foreign) -> foreign)).isFalse();
+    final Boolean foreignFlag = access.withReadMember(TASK_UUID, actor, (t, foreign) -> foreign);
+    assertThat(foreignFlag).isFalse();
     verify(guard).requireReadMember(TASK_ID, ACTOR, TENANT);
     verify(guard, never()).resolveForeign(any(), anyLong(), any(), any());
   }
