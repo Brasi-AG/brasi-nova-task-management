@@ -7,7 +7,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -87,5 +90,65 @@ class ParticipantAddInputTest {
       exactly100.add(UUID.randomUUID());
     }
     assertThatCode(() -> new ParticipantAddInput(exactly100)).doesNotThrowAnyException();
+  }
+
+  // ---- Intake #153, Thema 5: Firma je Nutzer (participantFirms / assigneeFirms) ----
+
+  @Test
+  @DisplayName("ohne_firmenfeld_leere_map: Ein-Argument-Konstruktor und null ergeben eine leere Map")
+  void ohne_firmenfeld_leere_map() {
+    final UUID ref = UUID.randomUUID();
+    assertThat(new ParticipantAddInput(List.of(ref)).participantFirms()).isEmpty();
+    assertThat(new ParticipantAddInput(List.of(ref), null).participantFirms()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("firma_fuer_genannten_nutzer_akzeptiert")
+  void firma_fuer_genannten_nutzer_akzeptiert() {
+    final UUID ref = UUID.randomUUID();
+    final UUID firm = UUID.randomUUID();
+    final ParticipantAddInput input = new ParticipantAddInput(List.of(ref), Map.of(ref, firm));
+    assertThat(input.participantFirms()).containsExactly(Map.entry(ref, firm));
+  }
+
+  @Test
+  @DisplayName("firma_fuer_nicht_genannten_nutzer_wirft_400")
+  void firma_fuer_nicht_genannten_nutzer_wirft_400() {
+    final UUID ref = UUID.randomUUID();
+    final Map<UUID, UUID> firms = Map.of(UUID.randomUUID(), UUID.randomUUID());
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), firms))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("participantFirms");
+  }
+
+  @Test
+  @DisplayName("firma_null_wirft_400")
+  void firma_null_wirft_400() {
+    final UUID ref = UUID.randomUUID();
+    final Map<UUID, UUID> firms = new HashMap<>();
+    firms.put(ref, null);
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), firms))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("participantFirms");
+  }
+
+  @Test
+  @DisplayName("assigneeFirms: Schluessel ausserhalb der Menge oder null-Wert wirft 400")
+  void assignee_firms_validierung() {
+    final UUID ref = UUID.randomUUID();
+    assertThat(new AssigneeUpdateInput(Set.of(ref)).assigneeFirms()).isEmpty();
+    assertThat(new AssigneeUpdateInput(Set.of(ref), null).assigneeFirms()).isEmpty();
+    final UUID firm = UUID.randomUUID();
+    assertThat(new AssigneeUpdateInput(Set.of(ref), Map.of(ref, firm)).assigneeFirms())
+        .containsExactly(Map.entry(ref, firm));
+    final Map<UUID, UUID> outside = Map.of(UUID.randomUUID(), firm);
+    assertThatThrownBy(() -> new AssigneeUpdateInput(Set.of(ref), outside))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("assigneeFirms");
+    final Map<UUID, UUID> nullValue = new HashMap<>();
+    nullValue.put(ref, null);
+    assertThatThrownBy(() -> new AssigneeUpdateInput(Set.of(ref), nullValue))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("assigneeFirms");
   }
 }
