@@ -640,8 +640,10 @@ public class AssigneeService {
    * <p>Ablauf (Reihenfolge ist Vertrag):
    *
    * <ol>
-   *   <li>Aufgabe tenant-scoped laden, dann WRITE-Member-Guard des Akteurs: fremd, unbekannt oder
-   *       kein aktives Mitglied ergibt die neutrale 404, vor jeder weiteren Pruefung.
+   *   <li>Aufgabe tenant-scoped laden ({@link #requireOwnerTask}), dann WRITE-Member-Guard des
+   *       Akteurs: fremd, unbekannt oder kein aktives Mitglied ergibt die neutrale 404, vor jeder
+   *       weiteren Pruefung. Ist der Akteur nur fremder Teilnehmer der Aufgabe eines anderen
+   *       Mandanten, folgt 403 (nur die Eigentuemerseite entfernt, Intake #153, Thema 5).
    *   <li>Sich selbst entfernen ist 400 mit Hinweis auf {@code POST /api/v1/tasks/{id}/exit}; der
    *       eigene Austritt hat dort seine eigenen Regeln (Ersteller, Uebergabe).
    *   <li>Rechtegrenze: entfernen duerfen nur der Ersteller und aktive Assignees der Aufgabe. Ein
@@ -652,6 +654,12 @@ public class AssigneeService {
    *       (unbekannte Person, nie beteiligt, deaktivierte Zeile) oder schon ausgetreten ergibt
    *       idempotent 204 ohne Aenderung, ohne Benachrichtigung und ohne Signal. Der Ersteller ist
    *       dauerhaftes Mitglied und nicht entfernbar (409).
+   *   <li>Fremder Pfad (Intake #153, Thema 5): hat die Person keine mandantengleiche Zeile, aber
+   *       fremde PERSON-Zeilen (Nutzer einer betreuten Firma), entfernt {@link
+   *       #removeForeignParticipant} diese Zeilen: Zuweisung weg, Austritt UNSUBSCRIBED,
+   *       Verlaufseintrag mit dem Namen aus ihrer Firma, aber ohne UserState, ohne
+   *       REMOVED-Benachrichtigung und ohne Bump oder Signal fuer die Person (keine Inbox in der
+   *       fremden Firma). Die folgenden Schritte gelten dann nicht.
    *   <li>Restliche Reads, alle VOR der ersten Schreibung (Review #145 Runde 2): State-Zeile der
    *       entfernten Person, Namen-Snapshot fuer die Historie und die Leser fuer Bump und Signal
    *       ({@link #collectRemovalReaders}: die entfernte Person, alle aktiven Leser und alle
@@ -679,7 +687,8 @@ public class AssigneeService {
    * @throws EntityNotFoundException Aufgabe unbekannt, fremd, deaktiviert oder Akteur kein aktives
    *     WRITE-Mitglied (404, neutral)
    * @throws EntityValidationException der Akteur will sich selbst entfernen (400)
-   * @throws PermissionDeniedException der Akteur ist weder Ersteller noch aktiver Assignee (403)
+   * @throws PermissionDeniedException der Akteur ist weder Ersteller noch aktiver Assignee, oder er
+   *     ist nur fremder Teilnehmer der Aufgabe (403)
    * @throws BusinessRuleException Ziel ist der Ersteller, nebenlaeufiger Versionskonflikt oder
    *     Sequenzkonflikt beim Anlegen von Historieneintrag oder Benachrichtigung (409)
    */
@@ -1006,10 +1015,19 @@ public class AssigneeService {
    * <p>Ablauf:
    *
    * <ol>
-   *   <li>Aufgabe tenant-scoped laden (404-Masking bei fremder/fehlender UUID).
+   *   <li>Aufgabe tenant-scoped laden ({@link #requireOwnerTask}: 404-Masking bei fremder/fehlender
+   *       UUID, 403 fuer einen fremden Teilnehmer der Aufgabe - nur die Eigentuemerseite nimmt
+   *       auf).
    *   <li>Eingabe deduplizieren; leere Menge -> No-Op (keine DB-Mutation, kein Signal).
    *   <li>All-or-Nothing: alle verbleibenden Refs muessen aktive Benutzer DES Mandanten sein
    *       ({@code findActiveByUuids}) - sonst 400 VOR jeder Mutation.
+   *   <li>Fremde Teilnehmer (Intake #153, Thema 5): eine Person mit Firmenfeld ({@code
+   *       participantFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
+   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
+   *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
+   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma; sie bekommt keinen UserState, keine
+   *       PARTICIPANT-Benachrichtigung und keinen Bump oder Signal (keine Inbox in der fremden
+   *       Firma, Folgethema {@code tm-foreign-participants-inbox}).
    *   <li>Je Ref ({@link #admitParticipants}, gemeinsamer Kern mit dem Kommentar, Intake #156):
    *       Unique-Key-exakter Lookup (findet auch DEACTIVE-Zeilen): aktive Zeile -> SKIP
    *       (idempotent); ausgetretene oder inaktive (DEACTIVE) PERSON-Zeile -> als REINER Teilnehmer
@@ -1041,9 +1059,11 @@ public class AssigneeService {
    * </ol>
    *
    * @param taskExternalId externe UUID der Aufgabe
-   * @param input hinzuzufuegende Teilnehmer-UUIDs
+   * @param input hinzuzufuegende Teilnehmer-UUIDs, optional mit Firmenfeld je Person
    * @throws EntityNotFoundException wenn Aufgabe nicht gefunden oder fremdem Mandant zugehoerig
-   * @throws EntityValidationException wenn ein Ref kein aktiver Benutzer des Mandanten ist
+   * @throws PermissionDeniedException der Akteur ist nur fremder Teilnehmer der Aufgabe (403)
+   * @throws EntityValidationException wenn ein Ref kein aktiver Benutzer des Mandanten ist, die
+   *     Firma unbekannt oder nicht zugelassen ist oder die Person kein aktiver Benutzer ihrer Firma
    * @throws BusinessRuleException (409) nebenlaeufiger Versionskonflikt der Aufgabe, TEAM-Zeile
    *     oder fremdes Basis-TENANT_ID einer vorhandenen Zeile; die Transaktion rollt vollstaendig
    *     zurueck

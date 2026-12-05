@@ -25,6 +25,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
@@ -105,6 +106,9 @@ class AssigneeServiceTest {
   @Mock private TaskHistoryService taskHistoryService;
   @Mock private TaskMembershipGuard membershipGuard;
   @Mock private PermissionEvaluator permissionEvaluator;
+  @Mock private ForeignParticipantPolicy foreignParticipantPolicy;
+  @Mock private ForeignParticipationService foreignParticipationService;
+  @Mock private FirmReadRepository firmReadRepository;
 
   private AssigneeService service;
 
@@ -125,7 +129,10 @@ class AssigneeServiceTest {
             handoverTargetRepository,
             taskHistoryService,
             membershipGuard,
-            permissionEvaluator);
+            permissionEvaluator,
+            foreignParticipantPolicy,
+            foreignParticipationService,
+            firmReadRepository);
 
     // Slice-4-Baseline: bestehende BE-7-HANDOVER-Unit-Tests liefen implizit hinter dem
     // controller-seitigen @RequiresPermission(TASK_WRITE)-Gate (ihre HANDOVER-Ziele sind neu, also
@@ -135,6 +142,12 @@ class AssigneeServiceTest {
     // ein No-Op (void) -> wirft nicht; die 404-Faelle stubben es explizit auf throw.
     when(permissionEvaluator.hasExactAuthority(TaskManagementPermissions.TASK_WRITE))
         .thenReturn(true);
+
+    // Intake #153, Thema 5: Aufnehmen, Zuweisen und Entfernen pruefen bei einer Aufgabe eines
+    // anderen Mandanten die fremde Beteiligung des Akteurs (requireOwnerTask). Default: keine
+    // fremde Beteiligung -> neutrale 404 wie bisher.
+    when(foreignParticipationService.check(anyLong(), anyLong(), any()))
+        .thenReturn(ForeignParticipation.none());
 
     // ensureAssignee waehlt die Ziel-Zeile seit Slice 4 Unique-Key-exakt via findRowByUniqueKey
     // (NICHT mehr findByTaskIdAndParticipantRef). Default: Unique-Key frei -> INSERT-Pfad (neue
@@ -3271,7 +3284,10 @@ class AssigneeServiceTest {
             handoverTargetRepository,
             taskHistoryService,
             membershipGuard,
-            permissionEvaluator) {
+            permissionEvaluator,
+            foreignParticipantPolicy,
+            foreignParticipationService,
+            firmReadRepository) {
           @Override
           protected void onBeforeRemoveMutationForTest(final Long id, final UUID ref) {
             orderedCalls(observed).forEach(atSeam::add);
@@ -3401,7 +3417,10 @@ class AssigneeServiceTest {
         handoverTargetRepository,
         taskHistoryService,
         membershipGuard,
-        permissionEvaluator) {
+        permissionEvaluator,
+        foreignParticipantPolicy,
+        foreignParticipationService,
+        firmReadRepository) {
       @Override
       protected void onBeforeMembershipWritesForTest(final Long id) {
         atSeam.clear();
@@ -4809,7 +4828,10 @@ class AssigneeServiceTest {
         handoverTargetRepository,
         taskHistoryService,
         membershipGuard,
-        permissionEvaluator);
+        permissionEvaluator,
+        foreignParticipantPolicy,
+        foreignParticipationService,
+        firmReadRepository);
   }
 
   /** Aktiver, stummgeschalteter {@link TaskUserState} (persoenlicher Marker IS_MUTED=true). */

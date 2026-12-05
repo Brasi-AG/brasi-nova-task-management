@@ -12,6 +12,7 @@ import de.brasi.nova.taskmanagement.participant.model.ExitInput;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NotificationPushEnvelope;
 import de.brasi.nova.taskmanagement.push.NotificationPushPort;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskNotificationRepository;
@@ -736,7 +737,10 @@ class HandoverConcurrencyIT {
         final BaseTaskHandoverTargetRepository handoverTargetRepository,
         final TaskHistoryService taskHistoryService,
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
-        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator) {
+        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
+        final ForeignParticipantPolicy foreignParticipantPolicy,
+        final ForeignParticipationService foreignParticipationService,
+        final FirmReadRepository firmReadRepository) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -751,7 +755,10 @@ class HandoverConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
     }
 
     void armTargetInjector(final Runnable injector, final UUID targetRef) {
@@ -942,7 +949,13 @@ class HandoverConcurrencyIT {
         final BaseTaskHandoverTargetRepository handoverTargetRepository,
         final TaskHistoryService taskHistoryService,
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
-        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator) {
+        final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
+        final FirmReadRepository firmReadRepository) {
+      // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
+      final ForeignParticipantPolicy foreignParticipantPolicy =
+          new ForeignParticipantPolicy(List.of());
+      final ForeignParticipationService foreignParticipationService =
+          new ForeignParticipationService(participantQueryRepository, foreignParticipantPolicy);
       return new TestAssigneeService(
           taskRepository,
           participantQueryRepository,
@@ -957,7 +970,10 @@ class HandoverConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
     }
   }
 }

@@ -14,6 +14,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskInboxGenerationQueryRepository;
@@ -659,6 +660,9 @@ class ParticipantAddConcurrencyIT {
         final de.brasi.nova.taskmanagement.task.TaskHistoryService taskHistoryService,
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
+        final ForeignParticipantPolicy foreignParticipantPolicy,
+        final ForeignParticipationService foreignParticipationService,
+        final FirmReadRepository firmReadRepository,
         final JdbcTemplate probeJdbc) {
       super(
           taskRepository,
@@ -674,7 +678,10 @@ class ParticipantAddConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
       this.probeJdbc = probeJdbc;
     }
 
@@ -889,7 +896,13 @@ class ParticipantAddConcurrencyIT {
         final de.brasi.nova.taskmanagement.task.TaskHistoryService taskHistoryService,
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
+        final FirmReadRepository firmReadRepository,
         final JdbcTemplate jdbcTemplate) {
+      // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
+      final ForeignParticipantPolicy foreignParticipantPolicy =
+          new ForeignParticipantPolicy(List.of());
+      final ForeignParticipationService foreignParticipationService =
+          new ForeignParticipationService(participantQueryRepository, foreignParticipantPolicy);
       return new TestAssigneeService(
           taskRepository,
           participantQueryRepository,
@@ -905,6 +918,9 @@ class ParticipantAddConcurrencyIT {
           taskHistoryService,
           membershipGuard,
           permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository,
           jdbcTemplate);
     }
   }

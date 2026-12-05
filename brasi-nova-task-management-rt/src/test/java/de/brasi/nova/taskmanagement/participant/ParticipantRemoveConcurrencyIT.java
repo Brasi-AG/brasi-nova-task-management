@@ -8,6 +8,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.push.InboxSignalPort;
 import de.brasi.nova.taskmanagement.push.NotificationPushEnvelope;
 import de.brasi.nova.taskmanagement.push.NotificationPushPort;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskHandoverTargetRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskNotificationRepository;
@@ -632,7 +633,10 @@ class ParticipantRemoveConcurrencyIT {
         final BaseTaskHandoverTargetRepository handoverTargetRepository,
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
-        final PermissionEvaluator permissionEvaluator) {
+        final PermissionEvaluator permissionEvaluator,
+        final ForeignParticipantPolicy foreignParticipantPolicy,
+        final ForeignParticipationService foreignParticipationService,
+        final FirmReadRepository firmReadRepository) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -647,7 +651,10 @@ class ParticipantRemoveConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
     }
 
     @Override
@@ -831,7 +838,13 @@ class ParticipantRemoveConcurrencyIT {
         final BaseTaskHandoverTargetRepository handoverTargetRepository,
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
-        final PermissionEvaluator permissionEvaluator) {
+        final PermissionEvaluator permissionEvaluator,
+        final FirmReadRepository firmReadRepository) {
+      // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
+      final ForeignParticipantPolicy foreignParticipantPolicy =
+          new ForeignParticipantPolicy(List.of());
+      final ForeignParticipationService foreignParticipationService =
+          new ForeignParticipationService(participantQueryRepository, foreignParticipantPolicy);
       return new TestAssigneeService(
           taskRepository,
           participantQueryRepository,
@@ -846,7 +859,10 @@ class ParticipantRemoveConcurrencyIT {
           handoverTargetRepository,
           taskHistoryService,
           membershipGuard,
-          permissionEvaluator);
+          permissionEvaluator,
+          foreignParticipantPolicy,
+          foreignParticipationService,
+          firmReadRepository);
     }
   }
 }
