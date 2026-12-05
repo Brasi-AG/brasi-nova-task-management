@@ -2144,8 +2144,7 @@ class CommentServiceTest {
     final List<String> emitted = captureEmitTenants();
     when(foreignRecipientReader.assigneeRecipients(taskId, TENANT_ID))
         .thenReturn(
-            foreignRecipients(
-                java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE)), java.util.Map.of()));
+            foreignRecipients(java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE)), java.util.Map.of()));
     when(foreignRecipientReader.readers(taskId, TENANT_ID))
         .thenReturn(java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE)));
 
@@ -2163,11 +2162,9 @@ class CommentServiceTest {
             eq("Testtitel"),
             eq(ACTOR_REF));
     verify(inboxGenerationService)
-        .bumpSorted(
-            eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+        .bumpSorted(eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
     verify(inboxSignalService)
-        .invalidate(
-            eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+        .invalidate(eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
   }
 
   @Test
