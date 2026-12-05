@@ -98,6 +98,29 @@ ein reiner `TASK_CREATE`-Token darf die manuelle Route nicht bedienen. Customer-
 Read-Gate, Identity-Token und ein gleichwertig geschuetzter Link-Zielpfad sind
 weitere Profil-Gates. Das Customer-Feature-Flag bleibt bis zu diesen Proben aus.
 
+## Teilnehmer aus betreuten Firmen (Dienstleister-Aufgaben, Intake #153)
+
+Eine Aufgabe liegt immer im Mandanten ihres Eigentuemers. Ist der Eigentuemer laut
+synchronisierter Dienstleister-Beziehung (Projektion `TASK_FIRMA_DIENSTLEISTER`) Dienstleister
+einer Firma X, duerfen Nutzer von X fremde Teilnehmer seiner Aufgaben sein
+(`PARTICIPANT_TENANT_ID` = X, abweichend vom Mandanten der Aufgabe). Dienstleister ist jede
+Firma der Beziehung, nicht fest Brasi oder Firma 1.
+
+- **Aufnahme-Regel:** Ein Nutzer einer fremden Firma X wird nur aufgenommen, wenn der
+  Eigentuemer-Mandant der Aufgabe GERADE Dienstleister von X ist
+  (`ForeignParticipantPolicy#mayAdmit`); mandantengleiche Aufnahmen bleiben unveraendert.
+- Nur die Eigentuemerseite nimmt Teilnehmer auf; fremde Teilnehmer haben sonst dieselben Rechte
+  wie die Teilnehmer des Dienstleisters und bekommen Benachrichtigungen in die Inbox ihres eigenen
+  Mandanten.
+- Endet die Beziehung, lesen fremde Teilnehmer wie Ausgetretene, Bearbeiten wird abgelehnt, es
+  gibt keine Benachrichtigungen mehr. Die Gueltigkeit wird beim Lesen ausgewertet, ohne neues
+  Ereignis.
+- Pruefung je Nutzer und Aufgabe: `ForeignParticipationService#check` (aktiv, beendet oder kein
+  fremder Teilnehmer, mit der Firma der Beteiligung).
+
+Stand: Regel und Pruefung sind gebaut; Aufnahme-Endpunkt, Guard, Inbox und Benachrichtigungen
+werten sie noch nicht aus (Folgeschritt von Thema 5).
+
 ## PR-Validierung und MSSQL-Gate
 
 Der PR-Workflow `Validate Task Management PR` prueft den Merge-Stand gegen

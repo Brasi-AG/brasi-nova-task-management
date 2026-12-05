@@ -1,6 +1,7 @@
 package de.brasi.nova.taskmanagement.repository;
 
 import de.brasi.nova.taskmanagement.entity.TaskParticipant;
+import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import java.util.Collection;
 import java.util.List;
@@ -133,6 +134,43 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
               + "AND ENTITY_STATUS = 'ACTIVE'"
               + ") THEN 1 ELSE 0 END")
   boolean existsReadMember(
+      @Param("taskId") Long taskId, @Param("participantRef") UUID participantRef);
+
+  /**
+   * Fremde Beteiligungen eines Nutzers an einer Aufgabe (Intake #153, Thema 5): aktive
+   * PERSON-Zeilen, deren {@code PARTICIPANT_TENANT_ID} vom Mandanten der Aufgabe ({@code
+   * TENANT_ID}) abweicht, auch ausgetretene ({@code EXIT_KIND} bleibt dem Aufrufer).
+   *
+   * <p>{@code @GlobalQuery}, nur unter {@code runAsSystem}: der fremde Teilnehmer arbeitet im
+   * Mandanten seiner Firma X, die Zeile liegt im Mandanten des Dienstleisters. Eingegrenzt auf genau
+   * eine Aufgabe und einen Nutzer; einziger Aufrufer ist {@code ForeignParticipationService#check}.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param participantRef UUID des Nutzers (PROD_BENUTZER.EXTERNALID)
+   * @return die fremden Zeilen, nach {@code PARTICIPANT_TENANT_ID} sortiert
+   */
+  @GlobalQuery(
+      reason =
+          "Fremde Teilnehmer: die Teilnehmerzeile liegt im Mandanten des Dienstleisters, der"
+              + " Nutzer arbeitet im Mandanten seiner Firma; nur eine Aufgabe und ein Nutzer.")
+  @NovaQuery(
+      value =
+          "SELECT * FROM TASK_PARTICIPANT "
+              + "WHERE TASK_ID = :taskId "
+              + "AND PARTICIPANT_REF = :participantRef "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND ENTITY_STATUS = 'ACTIVE' "
+              + "AND PARTICIPANT_TENANT_ID <> TENANT_ID "
+              + "ORDER BY PARTICIPANT_TENANT_ID",
+      mssql =
+          "SELECT * FROM [dbo].[TASK_PARTICIPANT] "
+              + "WHERE TASK_ID = :taskId "
+              + "AND PARTICIPANT_REF = :participantRef "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND ENTITY_STATUS = 'ACTIVE' "
+              + "AND PARTICIPANT_TENANT_ID <> TENANT_ID "
+              + "ORDER BY PARTICIPANT_TENANT_ID")
+  List<TaskParticipant> findForeignPersonRows(
       @Param("taskId") Long taskId, @Param("participantRef") UUID participantRef);
 
   /**
