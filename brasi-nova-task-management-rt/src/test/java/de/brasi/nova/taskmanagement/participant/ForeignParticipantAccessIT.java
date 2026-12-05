@@ -64,7 +64,7 @@ import org.springframework.web.context.WebApplicationContext;
  *       sichtbar mit {@code removable=false} (Thema 6), {@code source} fehlt (Entscheid 8c)
  *   <li>Kommentare lesen 200, Titel patchen 204 (Verlauf in D), {@code tagIds: []} laesst die
  *       Zuordnungen des Dienstleisters unveraendert (Thema 6, loest 8b ab), Kommentar anlegen 201
- *   <li>Beteiligte aufnehmen 403, Marker 403, „gesehen“ 204 ohne {@code TASK_USER_STATE}-Zeile
+ *   <li>Beteiligte aufnehmen 403, Marker 403, „gesehen“ 204 ohne {@code TASK_USER_STATE}-Zeile in D
  *   <li>Austritt mit Uebergabe an ein echtes D-Mitglied 204 (der Mitgliedscheck laeuft unter D)
  *   <li>beendete Beziehung: Detail 200 ohne Schreib-Links, Patch und Kommentar 404
  *   <li>Nutzer einer nicht betreuten Firma Y und Nutzer der von E betreuten Firma Z: 404
@@ -287,7 +287,9 @@ class ForeignParticipantAccessIT {
     assertThat(root.path("source").isMissingNode() || root.path("source").isNull())
         .as("source im Fremdpfad ausgeblendet. Body=" + root)
         .isTrue();
-    assertThat(userStateRows(USER_X_REF)).isZero();
+    // Teil 2: die persoenliche Zeile des fremden Teilnehmers liegt in seiner Firma X, nie in D.
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_D_ID)).isZero();
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
   // ---- Fall 2: Schreibpfade im Fremdpfad -----------------------------------------------------
@@ -346,7 +348,9 @@ class ForeignParticipantAccessIT {
                 taskDbId,
                 TENANT_D_ID))
         .isEqualTo(1);
-    assertThat(userStateRows(USER_X_REF)).isZero();
+    // Teil 2: die persoenliche Zeile des fremden Teilnehmers liegt in seiner Firma X, nie in D.
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_D_ID)).isZero();
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
   // ---- Fall 3: gesperrte Aktionen (Beteiligte, Marker) und „gesehen“ ohne Wirkung -----------
@@ -354,7 +358,7 @@ class ForeignParticipantAccessIT {
   @Test
   @DisplayName(
       "fremder_teilnehmer_darf_keine_beteiligten_und_marker: participants 403, pin 403, seen 204"
-          + " ohne TASK_USER_STATE-Zeile")
+          + " ohne TASK_USER_STATE-Zeile in D")
   void fremder_teilnehmer_darf_keine_beteiligten_und_marker() throws Exception {
     final MockMvc mvc = buildMvc();
     final ObjectMapper om = new ObjectMapper();
@@ -381,7 +385,9 @@ class ForeignParticipantAccessIT {
     mvc.perform(put("/api/v1/tasks/" + taskId + "/seen").header("Authorization", bearer(tokenX)))
         .andExpect(status().isNoContent());
 
-    assertThat(userStateRows(USER_X_REF)).isZero();
+    // Teil 2: die persoenliche Zeile des fremden Teilnehmers liegt in seiner Firma X, nie in D.
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_D_ID)).isZero();
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
   // ---- Fall 4: Austritt mit Uebergabe an ein D-Mitglied ------------------------------------
@@ -423,7 +429,9 @@ class ForeignParticipantAccessIT {
     assertThat(memberRows).hasSize(1);
     assertThat(memberRows.get(0).get("ASSIGNEE_FLAG")).isEqualTo(Boolean.TRUE);
     assertThat(memberRows.get(0).get("EXIT_KIND")).isNull();
-    assertThat(userStateRows(USER_X_REF)).isZero();
+    // Teil 2: die persoenliche Zeile des fremden Teilnehmers liegt in seiner Firma X, nie in D.
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_D_ID)).isZero();
+    assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
   // ---- Fall 5: beendete Beziehung -> nur noch lesen -----------------------------------------
@@ -604,10 +612,13 @@ class ForeignParticipantAccessIT {
         userRef);
   }
 
-  /** Anzahl der TASK_USER_STATE-Zeilen eines Nutzers, mandantenunabhaengig. */
-  private int userStateRows(final UUID userRef) {
+  /** Anzahl der TASK_USER_STATE-Zeilen eines Nutzers im Mandanten {@code tenantId}. */
+  private int userStateRowsInTenant(final UUID userRef, final long tenantId) {
     return jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM [dbo].[TASK_USER_STATE] WHERE USER_REF = ?", Integer.class, userRef);
+        "SELECT COUNT(*) FROM [dbo].[TASK_USER_STATE] WHERE USER_REF = ? AND TENANT_ID = ?",
+        Integer.class,
+        userRef,
+        tenantId);
   }
 
   private int activeTagAssignments(final long taskDbId) {

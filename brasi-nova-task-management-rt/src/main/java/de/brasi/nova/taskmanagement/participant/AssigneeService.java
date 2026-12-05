@@ -217,9 +217,11 @@ public class AssigneeService {
    *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
    *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
    *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder
-   *       abgewaehlt) bekommen Zeile und Verlauf, aber keinen UserState, keine Benachrichtigung
-   *       (ASSIGN/UNASSIGN), keinen Bump und kein Signal; das folgt mit dem Folgethema {@code
-   *       tm-foreign-participants-inbox}. Die Leser der Aufgabe werden weiter gebumpt.
+   *       abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung (Teil 2) liegen
+   *       UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal in ihrer Firma
+   *       X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine persoenliche
+   *       Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene und fremde)
+   *       werden in einem Aufruf gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -755,9 +757,10 @@ public class AssigneeService {
    *   <li>Fremder Pfad (Intake #153, Thema 5): hat die Person keine mandantengleiche Zeile, aber
    *       fremde PERSON-Zeilen (Nutzer einer betreuten Firma), entfernt {@link
    *       #removeForeignParticipant} diese Zeilen: Zuweisung weg, Austritt UNSUBSCRIBED,
-   *       Verlaufseintrag mit dem Namen aus ihrer Firma, aber ohne UserState, ohne
-   *       REMOVED-Benachrichtigung und ohne Bump oder Signal fuer die Person (keine Inbox in der
-   *       fremden Firma). Die folgenden Schritte gelten dann nicht.
+   *       Verlaufseintrag mit dem Namen aus ihrer Firma. Bei laufender Beziehung (Teil 2) wird ihr
+   *       UserState in ihrer Firma X abgemeldet und sie dort benachrichtigt und gebumpt; bei
+   *       beendeter Beziehung bleibt es bei Zeile und Verlauf (keine persoenliche Schreibung, kein
+   *       Bump). Die folgenden Schritte gelten dann nicht.
    *   <li>Restliche Reads, alle VOR der ersten Schreibung (Review #145 Runde 2): State-Zeile der
    *       entfernten Person, Namen-Snapshot fuer die Historie und die Leser fuer Bump und Signal
    *       ({@link #collectRemovalReaders}: die entfernte Person, alle aktiven Leser und alle
@@ -1268,9 +1271,9 @@ public class AssigneeService {
    *       participantFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
    *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
    *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
-   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma; sie bekommt keinen UserState, keine
-   *       PARTICIPANT-Benachrichtigung und keinen Bump oder Signal (keine Inbox in der fremden
-   *       Firma, Folgethema {@code tm-foreign-participants-inbox}).
+   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Bei laufender Beziehung (Teil 2)
+   *       bekommt sie UserState, PARTICIPANT-Benachrichtigung, Generation-Bump und Signal in ihrer
+   *       Firma X, nie in D; bei beendeter Beziehung nur die Zeile.
    *   <li>Je Ref ({@link #admitParticipants}, gemeinsamer Kern mit dem Kommentar, Intake #156):
    *       Unique-Key-exakter Lookup (findet auch DEACTIVE-Zeilen): aktive Zeile -> SKIP
    *       (idempotent); ausgetretene oder inaktive (DEACTIVE) PERSON-Zeile -> als REINER Teilnehmer
