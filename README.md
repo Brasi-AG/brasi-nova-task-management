@@ -137,9 +137,16 @@ Firma der Beziehung, nicht fest Brasi oder Firma 1.
   Beziehung, Schreiben (Aendern, Kommentieren, Anhaenge, Austritt) nur bei aktiver Beziehung;
   sonst die neutrale 404.
 - Bis zum Folgethema gilt: Marker (pin, flag, mute) sind fuer fremde Teilnehmer 403, `seen` ist
-  ohne Wirkung, die Marker-Links fehlen. Tags der Aufgabe werden lesend gezeigt, ein mitgeschicktes
-  `tagIds` beim Aendern wird ignoriert. Der Quellverweis (`source`) ist ausgeblendet. Eine
+  ohne Wirkung, die Marker-Links fehlen. Der Quellverweis (`source`) ist ausgeblendet. Eine
   Uebergabe beim Austritt geht nur an Teilnehmer des Dienstleisters.
+- **Tags beim Aendern (Thema 6):** `tagIds` ist die Wunschmenge der eigenen Zuordnungen der
+  handelnden Firma; im Fremdpfad ist das die Firma der Beteiligung X (`SETZENDE_FIRMA_ID` = X,
+  `TENANT_ID` = Mandant der Aufgabe D). X setzt und entfernt nur eigene Zuordnungen
+  (Verbund-Tags seines Verbunds, globale Tags), Zuordnungen von D bleiben unveraendert; eine UUID
+  einer sichtbaren Zuordnung von D ist ein No-op, ein fuer X nicht waehlbarer Verbund-Tag der 400
+  wie unbekannt. Ein globaler Tag, den schon die andere Seite gesetzt hat, bleibt deren Zuordnung
+  (No-op, eine Zuordnung je Aufgabe und Tag). Setzt oder entfernt X einen Verbund-Tag, den D nicht
+  sieht, entsteht kein Verlaufseintrag.
 
 Stand: Regel, Pruefung, Aufnahme und Zugriff der Task-Pfade samt Links sind gebaut; Inbox und
 Benachrichtigungen folgen mit dem Folgethema `tm-foreign-participants-inbox`.

@@ -3046,6 +3046,8 @@ class TaskCommandServiceTest {
     when(tagRepository.findActiveByUuidAcrossOwners(foreignGroupUuid.toString()))
         .thenReturn(Optional.of(foreignGroupTag));
     when(tagVisibilityPolicy.isSelectable(GROUP_OWNER, TENANT_ID)).thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(GROUP_OWNER, OTHER_FIRM, TENANT_ID, TENANT_ID))
+        .thenReturn(true);
 
     service.patch(task.getUuid(), tagPatch(Set.of(foreignUuid, foreignGroupUuid)));
 
@@ -3460,18 +3462,329 @@ class TaskCommandServiceTest {
     verify(taskRepository, never()).save(any(Task.class));
   }
 
-  @ParameterizedTest(name = "{0}")
-  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-  @DisplayName("#153 fremd mit tagIds (leer oder andere Liste): ignoriert, Tags von D unveraendert")
-  void i153_foreign_tag_ids_are_ignored(final boolean emptyList) {
+  // ---- Intake #153 Thema 6: Tags auf Dienstleister-Aufgaben (PATCH als Firma der Beteiligung) --
+
+  /** Verbund-Eigentuemer des Dienstleisters D: fuer D waehlbar, fuer X nicht. */
+  private static final long PROVIDER_GROUP_OWNER = 66L;
+
+  @Test
+  @DisplayName(
+      "#153 T6 fremd setzt Tags: neue Zuordnungen mit SETZENDE_FIRMA_ID = X, TENANT_ID = D")
+  void i153_foreign_tags_set_with_participation_firm() {
     givenForeignWrite();
-    final Set<UUID> tags = emptyList ? Set.of() : Set.of(UUID.randomUUID());
+    final UUID globalUuid = UUID.randomUUID();
+    final UUID groupUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(globalUuid.toString()))
+        .thenReturn(Optional.of(tagWithId(5911L, globalUuid, "Global")));
+    stubSelectableGroupTag(5912L, groupUuid);
+    stubLockedGroupTag(5912L, groupUuid, EntityState.ACTIVE);
 
-    service.patch(FOREIGN_TASK_UUID, tagPatch(tags));
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(globalUuid, groupUuid)));
 
-    org.mockito.Mockito.verifyNoInteractions(tagAssignmentQueryRepository, tagRepository);
+    final org.mockito.ArgumentCaptor<TaskTagAssignment> saved =
+        org.mockito.ArgumentCaptor.forClass(TaskTagAssignment.class);
+    verify(tagAssignmentQueryRepository, times(2)).save(saved.capture());
+    assertThat(saved.getAllValues())
+        .extracting(TaskTagAssignment::getTagId)
+        .containsExactlyInAnyOrder(5911L, 5912L);
+    assertThat(saved.getAllValues())
+        .allSatisfy(
+            a -> {
+              assertThat(a.getSettingFirmId()).isEqualTo(TENANT_ID);
+              assertThat(a.getTenantId()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+              assertThat(a.getTaskId()).isEqualTo(FOREIGN_TASK_ID);
+            });
+  }
+
+  @Test
+  @DisplayName("#153 T6 fremd mit leerer Liste: Zuordnungen des Dienstleisters bleiben")
+  void i153_foreign_empty_list_keeps_provider_assignments() {
+    givenForeignWrite();
+    final TaskTagAssignment legacy = foreignAssignment(5923L, 5933L, null);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(
+            List.of(
+                foreignAssignment(5921L, 5931L, FOREIGN_TASK_TENANT_ID),
+                foreignAssignment(5922L, 5932L, FOREIGN_TASK_TENANT_ID),
+                legacy));
+    when(tagRepository.findAnyByIdAcrossOwners(5931L))
+        .thenReturn(Optional.of(tagWithId(5931L, UUID.randomUUID(), "Global D")));
+    when(tagRepository.findAnyByIdAcrossOwners(5932L))
+        .thenReturn(
+            Optional.of(groupTag(5932L, UUID.randomUUID(), "Verbund D", PROVIDER_GROUP_OWNER)));
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            PROVIDER_GROUP_OWNER, FOREIGN_TASK_TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(true);
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of()));
+
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
     verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
     verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @Test
+  @DisplayName("#153 T6 fremd schickt sichtbaren Verbund-Tag von D: No-op, kein 400")
+  void i153_foreign_sends_provider_group_tag_is_noop() {
+    givenForeignWrite();
+    final UUID providerUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.entity.TaskTag providerTag =
+        groupTag(5941L, providerUuid, "Verbund D", PROVIDER_GROUP_OWNER);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(foreignAssignment(5942L, 5941L, FOREIGN_TASK_TENANT_ID)));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(providerUuid.toString()));
+    when(tagRepository.findByUuid(providerUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findAnyByIdAcrossOwners(5941L)).thenReturn(Optional.of(providerTag));
+    when(tagRepository.findActiveByUuidAcrossOwners(providerUuid.toString()))
+        .thenReturn(Optional.of(providerTag));
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            PROVIDER_GROUP_OWNER, FOREIGN_TASK_TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isSelectable(PROVIDER_GROUP_OWNER, TENANT_ID)).thenReturn(false);
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(providerUuid)));
+
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
+    verify(tagRepository, never()).lockByIdAcrossOwners(any());
+  }
+
+  @Test
+  @DisplayName(
+      "#153 T6 fremd schickt fremden oder verborgenen Verbund-Tag: derselbe 400 wie unbekannt")
+  void i153_foreign_sends_other_group_tag_400() {
+    givenForeignWrite();
+    final UUID hiddenAssignedUuid = UUID.randomUUID();
+    final UUID otherUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.entity.TaskTag hiddenAssigned =
+        groupTag(5951L, hiddenAssignedUuid, "Verbund D verborgen", 88L);
+    final de.brasi.nova.taskmanagement.entity.TaskTag other =
+        groupTag(5952L, otherUuid, "Verbund fremd", 88L);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(foreignAssignment(5953L, 5951L, FOREIGN_TASK_TENANT_ID)));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(hiddenAssignedUuid.toString()));
+    when(tagRepository.findAnyByIdAcrossOwners(5951L)).thenReturn(Optional.of(hiddenAssigned));
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            88L, FOREIGN_TASK_TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(false);
+    when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
+    for (final de.brasi.nova.taskmanagement.entity.TaskTag tag : List.of(hiddenAssigned, other)) {
+      final String uuid = tag.getUuid().toString();
+      when(tagRepository.findByUuid(uuid)).thenReturn(Optional.empty());
+      when(tagRepository.findActiveByUuid(uuid)).thenReturn(Optional.empty());
+      when(tagRepository.findActiveByUuidAcrossOwners(uuid)).thenReturn(Optional.of(tag));
+      when(tagRepository.findAnyByUuidAcrossOwners(uuid)).thenReturn(Optional.of(tag));
+    }
+
+    final Throwable assigned =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(hiddenAssignedUuid))));
+    final Throwable free =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(otherUuid))));
+
+    assertThat(assigned).isInstanceOf(EntityValidationException.class);
+    assertThat(free).isInstanceOf(EntityValidationException.class);
+    assertThat(assigned.getMessage().replace(hiddenAssignedUuid.toString(), "<uuid>"))
+        .isEqualTo(free.getMessage().replace(otherUuid.toString(), "<uuid>"));
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 T6 fremd entfernt eigene Zuordnung; die von D gesetzte bleibt")
+  void i153_foreign_removes_own_assignment() {
+    givenForeignWrite();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(
+            List.of(
+                foreignAssignment(5961L, 5971L, TENANT_ID),
+                foreignAssignment(5962L, 5972L, FOREIGN_TASK_TENANT_ID)));
+    when(tagRepository.findAnyByIdAcrossOwners(5971L))
+        .thenReturn(Optional.of(tagWithId(5971L, UUID.randomUUID(), "Global X")));
+    when(tagRepository.findAnyByIdAcrossOwners(5972L))
+        .thenReturn(Optional.of(tagWithId(5972L, UUID.randomUUID(), "Global D")));
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of()));
+
+    verify(tagAssignmentQueryRepository).deactivateAllByIds(List.of(5961L));
+    verify(historyService)
+        .record(
+            eq(FOREIGN_TASK_ID),
+            eq(FOREIGN_TASK_TENANT_ID),
+            eq(USER_REF),
+            eq("Tag entfernt"),
+            eq("Global X"));
+    verify(historyService, times(1)).record(any(), anyLong(), any(), eq("Tag entfernt"), any());
+  }
+
+  @Test
+  @DisplayName("#153 T6 Dienstleister mit leerer Liste: Zuordnungen von X bleiben")
+  void i153_provider_patch_keeps_foreign_assignments() {
+    final Long taskId = 5980L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                assignment(5981L, taskId, 5991L, TENANT_ID),
+                assignment(5982L, taskId, 5992L, OTHER_FIRM),
+                assignment(5983L, taskId, 5993L, OTHER_FIRM)));
+    when(tagRepository.findAnyByIdAcrossOwners(5991L))
+        .thenReturn(Optional.of(tagWithId(5991L, UUID.randomUUID(), "Global D")));
+    when(tagRepository.findAnyByIdAcrossOwners(5992L))
+        .thenReturn(Optional.of(tagWithId(5992L, UUID.randomUUID(), "Global X")));
+    when(tagRepository.findAnyByIdAcrossOwners(5993L))
+        .thenReturn(Optional.of(groupTag(5993L, UUID.randomUUID(), "Verbund X", 88L)));
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, OTHER_FIRM, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
+
+    service.patch(task.getUuid(), tagPatch(Set.of()));
+
+    verify(tagAssignmentQueryRepository).deactivateAllByIds(List.of(5981L));
+    verify(historyService, times(1)).record(anyLong(), anyLong(), any(), eq("Tag entfernt"), any());
+    verify(historyService)
+        .record(eq(taskId), eq(TENANT_ID), any(), eq("Tag entfernt"), eq("Global D"));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 T6 Dienstleister schickt verborgenen Verbund-Tag des fremden Teilnehmers: 400 wie"
+          + " unbekannt, Zuordnung bleibt")
+  void i153_provider_sends_hidden_foreign_group_tag_400() {
+    final Long taskId = 6000L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    final UUID hiddenUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.entity.TaskTag hidden =
+        groupTag(6001L, hiddenUuid, "Verbund X", 88L);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(taskId))
+        .thenReturn(List.of(assignment(6002L, taskId, 6001L, OTHER_FIRM)));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
+        .thenReturn(List.of(hiddenUuid.toString()));
+    when(tagRepository.findAnyByIdAcrossOwners(6001L)).thenReturn(Optional.of(hidden));
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, OTHER_FIRM, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
+    when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
+    when(tagRepository.findByUuid(hiddenUuid.toString())).thenReturn(Optional.empty());
+    when(tagRepository.findActiveByUuidAcrossOwners(hiddenUuid.toString()))
+        .thenReturn(Optional.of(hidden));
+
+    assertThatThrownBy(() -> service.patch(task.getUuid(), tagPatch(Set.of(hiddenUuid))))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessage("Unbekannte oder inaktive Tag-UUID: '" + hiddenUuid + "'.");
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 T6 fremd reaktiviert Zuordnung von D: SETZENDE_FIRMA_ID = X, TENANT_ID = D")
+  void i153_foreign_reactivation_sets_foreign_firm() {
+    givenForeignWrite();
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(tagUuid.toString()))
+        .thenReturn(Optional.of(tagWithId(6011L, tagUuid, "Global")));
+    final TaskTagAssignment inactive = foreignAssignment(6012L, 6011L, FOREIGN_TASK_TENANT_ID);
+    inactive.setEntityState(EntityState.DEACTIVE);
+    when(tagAssignmentQueryRepository.findByTaskIdAndTagId(FOREIGN_TASK_ID, 6011L))
+        .thenReturn(Optional.of(inactive));
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(tagUuid)));
+
+    verify(tagAssignmentQueryRepository).save(inactive);
+    assertThat(inactive.getEntityState()).isEqualTo(EntityState.ACTIVE);
+    assertThat(inactive.getSettingFirmId()).isEqualTo(TENANT_ID);
+    assertThat(inactive.getTenantId()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 T6 fremd setzt und entfernt Verbund-Tags, die D nicht sieht: kein Verlaufseintrag (E1)")
+  void i153_foreign_hidden_group_tag_writes_no_history() {
+    givenForeignWrite();
+    final UUID addUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(foreignAssignment(6021L, 6022L, TENANT_ID)));
+    when(tagRepository.findAnyByIdAcrossOwners(6022L))
+        .thenReturn(Optional.of(groupTag(6022L, UUID.randomUUID(), "Verbund X alt", GROUP_OWNER)));
+    // Fuer X sichtbar (eigener Verbund), fuer D verborgen.
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            GROUP_OWNER, TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            GROUP_OWNER, TENANT_ID, FOREIGN_TASK_TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(false);
+    stubSelectableGroupTag(6023L, addUuid);
+    stubLockedGroupTag(6023L, addUuid, EntityState.ACTIVE);
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(addUuid)));
+
+    verify(tagAssignmentQueryRepository).save(any());
+    verify(tagAssignmentQueryRepository).deactivateAllByIds(List.of(6021L));
+    verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("#153 T6 fremd setzt globalen Tag: Verlauf in D wie bisher")
+  void i153_foreign_global_tag_writes_history() {
+    givenForeignWrite();
+    final UUID tagUuid = UUID.randomUUID();
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID)).thenReturn(List.of());
+    when(tagRepository.findActiveByUuid(tagUuid.toString()))
+        .thenReturn(Optional.of(tagWithId(6031L, tagUuid, "Global")));
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(tagUuid)));
+
+    verify(historyService)
+        .record(
+            eq(FOREIGN_TASK_ID),
+            eq(FOREIGN_TASK_TENANT_ID),
+            eq(USER_REF),
+            eq("Tag hinzugefuegt"),
+            eq("Global"));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 T6 fremd schickt globalen Tag, den D schon gesetzt hat: No-op, bleibt Zuordnung von D"
+          + " (E5)")
+  void i153_foreign_sends_provider_global_tag_is_noop() {
+    givenForeignWrite();
+    final UUID tagUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.entity.TaskTag global =
+        tagWithId(6041L, tagUuid, "Global D");
+    final TaskTagAssignment providerAssignment =
+        foreignAssignment(6042L, 6041L, FOREIGN_TASK_TENANT_ID);
+    when(tagAssignmentQueryRepository.findActiveByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(providerAssignment));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(tagUuid.toString()));
+    when(tagRepository.findAnyByIdAcrossOwners(6041L)).thenReturn(Optional.of(global));
+    when(tagRepository.findByUuid(tagUuid.toString())).thenReturn(Optional.of(global));
+
+    service.patch(FOREIGN_TASK_UUID, tagPatch(Set.of(tagUuid)));
+
+    verify(tagAssignmentQueryRepository, never()).save(any());
+    verify(tagAssignmentQueryRepository, never()).deactivateAllByIds(any());
+    verify(historyService, never()).record(any(), anyLong(), any(), any(), any());
+    assertThat(providerAssignment.getSettingFirmId()).isEqualTo(FOREIGN_TASK_TENANT_ID);
+  }
+
+  /** Aktive Zuordnung auf der fremden Aufgabe in D mit setzender Firma (null = Altbestand). */
+  private static TaskTagAssignment foreignAssignment(
+      final Long id, final Long tagId, final Long settingFirmId) {
+    final TaskTagAssignment a = assignment(id, FOREIGN_TASK_ID, tagId);
+    a.setTenantId(FOREIGN_TASK_TENANT_ID);
+    a.setSettingFirmId(settingFirmId);
+    return a;
   }
 
   /** Fremde Aufgabe in D, fuer den Akteur aus X per WRITE aufloesbar (laufende Beziehung). */
