@@ -1117,7 +1117,10 @@ class CommentConcurrencyIT {
         final AttachmentWriter attachmentWriter,
         final AttachmentModelMapper attachmentModelMapper,
         final AttachmentProperties attachmentProperties,
-        final MentionRecipientService mentionRecipientService) {
+        final MentionRecipientService mentionRecipientService,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader,
+        final ForeignParticipationService foreignParticipationService) {
       super(
           taskRepository,
           commentRepository,
@@ -1134,7 +1137,10 @@ class CommentConcurrencyIT {
           attachmentWriter,
           attachmentModelMapper,
           attachmentProperties,
-          mentionRecipientService);
+          mentionRecipientService,
+          personalScope,
+          foreignRecipientReader,
+          foreignParticipationService);
     }
 
     void armTaskSaveInjector(final Runnable injector) {
@@ -1453,6 +1459,33 @@ class CommentConcurrencyIT {
       return new AttachmentWriter(attachmentRepository, attachmentContentProvider);
     }
 
+    /**
+     * Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die echten Inbox- und
+     * Benachrichtigungs-Dienste dieses ITs.
+     */
+    @Bean
+    PersonalScope personalScope(
+        final FirmReadRepository firmReadRepository,
+        final InboxGenerationService inboxGenerationService,
+        final InboxSignalService inboxSignalService,
+        final NotificationService notificationService) {
+      return new PersonalScope(
+          firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
+    }
+
+    /** Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen. */
+    @Bean
+    ForeignRecipientReader foreignRecipientReader(
+        final TaskParticipantQueryRepository participantQueryRepository,
+        final TaskUserStateQueryRepository userStateQueryRepository,
+        final PersonalScope personalScope) {
+      return new ForeignRecipientReader(
+          participantQueryRepository,
+          userStateQueryRepository,
+          new ForeignParticipantPolicy(List.of()),
+          personalScope);
+    }
+
     @Bean
     TestCommentService testCommentService(
         final BaseTaskRepository taskRepository,
@@ -1468,7 +1501,9 @@ class CommentConcurrencyIT {
         final AttachmentWriter attachmentWriter,
         final AttachmentModelMapper attachmentModelMapper,
         final AttachmentProperties attachmentProperties,
-        final MentionRecipientService mentionRecipientService) {
+        final MentionRecipientService mentionRecipientService,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       return new TestCommentService(
           taskRepository,
           commentRepository,
@@ -1483,7 +1518,11 @@ class CommentConcurrencyIT {
           attachmentWriter,
           attachmentModelMapper,
           attachmentProperties,
-          mentionRecipientService);
+          mentionRecipientService,
+          personalScope,
+          foreignRecipientReader,
+          new ForeignParticipationService(
+              participantQueryRepository, new ForeignParticipantPolicy(List.of())));
     }
   }
 }

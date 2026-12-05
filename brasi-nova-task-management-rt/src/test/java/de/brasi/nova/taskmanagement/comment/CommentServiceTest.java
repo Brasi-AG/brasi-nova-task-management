@@ -1726,7 +1726,11 @@ class CommentServiceTest {
    */
   private MentionRecipientService mentionRecipientService() {
     return new MentionRecipientService(
-        userReadRepository, membershipGuard, assigneeService, divisionMentionResolver);
+        userReadRepository,
+        membershipGuard,
+        assigneeService,
+        divisionMentionResolver,
+        foreignParticipationService);
   }
 
   /** CommentService wie im Setup, aber mit Seam, der {@code seam:<Kommentar-ID>} protokolliert. */
