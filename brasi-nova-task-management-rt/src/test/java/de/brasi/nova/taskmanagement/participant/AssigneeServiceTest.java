@@ -5025,11 +5025,7 @@ class AssigneeServiceTest {
     verify(participantQueryRepository, never()).findRowByUniqueKey(anyLong(), any());
     verify(taskHistoryService)
         .record(
-            taskId,
-            TENANT_ID,
-            ACTOR_REF,
-            AssigneeService.HISTORY_PARTICIPANT_ADDED,
-            FOREIGN_NAME);
+            taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_PARTICIPANT_ADDED, FOREIGN_NAME);
     verify(taskRepository).save(task);
   }
 
