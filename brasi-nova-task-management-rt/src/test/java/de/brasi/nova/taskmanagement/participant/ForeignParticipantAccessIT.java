@@ -64,8 +64,7 @@ import org.springframework.web.context.WebApplicationContext;
  *       sichtbar mit {@code removable=false} (Thema 6), {@code source} fehlt (Entscheid 8c)
  *   <li>Kommentare lesen 200, Titel patchen 204 (Verlauf in D), {@code tagIds: []} laesst die
  *       Zuordnungen des Dienstleisters unveraendert (Thema 6, loest 8b ab), Kommentar anlegen 201
- *   <li>Beteiligte aufnehmen 403, Marker 403, „gesehen“ 204 ohne
- *       {@code TASK_USER_STATE}-Zeile in D
+ *   <li>Beteiligte aufnehmen 403, Marker 403, „gesehen“ 204 ohne {@code TASK_USER_STATE}-Zeile in D
  *   <li>Austritt mit Uebergabe an ein echtes D-Mitglied 204 (der Mitgliedscheck laeuft unter D)
  *   <li>beendete Beziehung: Detail 200 ohne Schreib-Links, Patch und Kommentar 404
  *   <li>Nutzer einer nicht betreuten Firma Y und Nutzer der von E betreuten Firma Z: 404

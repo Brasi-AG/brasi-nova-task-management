@@ -3451,11 +3451,9 @@ class TaskCommandServiceTest {
             org.mockito.ArgumentMatchers.argThat(
                 c -> c.contains(D_READER) && !c.contains(USER_REF)));
     verify(inboxGenerationService)
-        .bumpSorted(
-            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+        .bumpSorted(eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
     verify(inboxSignalService)
-        .invalidate(
-            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+        .invalidate(eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
     verify(inboxSignalService, never())
         .invalidate(
             eq(FOREIGN_TASK_TENANT_ID),
