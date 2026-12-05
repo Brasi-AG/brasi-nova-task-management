@@ -89,8 +89,8 @@ public class AssigneeService {
 
   /**
    * Meldung der 403, wenn ein fremder Teilnehmer (Nutzer einer betreuten Firma) Beteiligte
-   * aufnehmen, zuweisen oder entfernen will; das darf nur die
-   * Eigentuemerseite (Intake #153, Thema 5).
+   * aufnehmen, zuweisen oder entfernen will; das darf nur die Eigentuemerseite (Intake #153, Thema
+   * 5).
    */
   static final String OWNER_ONLY_MESSAGE =
       "Beteiligte aufnehmen, zuweisen oder entfernen darf nur die Firma, der die Aufgabe gehoert.";
@@ -317,8 +317,7 @@ public class AssigneeService {
     // sind fremde Assignees; ihre Firma muss bekannt und per Aufnahme-Regel zugelassen sein,
     // ihr Name kommt aus dem Benutzerstamm IHRER Firma. Abgewaehlte fremde Assignees bekommen
     // ihren Namen ebenso aus ihrer Firma.
-    final ForeignTargets foreignAdd =
-        resolveForeignTargets(toAdd, input.assigneeFirms(), tenantId);
+    final ForeignTargets foreignAdd = resolveForeignTargets(toAdd, input.assigneeFirms(), tenantId);
     final Set<UUID> ownNameRefs = new LinkedHashSet<>();
     toAdd.stream().filter(ref -> !foreignAdd.firms().containsKey(ref)).forEach(ownNameRefs::add);
     toRemove.stream().filter(ref -> !foreignAssignees.containsKey(ref)).forEach(ownNameRefs::add);
@@ -823,8 +822,8 @@ public class AssigneeService {
    * <p>Wirkung wie bei einer mandantengleichen Person: jede nicht ausgetretene fremde Zeile
    * verliert die Zuweisung ({@code ASSIGNEE_FLAG=false}) und tritt mit {@code
    * EXIT_KIND=UNSUBSCRIBED} aus ({@link #saveUnsubscribedParticipant}), dazu ein Verlaufseintrag
-   * mit dem Namen aus dem Benutzerstamm der Firma. Ohne UserState, ohne REMOVED-Benachrichtigung, ohne Bump und Signal
-   * fuer die Person (keine Inbox in der fremden Firma, Folgethema {@code
+   * mit dem Namen aus dem Benutzerstamm der Firma. Ohne UserState, ohne REMOVED-Benachrichtigung,
+   * ohne Bump und Signal fuer die Person (keine Inbox in der fremden Firma, Folgethema {@code
    * tm-foreign-participants-inbox}); die Leser der Aufgabe werden weiter gebumpt. Sind alle Zeilen
    * schon ausgetreten: idempotent ohne Aenderung. Alle Reads stehen vor der ersten Schreibung.
    *
@@ -2091,11 +2090,10 @@ public class AssigneeService {
    *
    * @param taskId interne Aufgaben-ID
    * @param ref UUID der Person
-   * <p>Fremde Teilnehmer (Intake #153, Thema 5, {@code firmTenantId != tenantId}) werden ueber
-   * {@link TaskParticipantQueryRepository#findForeignRowByUniqueKey} mit ihrer Firma als {@code
-   * PARTICIPANT_TENANT_ID} gesucht; dieselbe Pruefung (PERSON, Basis-{@code TENANT_ID} =
-   * Task-Mandant).
-   *
+   *     <p>Fremde Teilnehmer (Intake #153, Thema 5, {@code firmTenantId != tenantId}) werden ueber
+   *     {@link TaskParticipantQueryRepository#findForeignRowByUniqueKey} mit ihrer Firma als {@code
+   *     PARTICIPANT_TENANT_ID} gesucht; dieselbe Pruefung (PERSON, Basis-{@code TENANT_ID} =
+   *     Task-Mandant).
    * @param taskId interne Aufgaben-ID
    * @param ref UUID der Person
    * @param tenantId Task-Mandant
@@ -2381,8 +2379,7 @@ public class AssigneeService {
       if (firmId == null) {
         firmId =
             TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmUuid))
-                .orElseThrow(
-                    () -> new EntityValidationException("Unbekannte Firma: " + firmUuid));
+                .orElseThrow(() -> new EntityValidationException("Unbekannte Firma: " + firmUuid));
         firmIds.put(firmUuid, firmId);
       }
       if (firmId == tenantId) {

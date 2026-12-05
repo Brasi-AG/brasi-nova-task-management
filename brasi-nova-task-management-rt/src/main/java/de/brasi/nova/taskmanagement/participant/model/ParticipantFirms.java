@@ -7,11 +7,12 @@ import java.util.UUID;
 
 /**
  * Gemeinsame Pruefung des Firmenfelds je Nutzer ({@code participantFirms} in {@link
- * ParticipantAddInput}, {@code assigneeFirms} in {@link AssigneeUpdateInput}; Intake #153, Thema 5).
+ * ParticipantAddInput}, {@code assigneeFirms} in {@link AssigneeUpdateInput}; Intake #153, Thema
+ * 5).
  *
  * <p>Das Feld ordnet einer Nutzer-UUID die UUID der Firma zu, aus der der Nutzer stammt. Fehlt ein
- * Nutzer im Feld, gilt der Mandant der Aufgabe. Ob ein Nutzer einer fremden Firma aufgenommen werden
- * darf, entscheidet der Service ueber die Aufnahme-Regeln; hier wird nur die Form geprueft.
+ * Nutzer im Feld, gilt der Mandant der Aufgabe. Ob ein Nutzer einer fremden Firma aufgenommen
+ * werden darf, entscheidet der Service ueber die Aufnahme-Regeln; hier wird nur die Form geprueft.
  */
 final class ParticipantFirms {
 

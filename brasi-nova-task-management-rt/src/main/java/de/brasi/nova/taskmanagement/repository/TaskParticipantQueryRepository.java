@@ -142,8 +142,9 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
    * TENANT_ID}) abweicht, auch ausgetretene ({@code EXIT_KIND} bleibt dem Aufrufer).
    *
    * <p>{@code @GlobalQuery}, nur unter {@code runAsSystem}: der fremde Teilnehmer arbeitet im
-   * Mandanten seiner Firma X, die Zeile liegt im Mandanten des Dienstleisters. Eingegrenzt auf genau
-   * eine Aufgabe und einen Nutzer; einziger Aufrufer ist {@code ForeignParticipationService#check}.
+   * Mandanten seiner Firma X, die Zeile liegt im Mandanten des Dienstleisters. Eingegrenzt auf
+   * genau eine Aufgabe und einen Nutzer; einziger Aufrufer ist {@code
+   * ForeignParticipationService#check}.
    *
    * @param taskId interne Aufgaben-ID
    * @param participantRef UUID des Nutzers (PROD_BENUTZER.EXTERNALID)

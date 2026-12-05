@@ -95,7 +95,8 @@ class ParticipantAddInputTest {
   // ---- Intake #153, Thema 5: Firma je Nutzer (participantFirms / assigneeFirms) ----
 
   @Test
-  @DisplayName("ohne_firmenfeld_leere_map: Ein-Argument-Konstruktor und null ergeben eine leere Map")
+  @DisplayName(
+      "ohne_firmenfeld_leere_map: Ein-Argument-Konstruktor und null ergeben eine leere Map")
   void ohne_firmenfeld_leere_map() {
     final UUID ref = UUID.randomUUID();
     assertThat(new ParticipantAddInput(List.of(ref)).participantFirms()).isEmpty();

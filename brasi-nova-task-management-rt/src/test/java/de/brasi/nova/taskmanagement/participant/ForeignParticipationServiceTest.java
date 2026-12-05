@@ -27,9 +27,9 @@ import org.mockito.quality.Strictness;
  * DB-Zugriff). Die Pruefung ist die Schnittstelle fuer Thema 6 ({@code tm-provider-task-tags}).
  *
  * <p>Beweist: ohne fremde Teilnehmerzeile {@code NONE}; laufende Beziehung {@code ACTIVE} mit der
- * Firma der Beteiligung; beendete Beziehung {@code ENDED} (Lesen ja, Bearbeiten nein,
- * Schwerpunkt 4) ohne neues Ereignis; eigener Austritt sperrt Bearbeiten; mandantengleiche Zeilen
- * und Zeilen eines anderen Aufgaben-Mandanten zaehlen nicht als fremd.
+ * Firma der Beteiligung; beendete Beziehung {@code ENDED} (Lesen ja, Bearbeiten nein, Schwerpunkt
+ * 4) ohne neues Ereignis; eigener Austritt sperrt Bearbeiten; mandantengleiche Zeilen und Zeilen
+ * eines anderen Aufgaben-Mandanten zaehlen nicht als fremd.
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -81,7 +81,8 @@ class ForeignParticipationServiceTest {
   void activeRelationIsActive() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(PROVIDER_ID, SERVED_ID, null)));
-    when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
@@ -115,7 +116,8 @@ class ForeignParticipationServiceTest {
   void exitedForeignParticipantMayOnlyRead() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(PROVIDER_ID, SERVED_ID, ExitKind.HANDOVER)));
-    when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
@@ -132,7 +134,8 @@ class ForeignParticipationServiceTest {
         .thenReturn(
             List.of(row(PROVIDER_ID, SERVED_ID, null), row(PROVIDER_ID, SECOND_SERVED_ID, null)));
     when(policy.currentReason(PROVIDER_ID, SERVED_ID)).thenReturn(Optional.empty());
-    when(policy.currentReason(PROVIDER_ID, SECOND_SERVED_ID)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(policy.currentReason(PROVIDER_ID, SECOND_SERVED_ID))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER);
 
@@ -145,7 +148,8 @@ class ForeignParticipationServiceTest {
   void rowOfOtherTaskTenantIsIgnored() {
     when(participants.findForeignPersonRows(TASK_ID, USER))
         .thenReturn(List.of(row(SECOND_SERVED_ID, SERVED_ID, null)));
-    when(policy.currentReason(anyLong(), anyLong())).thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(policy.currentReason(anyLong(), anyLong()))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
 
     assertThat(service.check(TASK_ID, PROVIDER_ID, USER).status())
         .isEqualTo(ForeignParticipationStatus.NONE);

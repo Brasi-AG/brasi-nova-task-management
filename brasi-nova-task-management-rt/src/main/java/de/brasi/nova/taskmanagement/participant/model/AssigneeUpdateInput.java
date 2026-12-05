@@ -10,33 +10,40 @@ import java.util.UUID;
 /**
  * Eingabe-DTO fuer das Aktualisieren der Assignee-Menge einer Aufgabe.
  *
- * <p>Enthaelt die GEWUENSCHTE Ziel-Menge von Assignees (PROD_BENUTZER.EXTERNALID).
- * Vergleich mit dem aktuellen Stand erfolgt im Service:
- * neue UUIDs werden zugewiesen, nicht mehr enthaltene werden abgewaehlt (EXIT_KIND=UNSUBSCRIBED).
+ * <p>Enthaelt die GEWUENSCHTE Ziel-Menge von Assignees (PROD_BENUTZER.EXTERNALID). Vergleich mit
+ * dem aktuellen Stand erfolgt im Service: neue UUIDs werden zugewiesen, nicht mehr enthaltene
+ * werden abgewaehlt (EXIT_KIND=UNSUBSCRIBED).
  *
  * <p>Validierungsregeln:
+ *
  * <ul>
- *   <li>{@code assignees} darf NICHT {@code null} sein (fehlendes Feld / explizit null im JSON
- *       wird als 400 abgelehnt). Nur ein explizites leeres Array {@code []} ist erlaubt und
- *       bewirkt, dass alle Nicht-Creator-Assignees abgewaehlt werden.
+ *   <li>{@code assignees} darf NICHT {@code null} sein (fehlendes Feld / explizit null im JSON wird
+ *       als 400 abgelehnt). Nur ein explizites leeres Array {@code []} ist erlaubt und bewirkt,
+ *       dass alle Nicht-Creator-Assignees abgewaehlt werden.
  *   <li>Kein Element innerhalb der Menge darf {@code null} sein.
  *   <li>{@code assigneeFirms} ist optional ({@code null} -> leere Map). Jeder Schluessel muss in
  *       {@code assignees} stehen; weder Schluessel noch Wert duerfen {@code null} sein.
  * </ul>
  *
  * @param assignees Ziel-Menge der Assignee-UUIDs (darf leer sein [{@code []}], aber nicht null;
- *                  kein null-Element)
+ *     kein null-Element)
  * @param assigneeFirms Firma je Assignee (Nutzer-UUID -> Firmen-UUID, Intake #153, Thema 5); nicht
  *     genannte Assignees gehoeren zum Mandanten der Aufgabe; nach der Pruefung nie {@code null}
  * @throws EntityValidationException wenn {@code assignees} null ist oder ein null-Element enthaelt,
  *     oder wenn {@code assigneeFirms} ungueltig ist
  */
 public record AssigneeUpdateInput(
-    @ArraySchema(schema = @Schema(type = "string", format = "uuid",
-        description = "UUID eines Assignee-Benutzers (PROD_BENUTZER.EXTERNALID)."))
-    @Schema(description = "Ziel-Menge der Assignee-UUIDs (PUT-Set-Semantik). Leeres Array = alle abwaehlen.",
-        requiredMode = Schema.RequiredMode.REQUIRED)
-    Set<UUID> assignees,
+    @ArraySchema(
+            schema =
+                @Schema(
+                    type = "string",
+                    format = "uuid",
+                    description = "UUID eines Assignee-Benutzers (PROD_BENUTZER.EXTERNALID)."))
+        @Schema(
+            description =
+                "Ziel-Menge der Assignee-UUIDs (PUT-Set-Semantik). Leeres Array = alle abwaehlen.",
+            requiredMode = Schema.RequiredMode.REQUIRED)
+        Set<UUID> assignees,
     @Schema(
             description =
                 "Optionale Firma je Assignee: Benutzer-UUID -> Firmen-UUID (FIRMA.EXTERNALID)."
@@ -49,17 +56,17 @@ public record AssigneeUpdateInput(
         Map<UUID, UUID> assigneeFirms) {
 
   /**
-   * Obergrenze fuer die Anzahl Assignees je Aufgabe. Begrenzt die nachgelagerte
-   * {@code findActiveByUuids}-{@code IN (:uuids)}-Validierung, damit eine (absurd) grosse Menge nicht
-   * das SQL-Server-Parameterlimit (2100) sprengt und die Zuweisung scheitern laesst. 100 ist konsistent
+   * Obergrenze fuer die Anzahl Assignees je Aufgabe. Begrenzt die nachgelagerte {@code
+   * findActiveByUuids}-{@code IN (:uuids)}-Validierung, damit eine (absurd) grosse Menge nicht das
+   * SQL-Server-Parameterlimit (2100) sprengt und die Zuweisung scheitern laesst. 100 ist konsistent
    * zur Keyset-Seitengroessen-Clamp-Konvention [1,100] + dem Mention-Cap im Modul.
    */
   private static final int MAX_ASSIGNEES = 100;
 
   /**
-   * Kompakter Konstruktor: Validiert, dass {@code assignees} nicht null ist, hoechstens
-   * {@link #MAX_ASSIGNEES} Eintraege und keine null-Elemente enthaelt. Nur explizites leeres Array
-   * ist zulaessig. Anschliessend wird das Firmenfeld geprueft und unveraenderlich kopiert.
+   * Kompakter Konstruktor: Validiert, dass {@code assignees} nicht null ist, hoechstens {@link
+   * #MAX_ASSIGNEES} Eintraege und keine null-Elemente enthaelt. Nur explizites leeres Array ist
+   * zulaessig. Anschliessend wird das Firmenfeld geprueft und unveraenderlich kopiert.
    */
   public AssigneeUpdateInput {
     if (assignees == null) {

@@ -16,17 +16,17 @@ import org.springframework.stereotype.Service;
  * Stand ({@code ACTIVE}, {@code ENDED}, {@code NONE}) und die Firma der Beteiligung ({@code
  * PARTICIPANT_TENANT_ID}). Thema 6 nimmt diese Firma als setzende Firma fremder Teilnehmer und
  * erlaubt Setzen nur bei {@link ForeignParticipation#mayWrite()}; Lesen bei {@link
- * ForeignParticipation#mayRead()}. Ein Nutzer, der auf der Eigentuemerseite beteiligt ist,
- * bekommt {@code NONE}; seine Firma ist dann der Mandant der Aufgabe.
+ * ForeignParticipation#mayRead()}. Ein Nutzer, der auf der Eigentuemerseite beteiligt ist, bekommt
+ * {@code NONE}; seine Firma ist dann der Mandant der Aufgabe.
  *
  * <p>Fremd ist eine aktive PERSON-Zeile der Aufgabe, deren {@code PARTICIPANT_TENANT_ID} vom
  * Mandanten der Aufgabe abweicht. Die Zeilen liegen im Mandanten des Dienstleisters, der Nutzer
  * arbeitet im Mandanten X; deshalb liest {@link
  * TaskParticipantQueryRepository#findForeignPersonRows} unter {@code runAsSystem}, eingegrenzt auf
  * Aufgabe und Nutzer. Ob die Beziehung laeuft, entscheidet {@link
- * ForeignParticipantPolicy#currentReason} beim Lesen (ohne neues Ereignis wirksam). Bei
- * mehreren fremden Beteiligungen desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden
- * und diese vor einer beendeten; sonst die kleinste Firmen-ID.
+ * ForeignParticipantPolicy#currentReason} beim Lesen (ohne neues Ereignis wirksam). Bei mehreren
+ * fremden Beteiligungen desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden und diese
+ * vor einer beendeten; sonst die kleinste Firmen-ID.
  */
 @Service
 public class ForeignParticipationService {
@@ -54,11 +54,11 @@ public class ForeignParticipationService {
    * @param userRef UUID des Nutzers (aus dem Security-Kontext, nie aus Client-Daten)
    * @return Stand und Firma der fremden Beteiligung, {@link ForeignParticipation#none()} ohne
    */
-  public ForeignParticipation check(final long taskId, final long taskTenantId, final UUID userRef) {
+  public ForeignParticipation check(
+      final long taskId, final long taskTenantId, final UUID userRef) {
     Objects.requireNonNull(userRef, "userRef");
     final List<TaskParticipant> rows =
-        TenantContextHolder.runAsSystem(
-            () -> participants.findForeignPersonRows(taskId, userRef));
+        TenantContextHolder.runAsSystem(() -> participants.findForeignPersonRows(taskId, userRef));
     ForeignParticipation best = ForeignParticipation.none();
     for (final TaskParticipant row : rows) {
       if (!isForeignRowOfTask(row, taskTenantId)) {
