@@ -62,9 +62,9 @@ import org.springframework.web.context.WebApplicationContext;
  *   <li>(1) Inbox-Snapshot ({@code GET /api/v1/tasks/snapshot}) und aktive Liste ({@code GET
  *       /api/v1/tasks}) zeigen die D-Aufgabe in X, mit Assignees (auch der fremden Person, deren
  *       Name aus {@code PROD_BENUTZER} in X stammt) und den Tags, wie D sie sieht
- *   <li>(2) ein Kommentar von D erzeugt eine Benachrichtigung mit {@code TENANT_ID = X}; die
- *       Liste von X ({@code GET /api/v1/notifications}) liefert die UUID der D-Aufgabe, die
- *       Generation von X steigt
+ *   <li>(2) ein Kommentar von D erzeugt eine Benachrichtigung mit {@code TENANT_ID = X}; die Liste
+ *       von X ({@code GET /api/v1/notifications}) liefert die UUID der D-Aufgabe, die Generation
+ *       von X steigt
  *   <li>(3) {@code pin}/{@code flag}/{@code mute} und „gesehen“ durch X schreiben die State-Zeile
  *       mit {@code TENANT_ID = USER_TENANT_ID = X}; die Liste zeigt die Marker, {@code mute}
  *       unterdrueckt die naechste COMMENT-Benachrichtigung, {@code mute=false} hebt das auf
@@ -510,8 +510,7 @@ class ForeignParticipantInboxIT {
   }
 
   private UUID createAssignedTask(
-      final MockMvc mvc, final String title, final UUID userRef, final UUID firm)
-      throws Exception {
+      final MockMvc mvc, final String title, final UUID userRef, final UUID firm) throws Exception {
     final ObjectMapper om = new ObjectMapper();
     final String tokenD = tokenD();
     final Map<String, Object> createBody = new HashMap<>();
