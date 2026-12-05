@@ -129,8 +129,9 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
 
   /**
    * FAITHFUL-Anreicherung (Intake #138, Slice 138-1): liefert je aktiver Tag-Zuordnung einer
-   * Aufgabe genau EIN {@code (uuid, name, color)}-Tripel des Katalog-Tags fuer das Detail-Feld
-   * {@link de.brasi.nova.taskmanagement.task.model.TaskDetailModel#tags}.
+   * Aufgabe genau EIN {@code (uuid, name, color, settingFirmId)}-Tupel: Katalog-Tag und setzende
+   * Firma der Zuordnung fuer das Detail-Feld {@link
+   * de.brasi.nova.taskmanagement.task.model.TaskDetailModel#tags}.
    *
    * <p>Bewusst OHNE Katalog-Visibility- und OHNE Status-/Gueltigkeitsfilter auf {@code tag}: jeder
    * aktiv zugeordnete Tag erscheint mit Name und Farbe, auch wenn der Katalog-Tag inzwischen {@code
