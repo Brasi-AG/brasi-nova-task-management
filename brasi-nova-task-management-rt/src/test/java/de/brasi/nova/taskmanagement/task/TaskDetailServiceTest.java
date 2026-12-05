@@ -690,6 +690,100 @@ class TaskDetailServiceTest {
     org.mockito.Mockito.verifyNoInteractions(userStateService);
   }
 
+  @Test
+  @DisplayName(
+      "#153 Eigentuemer-Detail enthaelt fremde Assignees und Beteiligte (je UUID einmal), nicht"
+          + " ausgetretene; fremde Zeile des Anfragers setzt kein exit")
+  void i153_owner_detail_contains_foreign_assignees_and_participants() {
+    final long taskId = 1532L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID ownAssignee = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+    final UUID ownParticipant = UUID.fromString("00000000-0000-0000-0000-0000000000b1");
+    final UUID foreignAssignee = UUID.fromString("00000000-0000-0000-0000-0000000000f1");
+    final UUID foreignParticipant = UUID.fromString("00000000-0000-0000-0000-0000000000f2");
+    final UUID foreignExited = UUID.fromString("00000000-0000-0000-0000-0000000000f3");
+    when(taskRepository.findByUuid(taskUuid.toString()))
+        .thenReturn(Optional.of(task(taskId, taskUuid)));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId)).thenReturn(List.of());
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(participant(ownAssignee)));
+    when(participantQueryRepository.findActiveByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(
+                participantRow(taskId, ownAssignee, false, true, false, null),
+                participantRow(taskId, ownParticipant, false, false, true, null)));
+    when(participantQueryRepository.findActiveForeignByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                // dieselbe UUID in zwei Firmen: im Detail nur einmal
+                foreignRow(taskId, foreignAssignee, 700L, true, false, null),
+                foreignRow(taskId, foreignAssignee, 701L, true, false, null),
+                foreignRow(taskId, foreignParticipant, 700L, false, true, null),
+                // ausgetreten: weder Assignee noch Beteiligter
+                foreignRow(taskId, foreignExited, 700L, true, true, ExitKind.UNSUBSCRIBED),
+                // fremde Zeile des Anfragers in einer anderen Firma: kein Austritt im eigenen Pfad
+                foreignRow(taskId, USER_REF, 701L, false, true, ExitKind.UNSUBSCRIBED)));
+
+    final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+
+    assertThat(detail.assignees()).containsExactly(ownAssignee, foreignAssignee);
+    assertThat(detail.participantIds()).containsExactly(ownParticipant, foreignParticipant);
+    assertThat(detail.exit()).isNull();
+  }
+
+  @Test
+  @DisplayName(
+      "#153 Fremd-Detail nach Austritt: exit aus der fremden Zeile der eigenen Firma, Zeile in"
+          + " anderer Firma zaehlt nicht; fremde Assignees sichtbar")
+  void i153_foreign_detail_after_exit_shows_exit_of_own_foreign_row() {
+    final long taskId = 1533L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID otherForeignAssignee = UUID.fromString("00000000-0000-0000-0000-0000000000f4");
+    givenForeign(
+        taskUuid,
+        foreignTask(taskId, taskUuid),
+        new ForeignParticipation(
+            ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, true));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId)).thenReturn(List.of());
+    final TaskParticipant exited =
+        foreignRow(taskId, USER_REF, TENANT_ID, false, true, ExitKind.UNSUBSCRIBED);
+    // Berlin im Winter: UTC+1.
+    exited.setExitAt(LocalDateTime.of(2026, 1, 10, 9, 30, 0));
+    when(participantQueryRepository.findActiveForeignByTaskId(taskId))
+        .thenReturn(
+            List.of(
+                exited,
+                // gleiche UUID in anderer Firma, anderer Austritt (HANDOVER ginge vor): ignoriert
+                foreignRow(taskId, USER_REF, 701L, false, true, ExitKind.HANDOVER),
+                foreignRow(taskId, otherForeignAssignee, TENANT_ID, true, false, null)));
+
+    TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
+    try {
+      final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+
+      assertThat(detail.exit()).isNotNull();
+      assertThat(detail.exit().kind()).isEqualTo("unsubscribed");
+      assertThat(detail.exit().exitedAt())
+          .isEqualTo(java.time.Instant.parse("2026-01-10T08:30:00Z"));
+      assertThat(detail.assignees()).containsExactly(otherForeignAssignee);
+      assertThat(detail.participantIds()).isEmpty();
+    } finally {
+      TenantContextHolder.clear();
+    }
+  }
+
+  private static TaskParticipant foreignRow(
+      final long taskId,
+      final UUID ref,
+      final long firmTenantId,
+      final boolean assignee,
+      final boolean participant,
+      final ExitKind exitKind) {
+    final TaskParticipant p = participantRow(taskId, ref, false, assignee, participant, exitKind);
+    p.setParticipantTenantId(firmTenantId);
+    return p;
+  }
+
   private void givenForeign(
       final UUID taskUuid, final Task task, final ForeignParticipation participation) {
     when(membershipGuard.resolveForeign(

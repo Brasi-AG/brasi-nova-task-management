@@ -357,6 +357,42 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
       @Param("taskId") Long taskId, @Param("participantRef") UUID participantRef);
 
   /**
+   * Liefert alle aktiven fremden PERSON-Zeilen einer Aufgabe (Intake #153, Thema 5): Zeilen im
+   * Mandanten der Aufgabe, deren {@code PARTICIPANT_TENANT_ID} davon abweicht, auch ausgetretene
+   * ({@code EXIT_KIND} bleibt dem Aufrufer).
+   *
+   * <p>Gegenstueck zu {@link #findActiveByTaskIds} fuer das Aufgaben-Detail: dort erscheinen
+   * fremde Assignees und Beteiligte, und der Austritt eines fremden Anfragers wird aus seiner
+   * Zeile abgeleitet. Genau eine Aufgabe, konstante Parameterzahl ({@code :tenantId}, {@code
+   * :taskId}), keine IN-Liste. {@code :tenantId} wird automatisch vom KSF-{@code
+   * NovaQueryTenantValidator} aus dem {@code TenantContextHolder} gebunden.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @return die fremden Zeilen, nach {@code PARTICIPANT_TENANT_ID} und {@code PARTICIPANT_REF}
+   *     sortiert
+   */
+  @NovaQuery(
+      value =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM TASK_PARTICIPANT "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID = :taskId "
+              + "AND ENTITY_STATUS = 'ACTIVE' "
+              + "ORDER BY PARTICIPANT_TENANT_ID, PARTICIPANT_REF",
+      mssql =
+          "/* NOVA:DICTIONARY_VISIBILITY */ "
+              + "SELECT * FROM [dbo].[TASK_PARTICIPANT] "
+              + "WHERE TENANT_ID = :tenantId "
+              + "AND PARTICIPANT_TENANT_ID <> :tenantId "
+              + "AND PARTICIPANT_KIND = 'PERSON' "
+              + "AND TASK_ID = :taskId "
+              + "AND ENTITY_STATUS = 'ACTIVE' "
+              + "ORDER BY PARTICIPANT_TENANT_ID, PARTICIPANT_REF")
+  List<TaskParticipant> findActiveForeignByTaskId(@Param("taskId") Long taskId);
+
+  /**
    * Batch-Variante fuer die Inbox-Read-Anreicherung (BE-1): liefert ALLE aktiven {@link
    * TaskParticipant}-Rows der uebergebenen Aufgaben-Seite in EINER Abfrage (konstante Query-Zahl,
    * kein N+1).

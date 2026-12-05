@@ -28,12 +28,14 @@ import de.brasi.nova.taskmanagement.task.model.TaskSourceModel;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
 /**
@@ -155,6 +157,10 @@ public class TaskDetailService {
    * Entscheid 8c); keine persoenliche Zeile des Anfragers wird gelesen (Marker {@code false}, kein
    * Gesehen-Zeitpunkt); {@code removable} der Anhaenge kommt aus seiner fremden Teilnehmerzeile.
    *
+   * <p>In beiden Pfaden enthalten {@code assignees} und {@code participantIds} auch aktive fremde
+   * Teilnehmer der Aufgabe (je UUID einmal). {@code exit} kommt im eigenen Pfad aus der
+   * mandantengleichen, im Fremdpfad aus der fremden Zeile des Anfragers (Firma seiner Beteiligung).
+   *
    * @param task gepruefte Aufgabe
    * @param tenantId Mandant, in dem gelesen wird (eigener Pfad: Kontext; fremd: Mandant der
    *     Aufgabe)
@@ -194,9 +200,19 @@ public class TaskDetailService {
     // Aktuelle Assignee-GUIDs (faithful: alle aktiven Assignee-Assignments, stabil sortiert) -
     // Read-before-edit fuer PUT /assignees. Resubmit bestehender Assignees ist clean (PUT validiert
     // nur toAdd), daher kein User-ACTIVE-Filter noetig.
+    // Fremde Teilnehmer (Intake #153, Thema 5): auch aktive fremde Assignees (andere
+    // PARTICIPANT_TENANT_ID im Mandanten der Aufgabe) gehoeren dazu, je UUID einmal - sonst
+    // wuerde ein PUT auf Basis dieses Details sie nicht kennen. Eine Abfrage liefert alle fremden
+    // Zeilen; Assignees, Beteiligte und der Austritt eines fremden Anfragers werden daraus
+    // abgeleitet.
+    final List<TaskParticipant> foreignRows =
+        participantQueryRepository.findActiveForeignByTaskId(task.getId());
     final List<UUID> assignees =
-        participantQueryRepository.findActiveAssigneesByTaskId(task.getId()).stream()
+        Stream.concat(
+                participantQueryRepository.findActiveAssigneesByTaskId(task.getId()).stream(),
+                foreignRows.stream().filter(p -> p.isAssigneeFlag() && p.getExitKind() == null))
             .map(TaskParticipant::getParticipantRef)
+            .distinct()
             .sorted(Comparator.comparing(UUID::toString))
             .toList();
 
@@ -241,8 +257,20 @@ public class TaskDetailService {
     // Assembler. Nicht-Teilnehmer-Actor -> EMPTY-Anreicherung (Marker false, exit null), waehrend
     // createdById/participantIds den Ersteller/Teilnehmer der Aufgabe spiegeln.
     final List<Long> taskIds = List.of(task.getId());
+    // Fremde Zeilen kommen zur Anzeige (Beteiligte) hinzu. Der Austritt gehoert dem Anfrager nur
+    // aus seiner Zeile im Kontext: im eigenen Pfad die mandantengleiche, im Fremdpfad die fremde
+    // Zeile der Firma seiner Beteiligung (Kontext-Mandant); fremde Zeilen desselben Nutzers in
+    // anderen Firmen bleiben aussen vor.
+    final Long actorFirmTenantId = foreignActor ? foreign.participation().firmTenantId() : null;
     final List<TaskParticipant> participantRows =
-        participantQueryRepository.findActiveByTaskIds(taskIds);
+        new ArrayList<>(participantQueryRepository.findActiveByTaskIds(taskIds));
+    foreignRows.stream()
+        .filter(
+            p ->
+                !userRef.equals(p.getParticipantRef())
+                    || (actorFirmTenantId != null
+                        && actorFirmTenantId.equals(p.getParticipantTenantId())))
+        .forEach(participantRows::add);
     // Fremder Teilnehmer: keine persoenliche Zeile im Mandanten der Aufgabe (Folgethema Inbox).
     final List<TaskUserState> actorStateRows =
         foreignActor
