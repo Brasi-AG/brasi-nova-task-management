@@ -121,6 +121,11 @@ public class TaskDetailService {
           membershipGuard
               .resolveForeign(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.READ)
               .orElseThrow(() -> new EntityNotFoundException("Aufgabe nicht gefunden."));
+      // Persoenliche Zeile des Anfragers (Marker, Gesehen) liegt in X (Intake #153, Thema 5
+      // Teil 2): VOR dem Wechsel nach D im Kontext X lesen, laufend wie beendet (Lesen erlaubt).
+      final long foreignTaskId = foreign.task().getId();
+      final List<TaskUserState> personalStateRows =
+          userStateQueryRepository.findByTaskIdsAndUserRef(List.of(foreignTaskId), userRef);
       return foreign.call(
           () ->
               buildDetail(
@@ -128,7 +133,8 @@ public class TaskDetailService {
                   foreign.taskTenantId(),
                   foreign.taskTenant().uuid(),
                   userRef,
-                  foreign));
+                  foreign,
+                  personalStateRows));
     }
     final Task task = opt.get();
     if (!Objects.equals(tenantId, task.getTenantId())) {
@@ -145,7 +151,7 @@ public class TaskDetailService {
     // Guard laeuft NACH Tenant-/ACTIVE-Check und VOR dem History-/Anreicherungs-Read.
     membershipGuard.requireReadMember(task.getId(), userRef, tenantId);
 
-    return buildDetail(task, tenantId, tenantUuid, userRef, null);
+    return buildDetail(task, tenantId, tenantUuid, userRef, null, null);
   }
 
   /**
@@ -157,9 +163,11 @@ public class TaskDetailService {
    * Zugangs, nicht aus dem Kontext gelesen, der im Rumpf D ist): eine Verbund-Zuordnung ist
    * sichtbar, wenn X den Tag waehlen darf oder D ihn gesetzt hat und selbst sieht (Intake #153,
    * Thema 6; X sieht genau, was D sieht, plus eigene Zuordnungen); globale Tags sind immer
-   * sichtbar. Der Quell-Verweis entfaellt ({@code source = null}, Entscheid 8c); keine persoenliche
-   * Zeile des Anfragers wird gelesen (Marker {@code false}, kein Gesehen-Zeitpunkt); {@code
-   * removable} der Anhaenge kommt aus seiner fremden Teilnehmerzeile.
+   * sichtbar. Der Quell-Verweis entfaellt ({@code source = null}, Entscheid 8c); im Rumpf (unter D)
+   * wird keine persoenliche Zeile gelesen: Marker und Gesehen-Zeitpunkt kommen aus {@code
+   * personalStateRows}, die {@link #loadDetail} vorher im Kontext X gelesen hat (Thema 5 Teil 2,
+   * laufende wie beendete Beziehung); {@code removable} der Anhaenge kommt aus seiner fremden
+   * Teilnehmerzeile.
    *
    * <p>{@code removable} je Tag ist in beiden Pfaden wahr genau dann, wenn der Betrachter (eigener
    * Pfad: Mandant der Aufgabe, Fremdpfad: X) die setzende Firma der Zuordnung ist; Altbestand ohne
@@ -175,6 +183,8 @@ public class TaskDetailService {
    * @param tenantUuid UUID dieses Mandanten (Quell-Verweis)
    * @param userRef UUID des Anfragers
    * @param foreign fremder Zugang oder {@code null} im eigenen Pfad
+   * @param personalStateRows State-Zeilen des Anfragers aus X im Fremdpfad; {@code null} im eigenen
+   *     Pfad (dort liest der Rumpf sie im Mandanten der Aufgabe)
    * @return aufgebautes {@link TaskDetailModel}
    */
   private TaskDetailModel buildDetail(
@@ -182,7 +192,8 @@ public class TaskDetailService {
       final long tenantId,
       final UUID tenantUuid,
       final UUID userRef,
-      final ForeignTaskAccess foreign) {
+      final ForeignTaskAccess foreign,
+      final List<TaskUserState> personalStateRows) {
     final boolean foreignActor = foreign != null;
 
     // Dictionary-IDs auf CODEs aufloesen
@@ -292,10 +303,12 @@ public class TaskDetailService {
                     || (actorFirmTenantId != null
                         && actorFirmTenantId.equals(p.getParticipantTenantId())))
         .forEach(participantRows::add);
-    // Fremder Teilnehmer: keine persoenliche Zeile im Mandanten der Aufgabe (Folgethema Inbox).
+    // Fremder Teilnehmer: keine persoenliche Zeile im Mandanten der Aufgabe; seine Zeile liegt in
+    // X und wurde vor dem Wechsel nach D gelesen (Thema 5 Teil 2). Sie liefert Marker,
+    // Gesehen-Zeitpunkt und den Rueckgriff des Austrittszeitpunkts wie im eigenen Pfad.
     final List<TaskUserState> actorStateRows =
         foreignActor
-            ? List.of()
+            ? Objects.requireNonNullElse(personalStateRows, List.of())
             : userStateQueryRepository.findByTaskIdsAndUserRef(taskIds, userRef);
     final LocalDateTime asOf = LocalDateTime.now(auditTimeConverter.zone());
     // BE-7: Uebergabeziele des sichtbaren Austritts-Handover-Ereignisses des Anfragers. LIVE-Read
@@ -404,8 +417,12 @@ public class TaskDetailService {
    * bereits 404 geworfen, sodass diese Methode dann gar nicht mehr erreicht wird
    * (Defense-in-Depth).
    *
-   * <p>Fremder Teilnehmer (Intake #153, Thema 5): die Aufgabe liegt nicht im Kontext-Mandanten und
-   * wird hier nicht gefunden; es wird bewusst nichts geschrieben (keine persoenliche Zeile in D).
+   * <p>Fremder Teilnehmer (Intake #153, Thema 5 Teil 2): die Aufgabe liegt nicht im
+   * Kontext-Mandanten und wird hier nicht gefunden. Loest {@link
+   * TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang auf,
+   * wird READ_AT in seiner persoenlichen
+   * Zeile in X gesetzt; der Aufruf laeuft dafuer bewusst im Kontext-Mandanten (X), nicht in {@link
+   * ForeignTaskAccess#call}. In D entsteht keine persoenliche Zeile. Ohne Zugang: nichts.
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param tenantId aktueller Mandant
@@ -419,6 +436,10 @@ public class TaskDetailService {
       final UserStateService userStateService) {
     final Optional<Task> opt = taskRepository.findByUuid(taskExternalId.toString());
     if (opt.isEmpty()) {
+      // Fremder Teilnehmer: Zugang (laufend oder beendet) -> READ_AT in X; Kontext ist hier X.
+      membershipGuard
+          .resolveForeign(taskExternalId, tenantId, userRef, TaskMembershipGuard.Mode.READ)
+          .ifPresent(foreign -> userStateService.markRead(foreign.task().getId(), userRef));
       return;
     }
     final Task task = opt.get();
