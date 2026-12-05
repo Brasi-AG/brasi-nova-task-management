@@ -421,13 +421,12 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * Anreicherung {@code tagIds}; globale Tags und Verbund-Tags, deren Eigentuemer fuer den aktiven
    * Mandanten sichtbar ist, siehe {@code visibleTagOwnerIds}; die Sichtbarkeit ist graphbasiert und
    * wird vom Service ermittelt, nicht in SQL) oder {@code VOLLER_NAME} eines aktiven
-   * PERSON-Teilnehmers des
-   * Mandanten (Ersteller unabhaengig vom Austritt, Zugewiesene/Beteiligte nur ohne Austritt - wie
-   * {@code createdById}/{@code assigneeIds}/{@code participantIds} der Anreicherung). Tags und
-   * Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens einmal erscheint und
-   * {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im Service). Vergleich
-   * case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit {@code !} escapte
-   * Muster ({@code ESCAPE '!'}).
+   * PERSON-Teilnehmers des Mandanten (Ersteller unabhaengig vom Austritt, Zugewiesene/Beteiligte
+   * nur ohne Austritt - wie {@code createdById}/{@code assigneeIds}/{@code participantIds} der
+   * Anreicherung). Tags und Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens
+   * einmal erscheint und {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im
+   * Service). Vergleich case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit
+   * {@code !} escapte Muster ({@code ESCAPE '!'}).
    *
    * <p><b>Konsistenzgrenze (bewusst):</b> Titel und Beschreibung sind an das Wasserzeichen
    * gebunden: jede Aenderung per Patch setzt {@code LAST_ACTIVITY_AT} neu (faellt aus {@code <=

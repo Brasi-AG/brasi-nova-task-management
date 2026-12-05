@@ -196,12 +196,13 @@ public interface TaskTagAssignmentQueryRepository extends BaseTaskTagAssignmentR
    * Liefert die verschiedenen Eigentuemer ({@code TASK_TAG.TENANT_ID}) der Verbund-Tags, die an
    * aktiven Zuordnungen des aktiven Mandanten haengen (Intake #153, Thema 4). Grundlage der
    * Archivsuche: aus dieser kleinen Menge bestimmt der Service in Java (graphbasiert, {@code
-   * TagVisibilityPolicy}), welche Eigentuemer fuer den aktiven Mandanten sichtbar sind, und gibt sie
-   * an {@code TaskKeysetQueryRepository#findArchiveSearchPage}.
+   * TagVisibilityPolicy}), welche Eigentuemer fuer den aktiven Mandanten sichtbar sind, und gibt
+   * sie an {@code TaskKeysetQueryRepository#findArchiveSearchPage}.
    *
    * <p>Wie {@link #findGroupTagRowsByTaskIds}: Assignment-Seite tenant-scoped ({@code a.TENANT_ID =
-   * :tenantId}), ohne Statusfilter auf {@code tag}; globale Tags sind nicht enthalten. Die Menge ist
-   * durch die Zahl der Verbuende begrenzt (ein Eigentuemer je Konzern), nicht durch die der Tags.
+   * :tenantId}), ohne Statusfilter auf {@code tag}; globale Tags sind nicht enthalten. Die Menge
+   * ist durch die Zahl der Verbuende begrenzt (ein Eigentuemer je Konzern), nicht durch die der
+   * Tags.
    *
    * @return Eigentuemer-IDs der Verbund-Tags, die der aktive Mandant aktiv zugeordnet hat
    */
