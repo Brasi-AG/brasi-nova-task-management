@@ -62,12 +62,9 @@ class NotificationQueryServiceTest {
     // Echter AuditTimeConverter mit Default-Zone (Europe/Berlin) fuer Tests
     auditTimeConverter = new AuditTimeConverter("Europe/Berlin");
 
-    service = new NotificationQueryService(
-        queryRepository,
-        notificationRepository,
-        taskRepository,
-        resolver,
-        auditTimeConverter);
+    service =
+        new NotificationQueryService(
+            queryRepository, notificationRepository, taskRepository, resolver, auditTimeConverter);
 
     // Resolver-Stubs
     when(resolver.resolveNotificationTypeCode(any())).thenReturn("ASSIGN");
@@ -276,7 +273,8 @@ class NotificationQueryServiceTest {
   @Test
   @DisplayName("markRead_deaktivierte_benachrichtigung_wirft_EntityNotFoundException")
   void markRead_deaktivierte_benachrichtigung_wirft_EntityNotFoundException() {
-    // P2-Negativtest: deaktivierte Benachrichtigung muss neutrale 404 liefern (kein IS_READ-Update).
+    // P2-Negativtest: deaktivierte Benachrichtigung muss neutrale 404 liefern (kein
+    // IS_READ-Update).
     // findActiveByUuid gibt empty zurueck (ENTITY_STATUS-Filter), daher kein save.
     final UUID notifId = UUID.randomUUID();
     when(queryRepository.findActiveByUuid(notifId.toString())).thenReturn(Optional.empty());
@@ -318,17 +316,17 @@ class NotificationQueryServiceTest {
 
     assertThat(page.items()).hasSize(2);
     // Beide Task-UUIDs muessen korrekt aufgeloest werden
-    final var taskUuids = page.items().stream()
-        .map(de.brasi.nova.taskmanagement.notification.model.NotificationModel::taskId)
-        .collect(java.util.stream.Collectors.toList());
+    final var taskUuids =
+        page.items().stream()
+            .map(de.brasi.nova.taskmanagement.notification.model.NotificationModel::taskId)
+            .collect(java.util.stream.Collectors.toList());
     assertThat(taskUuids).containsExactlyInAnyOrder(task1Uuid, task2Uuid);
   }
 
   // ---- Intake #153: Benachrichtigung in X zeigt auf Aufgabe in D --------------------------
 
   @Test
-  @DisplayName(
-      "listFor_benachrichtigung_auf_aufgabe_des_dienstleisters_liest_uuid_im_system_scope")
+  @DisplayName("listFor_benachrichtigung_auf_aufgabe_des_dienstleisters_liest_uuid_im_system_scope")
   void listFor_benachrichtigung_auf_aufgabe_des_dienstleisters_liest_uuid_im_system_scope() {
     // Die Benachrichtigung liegt im Mandanten X (TENANT_ID), die Aufgabe im Mandanten D: im
     // Kontext von X ist sie nicht sichtbar, die UUID kommt nur ueber die globale Abfrage.
@@ -380,8 +378,9 @@ class NotificationQueryServiceTest {
   @DisplayName("listFor_cursor_mit_nicht_parsebbarem_timestamp_wirft_EntityValidationException")
   void listFor_cursor_mit_nicht_parsebbarem_timestamp_wirft_EntityValidationException() {
     // base64url-gueltiger Cursor, aber Token[0] ist kein LocalDateTime
-    final String badTs = de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
-        List.of("KEIN_DATUM", UUID.randomUUID().toString()));
+    final String badTs =
+        de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
+            List.of("KEIN_DATUM", UUID.randomUUID().toString()));
 
     assertThatThrownBy(() -> service.listFor(USER_REF, TENANT_ID, "all", badTs, 10))
         .isInstanceOf(EntityValidationException.class);
@@ -391,8 +390,9 @@ class NotificationQueryServiceTest {
   @DisplayName("listFor_cursor_mit_nicht_parsebarer_uuid_wirft_EntityValidationException")
   void listFor_cursor_mit_nicht_parsebarer_uuid_wirft_EntityValidationException() {
     // base64url-gueltiger Cursor, aber Token[1] ist keine UUID
-    final String badUuid = de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
-        List.of(LocalDateTime.now().toString(), "KEINE_UUID"));
+    final String badUuid =
+        de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
+            List.of(LocalDateTime.now().toString(), "KEINE_UUID"));
 
     assertThatThrownBy(() -> service.listFor(USER_REF, TENANT_ID, "all", badUuid, 10))
         .isInstanceOf(EntityValidationException.class);
