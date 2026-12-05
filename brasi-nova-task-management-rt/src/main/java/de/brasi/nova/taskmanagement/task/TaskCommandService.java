@@ -720,12 +720,12 @@ public class TaskCommandService {
   /**
    * Rumpf von {@link #patch} nach Laden und Mitgliedschaftspruefung.
    *
-   * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der Aufgabe
-   * ({@code tenantId} = D), der Verlauf wird in D geschrieben. Ein mitgeschicktes {@code tagIds}
-   * wird ignoriert (Entscheid 8b: die Tags von D bleiben unveraendert, kein 403). Fuer den fremden
-   * Akteur selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein Signal; Leser
-   * und Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden nicht
-   * aufgenommen ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
+   * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
+   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Ein mitgeschicktes {@code
+   * tagIds} wird ignoriert (Entscheid 8b: die Tags von D bleiben unveraendert, kein 403). Fuer den
+   * fremden Akteur selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein
+   * Signal; Leser und Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden
+   * nicht aufgenommen ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
    *
    * @param taskExternalId externe UUID der Aufgabe (fuer Logs)
    * @param task geladene, sichtbare Aufgabe

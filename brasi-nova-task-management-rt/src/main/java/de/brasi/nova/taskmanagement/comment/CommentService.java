@@ -228,8 +228,8 @@ public class CommentService {
    * Rumpf von {@link #createComment(UUID, CommentCreateInput, List)} nach Laden und
    * Mitgliedschaftspruefung.
    *
-   * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der Aufgabe
-   * ({@code tenantId} = D). Erwaehnte Nicht-Mitglieder werden verworfen ({@code
+   * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
+   * Aufgabe ({@code tenantId} = D). Erwaehnte Nicht-Mitglieder werden verworfen ({@code
    * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch); fuer den fremden Akteur
    * selbst gibt es keinen Generation-Bump und kein Signal, Leser und Teilnehmer aus D werden wie
    * bisher bedient.

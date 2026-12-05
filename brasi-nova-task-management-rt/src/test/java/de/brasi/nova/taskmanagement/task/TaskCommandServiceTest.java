@@ -3393,7 +3393,8 @@ class TaskCommandServiceTest {
   private static final UUID D_READER = UUID.fromString("00000059-0000-0059-0000-0000000005b1");
 
   @Test
-  @DisplayName("#153 fremd ACTIVE: Patch laeuft unter D mit Verlauf, ohne Bump/UserState des Akteurs")
+  @DisplayName(
+      "#153 fremd ACTIVE: Patch laeuft unter D mit Verlauf, ohne Bump/UserState des Akteurs")
   void i153_foreign_active_patches_under_task_tenant() {
     final Task task = givenForeignWrite();
     final java.util.concurrent.atomic.AtomicReference<Long> tenantAtHistory =

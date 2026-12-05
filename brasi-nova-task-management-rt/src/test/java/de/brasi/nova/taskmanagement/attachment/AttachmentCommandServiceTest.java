@@ -384,20 +384,17 @@ class AttachmentCommandServiceTest {
         service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
 
     assertThat(models).hasSize(1);
-    verify(history)
-        .record(TASK_ID, FOREIGN_TASK_TENANT, ACTOR, "Datei angehaengt", "a.pdf");
+    verify(history).record(TASK_ID, FOREIGN_TASK_TENANT, ACTOR, "Datei angehaengt", "a.pdf");
     assertThat(tenantAtHistory.get()).isEqualTo(FOREIGN_TASK_TENANT);
     verify(guard, never()).requireWriteMember(any(), any(), org.mockito.ArgumentMatchers.anyLong());
     verify(generation)
         .bumpSorted(
             eq(FOREIGN_TASK_TENANT),
-            org.mockito.ArgumentMatchers.argThat(
-                c -> c.contains(READER_1) && !c.contains(ACTOR)));
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(READER_1) && !c.contains(ACTOR)));
     verify(signal)
         .invalidate(
             eq(FOREIGN_TASK_TENANT),
-            org.mockito.ArgumentMatchers.argThat(
-                c -> c.contains(READER_1) && !c.contains(ACTOR)));
+            org.mockito.ArgumentMatchers.argThat(c -> c.contains(READER_1) && !c.contains(ACTOR)));
     assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT);
   }
 

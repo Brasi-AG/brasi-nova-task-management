@@ -167,7 +167,8 @@ public class AttachmentCommandService {
     return taskAccess.withWriteMember(
         taskExternalId,
         actor,
-        (task, foreign) -> doStoreTaskAttachments(taskExternalId, task, actorRef, prepared, foreign));
+        (task, foreign) ->
+            doStoreTaskAttachments(taskExternalId, task, actorRef, prepared, foreign));
   }
 
   /**
@@ -356,10 +357,7 @@ public class AttachmentCommandService {
             : participantQueryRepository
                 .findForeignByTaskIdAndParticipantRef(taskId, actorRef)
                 .stream()
-                .filter(
-                    row ->
-                        Objects.equals(
-                            row.getParticipantTenantId(), foreignFirmTenantId))
+                .filter(row -> Objects.equals(row.getParticipantTenantId(), foreignFirmTenantId))
                 .findFirst();
     final boolean creator =
         ownRow.map(row -> row.getExitKind() == null && row.isCreatorFlag()).orElse(false);
