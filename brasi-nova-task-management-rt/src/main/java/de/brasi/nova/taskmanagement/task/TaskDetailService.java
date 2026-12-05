@@ -18,6 +18,8 @@ import de.brasi.nova.taskmanagement.repository.TaskTagAssignmentQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
+import de.brasi.nova.taskmanagement.tag.GroupTagAssignmentVisibility;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.task.model.HistoryModel;
 import de.brasi.nova.taskmanagement.task.model.TagRefModel;
 import de.brasi.nova.taskmanagement.task.model.TaskDetailModel;
@@ -29,6 +31,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -53,6 +56,7 @@ public class TaskDetailService {
   private final TaskMembershipGuard membershipGuard;
   private final TaskSourceRegistry sourceRegistry;
   private final AttachmentQueryService attachmentQueryService;
+  private final TagVisibilityPolicy tagVisibilityPolicy;
 
   /** Konstruktor-Injektion. */
   public TaskDetailService(
@@ -67,7 +71,8 @@ public class TaskDetailService {
       final AuditTimeConverter auditTimeConverter,
       final TaskMembershipGuard membershipGuard,
       final TaskSourceRegistry sourceRegistry,
-      final AttachmentQueryService attachmentQueryService) {
+      final AttachmentQueryService attachmentQueryService,
+      final TagVisibilityPolicy tagVisibilityPolicy) {
     this.taskRepository = taskRepository;
     this.historyRepository = historyRepository;
     this.participantQueryRepository = participantQueryRepository;
@@ -80,6 +85,7 @@ public class TaskDetailService {
     this.membershipGuard = membershipGuard;
     this.sourceRegistry = sourceRegistry;
     this.attachmentQueryService = attachmentQueryService;
+    this.tagVisibilityPolicy = tagVisibilityPolicy;
   }
 
   /**
@@ -154,20 +160,30 @@ public class TaskDetailService {
     // Konfliktpruefung
     // (inaktiv/abgelaufen) bleibt beim PATCH (findActiveByUuid -> 400). Nur EIN gebundener :taskId-
     // Parameter (plus auto-:tenantId) -> kein SQL-Parameterlimit-Risiko bei vielen Zuordnungen.
+    // Verbund-Tags (Intake #153, Thema 4): Zuordnungen, die fuer den aktiven Mandanten unsichtbar
+    // sind, werden ausgeblendet; globale und deaktivierte Tags bleiben wie bisher sichtbar.
+    final Set<UUID> hiddenTagUuids =
+        GroupTagAssignmentVisibility.hiddenTagUuidsByTask(
+                tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(task.getId())),
+                tagVisibilityPolicy,
+                tenantId)
+            .getOrDefault(task.getId(), Set.of());
     final List<UUID> tagIds =
         tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(task.getId()).stream()
             .map(UUID::fromString)
+            .filter(uuid -> !hiddenTagUuids.contains(uuid))
             .sorted(Comparator.comparing(UUID::toString))
             .toList();
 
     // Detail-Anreicherung (Intake #138, Slice 138-1): zu jeder aktiven Zuordnung Name + Farbe des
-    // globalen Katalog-Tags (status-agnostisch, auch retire-te DEACTIVE-Tags). EINE JOIN-Projektion
+    // Katalog-Tags (status-agnostisch, auch retire-te DEACTIVE-Tags). EINE JOIN-Projektion
     // (kein N+1); die Assignment-Seite bleibt tenant-scoped (Request-Mandant, bindet :tenantId),
-    // tag.TENANT_ID=0 ist der feste globale Dictionary-Scope -> kein runWithTenant noetig (analog
+    // unsichtbare Verbund-Zuordnungen sind oben ausgeblendet -> kein runWithTenant noetig (analog
     // zu
     // findActiveTagUuidsByTaskId). Stabil nach id sortiert (deckungsgleich mit tagIds).
     final List<TagRefModel> tags =
         tagAssignmentQueryRepository.findActiveTagRefsByTaskId(task.getId()).stream()
+            .filter(row -> !hiddenTagUuids.contains(row.uuid()))
             .map(row -> new TagRefModel(row.uuid(), row.name(), row.color()))
             .sorted(Comparator.comparing(ref -> ref.id().toString()))
             .toList();

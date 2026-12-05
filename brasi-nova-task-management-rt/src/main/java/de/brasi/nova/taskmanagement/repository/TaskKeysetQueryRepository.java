@@ -5,6 +5,7 @@ import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.repository.query.Param;
@@ -417,13 +418,15 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    *
    * <p><b>Suche:</b> zusaetzliches Konjunkt, ein Treffer genuegt (OR): Titel, Beschreibung,
    * Bezeichnung eines aktiv zugeordneten Tags (unabhaengig vom Katalog-Status des Tags, wie die
-   * Anreicherung {@code tagIds}) oder {@code VOLLER_NAME} eines aktiven PERSON-Teilnehmers des
-   * Mandanten (Ersteller unabhaengig vom Austritt, Zugewiesene/Beteiligte nur ohne Austritt - wie
-   * {@code createdById}/{@code assigneeIds}/{@code participantIds} der Anreicherung). Tags und
-   * Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens einmal erscheint und
-   * {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im Service). Vergleich
-   * case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit {@code !} escapte
-   * Muster ({@code ESCAPE '!'}).
+   * Anreicherung {@code tagIds}; globale Tags und Verbund-Tags, deren Eigentuemer fuer den aktiven
+   * Mandanten sichtbar ist, siehe {@code visibleTagOwnerIds}; die Sichtbarkeit ist graphbasiert und
+   * wird vom Service ermittelt, nicht in SQL) oder {@code VOLLER_NAME} eines aktiven
+   * PERSON-Teilnehmers des Mandanten (Ersteller unabhaengig vom Austritt, Zugewiesene/Beteiligte
+   * nur ohne Austritt - wie {@code createdById}/{@code assigneeIds}/{@code participantIds} der
+   * Anreicherung). Tags und Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens
+   * einmal erscheint und {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im
+   * Service). Vergleich case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit
+   * {@code !} escapte Muster ({@code ESCAPE '!'}).
    *
    * <p><b>Konsistenzgrenze (bewusst):</b> Titel und Beschreibung sind an das Wasserzeichen
    * gebunden: jede Aenderung per Patch setzt {@code LAST_ACTIVITY_AT} neu (faellt aus {@code <=
@@ -443,6 +446,9 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * @param includeDone 1 = Zweig "erledigt" aktiv, sonst 0
    * @param includeLeft 1 = Zweig "verlassen" aktiv, sonst 0
    * @param pattern LIKE-Muster (klein, escaped, mit {@code %} aussen)
+   * @param visibleTagOwnerIds Eigentuemer ({@code TASK_TAG.TENANT_ID}), deren Tags fuer den aktiven
+   *     Mandanten sichtbar sind; enthaelt immer {@code 0} (globale Tags), darf also nie leer sein
+   *     (MSSQL {@code IN ()})
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
    * @param lastActivityAt Keyset-Cursor
    * @param externalId Keyset-Cursor Tie-Break
@@ -486,7 +492,8 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
               + "   OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
               + "   OR EXISTS ("
               + "     SELECT 1 FROM TASK_TAG_ASSIGNMENT a"
-              + "     JOIN TASK_TAG tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + "     JOIN TASK_TAG tag ON a.TAG_ID = tag.ID"
+              + "       AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
               + "     WHERE a.TASK_ID = t.ID AND a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
               + "     AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
               + "   OR EXISTS ("
@@ -537,7 +544,8 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
               + "   OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
               + "   OR EXISTS ("
               + "     SELECT 1 FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
-              + "     JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID AND tag.TENANT_ID = 0"
+              + "     JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID"
+              + "       AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
               + "     WHERE a.TASK_ID = t.ID AND a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
               + "     AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
               + "   OR EXISTS ("
@@ -559,6 +567,7 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
       int includeDone,
       int includeLeft,
       String pattern,
+      Collection<Long> visibleTagOwnerIds,
       LocalDateTime asOf,
       LocalDateTime lastActivityAt,
       UUID externalId,

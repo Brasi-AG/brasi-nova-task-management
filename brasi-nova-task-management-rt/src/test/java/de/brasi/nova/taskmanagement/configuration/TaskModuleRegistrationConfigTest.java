@@ -37,7 +37,7 @@ class TaskModuleRegistrationConfigTest {
                   .extracting(ModuleAction::getActionKey)
                   .containsExactlyElementsOf(TaskManagementPermissions.ALL_ACTION_KEYS);
               assertThat(properties.getActions())
-                  .hasSize(6)
+                  .hasSize(7)
                   .allSatisfy(
                       action -> {
                         assertThat(action.getActionKey()).doesNotContain(":");

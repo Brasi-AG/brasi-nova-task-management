@@ -84,5 +84,11 @@ public final class TagHateoas {
 
     /** Bedingung: der Tag ist aktiv ({@code modelState=ACTIVE}). */
     public static final String IS_ACTIVE = "tag.isActive";
+
+    /**
+     * Bedingung: der Tag gehoert zum globalen Katalog ({@code TENANT_ID=0}). Verbund-Tags (Intake
+     * #153, Thema 4) tragen keine Pflege-Links des globalen Katalogs.
+     */
+    public static final String IS_GLOBAL = "tag.isGlobal";
   }
 }

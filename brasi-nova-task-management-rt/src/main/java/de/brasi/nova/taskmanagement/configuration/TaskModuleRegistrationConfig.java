@@ -35,6 +35,7 @@ public class TaskModuleRegistrationConfig {
           case TaskManagementPermissions.NOTIFICATION_WRITE_ACTION ->
               "Benachrichtigungen schreiben";
           case TaskManagementPermissions.TAG_ADMIN_ACTION -> "Tags verwalten";
+          case TaskManagementPermissions.GROUP_TAG_ADMIN_ACTION -> "Verbund-Tags verwalten";
           default -> throw new IllegalArgumentException("Unbekannte Task-Aktion: " + key);
         };
     final ModuleAction action = new ModuleAction();

@@ -16,6 +16,7 @@ import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -60,27 +61,61 @@ public class TagCatalogService {
   private final TaskTagRepository tagRepository;
   private final TaskTagAssignmentQueryRepository tagAssignmentQueryRepository;
   private final DictionaryCodeResolver resolver;
+  private final TagVisibilityPolicy visibilityPolicy;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public TagCatalogService(
       final TaskTagRepository tagRepository,
       final TaskTagAssignmentQueryRepository tagAssignmentQueryRepository,
-      final DictionaryCodeResolver resolver) {
+      final DictionaryCodeResolver resolver,
+      final TagVisibilityPolicy visibilityPolicy) {
     this.tagRepository = tagRepository;
     this.tagAssignmentQueryRepository = tagAssignmentQueryRepository;
     this.resolver = resolver;
+    this.visibilityPolicy = visibilityPolicy;
   }
 
   /**
-   * Liefert alle aktiven Tags des globalen Katalogs.
+   * Liefert alle aktiven Tags des globalen Katalogs und dazu die aktiven Verbund-Tags, die der
+   * aktive Mandant waehlen darf (Intake #153, Thema 4). Speist auch {@code snapshot.tags}.
+   *
+   * <p>Globale Tags kommen zuerst (nach BEZEICHNUNG), danach die Verbund-Tags (nach BEZEICHNUNG).
+   * Ohne Mandanten-Kontext bleibt es beim globalen Katalog.
    *
    * @return Liste der Tags als Modell-DTOs (leer wenn kein Tag vorhanden)
    */
   public List<TagModel> list() {
     final List<TaskTag> tags =
-        TenantContextHolder.runWithTenant(
-            TenantInfo.global(), tagRepository::findAllValidAndActive);
+        new ArrayList<>(
+            TenantContextHolder.runWithTenant(
+                TenantInfo.global(), tagRepository::findAllValidAndActive));
+    final Optional<Long> activeTenantId = TenantContextHolder.getTenant().map(TenantInfo::id);
+    if (activeTenantId.isPresent()) {
+      final long firmId = activeTenantId.get();
+      final List<TaskTag> groupTags =
+          TenantContextHolder.runAsSystem(tagRepository::findAllGroupTags);
+      final LocalDate today = LocalDate.now();
+      final TagVisibilityPolicy policy = visibilityPolicy.scoped();
+      for (final TaskTag groupTag : groupTags) {
+        if (groupTag.getEntityState() == EntityState.ACTIVE
+            && isValidOn(groupTag, today)
+            && policy.isSelectable(groupTag.getTenantId(), firmId)) {
+          tags.add(groupTag);
+        }
+      }
+    }
     return tags.stream().map(this::toModel).collect(Collectors.toList());
+  }
+
+  /**
+   * Gueltigkeitsfenster wie {@code TaskTagRepository#findAllValidAndActive}: {@code GUELTIG_VON <=
+   * heute} und {@code GUELTIG_BIS} leer oder {@code >= heute}. Ohne {@code GUELTIG_VON} gilt der
+   * Tag wie in der SQL-Abfrage als nicht gueltig.
+   */
+  private static boolean isValidOn(final TaskTag tag, final LocalDate day) {
+    return tag.getValidFrom() != null
+        && !tag.getValidFrom().isAfter(day)
+        && (tag.getValidTo() == null || !tag.getValidTo().isBefore(day));
   }
 
   /**
@@ -106,14 +141,30 @@ public class TagCatalogService {
    */
   @Transactional
   public UUID create(final TagCreateInput in) {
+    // Tag anlegen im globalen Scope
+    final TaskTag tag = newTag(in);
+    tag.setTenantId(0L);
+
+    final TaskTag saved =
+        TenantContextHolder.runWithTenant(TenantInfo.global(), () -> tagRepository.save(tag));
+
+    log.info(
+        "TagCatalogService.create: Neuer Tag '{}' (id={}) angelegt.", in.name(), saved.getUuid());
+    return saved.getUuid();
+  }
+
+  /**
+   * Prueft die Eingabe einer Tag-Anlage und baut den (noch eigentuemerlosen) Tag auf. Gemeinsam
+   * genutzt von globalem Katalog und Verbund-Tags; der Aufrufer setzt {@code TENANT_ID}.
+   *
+   * @param in Eingabe-DTO
+   * @return neuer, ungespeicherter Tag ({@code ENTRY_TYPE='SYSTEM_PUBLIC'}, gueltig ab heute)
+   * @throws EntityValidationException bei leerem/zu langem Namen, ungueltigem Hex oder ungueltigem
+   *     severityCode (HTTP 400)
+   */
+  TaskTag newTag(final TagCreateInput in) {
     // Name-Validierung
-    if (in.name() == null || in.name().isBlank()) {
-      throw new EntityValidationException("Tag-Name darf nicht leer sein.");
-    }
-    if (in.name().length() > MAX_NAME_LENGTH) {
-      throw new EntityValidationException(
-          "Tag-Name darf hoechstens " + MAX_NAME_LENGTH + " Zeichen haben.");
-    }
+    requireValidName(in.name());
 
     final boolean hasSeverity = in.severityCode() != null && !in.severityCode().isBlank();
     final boolean hasColor = in.color() != null && !in.color().isBlank();
@@ -142,21 +193,13 @@ public class TagCatalogService {
       colorValue = null;
     }
 
-    // Tag anlegen im globalen Scope
     final TaskTag tag = new TaskTag();
-    tag.setTenantId(0L);
     tag.setEntryValue(in.name());
     tag.setDictionaryEntryType("SYSTEM_PUBLIC");
     tag.setSeverityId(severityId);
     tag.setColor(colorValue);
     tag.setValidFrom(LocalDate.now());
-
-    final TaskTag saved =
-        TenantContextHolder.runWithTenant(TenantInfo.global(), () -> tagRepository.save(tag));
-
-    log.info(
-        "TagCatalogService.create: Neuer Tag '{}' (id={}) angelegt.", in.name(), saved.getUuid());
-    return saved.getUuid();
+    return tag;
   }
 
   /**
@@ -195,7 +238,22 @@ public class TagCatalogService {
       throw new EntityNotFoundException("Tag nicht gefunden.");
     }
     final TaskTag tag = found.get();
+    applyUpdate(tag, in);
 
+    TenantContextHolder.runWithTenant(TenantInfo.global(), () -> tagRepository.save(tag));
+    log.info("TagCatalogService.update: Tag {} aktualisiert.", tagExternalId);
+  }
+
+  /**
+   * Prueft einen Patch vollstaendig und wendet ihn erst danach auf den Tag an (Regeln siehe {@link
+   * #update}). Gemeinsam genutzt von globalem Katalog und Verbund-Tags; speichert nicht.
+   *
+   * @param tag geladener Tag
+   * @param in Patch-Eingabe
+   * @throws EntityValidationException bei ungueltiger Eingabe (HTTP 400); der Tag bleibt dann
+   *     unveraendert
+   */
+  void applyUpdate(final TaskTag tag, final TagUpdateInput in) {
     // ---- validate-Phase (keine Mutation vor einem moeglichen Throw) ----
 
     // name
@@ -203,13 +261,7 @@ public class TagCatalogService {
     final boolean patchName = in.name().isPresent();
     if (patchName) {
       newName = in.name().get();
-      if (newName == null || newName.isBlank()) {
-        throw new EntityValidationException("Tag-Name darf nicht leer sein.");
-      }
-      if (newName.length() > MAX_NAME_LENGTH) {
-        throw new EntityValidationException(
-            "Tag-Name darf hoechstens " + MAX_NAME_LENGTH + " Zeichen haben.");
-      }
+      requireValidName(newName);
     }
 
     // severityCode
@@ -273,9 +325,6 @@ public class TagCatalogService {
       // vor Phase 3.
       tag.setColor(TagSeverityColors.BY_CODE.get(newSeverityCode));
     }
-
-    TenantContextHolder.runWithTenant(TenantInfo.global(), () -> tagRepository.save(tag));
-    log.info("TagCatalogService.update: Tag {} aktualisiert.", tagExternalId);
   }
 
   /**
@@ -388,13 +437,29 @@ public class TagCatalogService {
   // ---- interne Helfer --------------------------------------------------------------------------
 
   /**
+   * Prueft den Tag-Namen: nicht leer, hoechstens {@link #MAX_NAME_LENGTH} Zeichen.
+   *
+   * @param name Tag-Name
+   * @throws EntityValidationException bei leerem oder zu langem Namen (HTTP 400)
+   */
+  static void requireValidName(final String name) {
+    if (name == null || name.isBlank()) {
+      throw new EntityValidationException("Tag-Name darf nicht leer sein.");
+    }
+    if (name.length() > MAX_NAME_LENGTH) {
+      throw new EntityValidationException(
+          "Tag-Name darf hoechstens " + MAX_NAME_LENGTH + " Zeichen haben.");
+    }
+  }
+
+  /**
    * Prueft, dass {@code code} einer der fuenf kanonischen Severity-CODEs ist. Ein auflösbarer, aber
    * nicht-kanonischer Code wird mit 400 abgelehnt - noch VOR einem Resolver-Zugriff.
    *
    * @param code der zu pruefende severityCode (nicht null/blank)
    * @throws EntityValidationException wenn {@code code} nicht in {@link TagSeverityColors#BY_CODE}
    */
-  private static void requireCanonicalSeverity(final String code) {
+  static void requireCanonicalSeverity(final String code) {
     if (!TagSeverityColors.BY_CODE.containsKey(code)) {
       throw new EntityValidationException(
           "Ungueltiger severityCode: '" + code + "' (nicht kanonisch).");
@@ -408,7 +473,7 @@ public class TagCatalogService {
    * @return interne Severity-ID
    * @throws EntityValidationException wenn der Resolver keinen eindeutigen Treffer liefert
    */
-  private Long resolveSeverity(final String code) {
+  Long resolveSeverity(final String code) {
     try {
       return resolver.resolveTagSeverity(code);
     } catch (DictionaryResolverException e) {
@@ -424,7 +489,7 @@ public class TagCatalogService {
    * @return normalisierter Hex-String ({@code #RGB}/{@code #RRGGBB}, uppercase)
    * @throws EntityValidationException wenn {@code raw} kein gueltiger Hex-Farbwert ist
    */
-  private static String normalizeColor(final String raw) {
+  static String normalizeColor(final String raw) {
     final String trimmed = raw.trim();
     if (!HEX_COLOR.matcher(trimmed).matches()) {
       throw new EntityValidationException(
@@ -442,7 +507,7 @@ public class TagCatalogService {
    * @param tag die Tag-Entity
    * @return gemapptes Modell
    */
-  private TagModel toModel(final TaskTag tag) {
+  TagModel toModel(final TaskTag tag) {
     final String severityCode =
         tag.getSeverityId() == null ? null : resolver.resolveTagSeverityCode(tag.getSeverityId());
     final TagModel model =

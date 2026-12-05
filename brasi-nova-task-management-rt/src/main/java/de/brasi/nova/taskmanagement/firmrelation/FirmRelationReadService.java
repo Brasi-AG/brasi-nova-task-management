@@ -129,7 +129,14 @@ public class FirmRelationReadService {
     return providerAt(firmRef, LocalDateTime.now(clock)).filter(providerRef::equals).isPresent();
   }
 
-  private CorporateGroupGraph graph() {
+  /**
+   * Liest alle Konzern-Kanten einmal und baut den Graphen auf. Aufrufer mit mehreren Pruefungen in
+   * einem Aufruf (Listen) lesen den Graphen einmal und fragen ihn dann wiederholt, statt je
+   * Pruefung neu zu lesen. Kein Cache: jeder Aufruf liest frisch aus der Projektion.
+   *
+   * @return Graph der aktuellen Projektion
+   */
+  public CorporateGroupGraph graph() {
     final List<TaskGroupEdge> rows = TenantContextHolder.runAsSystem(edges::findAllForGraph);
     final List<CorporateGroupGraph.Edge> graphEdges = new ArrayList<>(rows.size());
     for (final TaskGroupEdge row : rows) {

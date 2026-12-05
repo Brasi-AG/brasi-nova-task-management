@@ -41,10 +41,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /**
- * P1-Repo-IT (BE-1 Read-Enrichment): die drei neuen Batch-Query-Methoden
- * ({@link TaskParticipantQueryRepository#findActiveByTaskIds},
- * {@link TaskTagAssignmentQueryRepository#findActiveTagUuidsByTaskIds},
- * {@link TaskUserStateQueryRepository#findByTaskIdsAndUserRef}) liefern genau die aktiven Rows der
+ * P1-Repo-IT (BE-1 Read-Enrichment): die drei neuen Batch-Query-Methoden ({@link
+ * TaskParticipantQueryRepository#findActiveByTaskIds}, {@link
+ * TaskTagAssignmentQueryRepository#findActiveTagUuidsByTaskIds}, {@link
+ * TaskUserStateQueryRepository#findByTaskIdsAndUserRef}) liefern genau die aktiven Rows der
  * uebergebenen Seite - tenant-gebunden, aktiv-gefiltert, inkl. Austritts-Rows bzw. zugeordneter
  * katalog-inaktiver Tags, ohne fremden Mandanten.
  *
@@ -75,8 +75,7 @@ class TaskEnrichmentBatchQueryIT {
 
   private static final long TENANT_ID = 590L;
   private static final long FOREIGN_TENANT_ID = 591L;
-  private static final UUID TENANT_UUID =
-      UUID.fromString("00000059-0000-0059-0000-000000000590");
+  private static final UUID TENANT_UUID = UUID.fromString("00000059-0000-0059-0000-000000000590");
   private static final UUID FOREIGN_TENANT_UUID =
       UUID.fromString("00000059-0000-0059-0000-000000000591");
 
@@ -92,12 +91,9 @@ class TaskEnrichmentBatchQueryIT {
   private static final long TASK_2 = 590102L;
   private static final long TASK_3 = 590103L;
   private static final long TASK_FOREIGN = 591101L;
-  private static final UUID TASK_1_UUID =
-      UUID.fromString("00000059-0000-0059-bbbb-000000590101");
-  private static final UUID TASK_2_UUID =
-      UUID.fromString("00000059-0000-0059-bbbb-000000590102");
-  private static final UUID TASK_3_UUID =
-      UUID.fromString("00000059-0000-0059-bbbb-000000590103");
+  private static final UUID TASK_1_UUID = UUID.fromString("00000059-0000-0059-bbbb-000000590101");
+  private static final UUID TASK_2_UUID = UUID.fromString("00000059-0000-0059-bbbb-000000590102");
+  private static final UUID TASK_3_UUID = UUID.fromString("00000059-0000-0059-bbbb-000000590103");
   private static final UUID TASK_FOREIGN_UUID =
       UUID.fromString("00000059-0000-0059-bbbb-000000591101");
 
@@ -156,7 +152,8 @@ class TaskEnrichmentBatchQueryIT {
     insertParticipant(jt, 590201L, TASK_1, TENANT_ID, USER_A, "PERSON", true, false, false, null);
     insertParticipant(jt, 590202L, TASK_1, TENANT_ID, USER_B, "PERSON", false, true, false, null);
     insertParticipant(jt, 590203L, TASK_1, TENANT_ID, USER_C, "PERSON", false, false, true, null);
-    insertParticipant(jt, 590204L, TASK_1, TENANT_ID, USER_D, "PERSON", false, false, true, "HANDOVER");
+    insertParticipant(
+        jt, 590204L, TASK_1, TENANT_ID, USER_D, "PERSON", false, false, true, "HANDOVER");
     // DEACTIVE-Teilnehmer (E) -> darf NICHT erscheinen
     insertParticipantWithStatus(
         jt, 590205L, TASK_1, TENANT_ID, USER_E, "PERSON", false, false, true, null, "DEACTIVE");
@@ -166,7 +163,8 @@ class TaskEnrichmentBatchQueryIT {
     // Anderer User (B) UserState -> darf bei userRef=A NICHT erscheinen
     insertUserState(jt, 590302L, TASK_1, TENANT_ID, USER_B, false, false, false);
 
-    // Tag-Zuordnungen auf TASK_1: aktiv (9301), aktiv (9302=katalog-inaktiv), DEACTIVE (9303, ausgeschlossen)
+    // Tag-Zuordnungen auf TASK_1: aktiv (9301), aktiv (9302=katalog-inaktiv), DEACTIVE (9303,
+    // ausgeschlossen)
     insertTagAssignment(jt, 590401L, TASK_1, TENANT_ID, 9301L, "ACTIVE");
     insertTagAssignment(jt, 590402L, TASK_1, TENANT_ID, 9302L, "ACTIVE");
     insertTagAssignment(jt, 590403L, TASK_1, TENANT_ID, 9303L, "DEACTIVE");
@@ -179,10 +177,12 @@ class TaskEnrichmentBatchQueryIT {
     // TASK_3 (Tenant 590): nur eine DEACTIVE Actor-UserState -> Exclusion-Beweis (keine aktive Row
     // desselben (TASK_ID,USER_REF), daher keine UNIQUE-Kollision).
     insertTask(jt, TASK_3, TASK_3_UUID, TENANT_ID, STATUS_OPEN, "IT-Enrich-Task-3");
-    insertUserStateWithStatus(jt, 590303L, TASK_3, TENANT_ID, USER_A, true, false, false, "DEACTIVE");
+    insertUserStateWithStatus(
+        jt, 590303L, TASK_3, TENANT_ID, USER_A, true, false, false, "DEACTIVE");
 
     // TASK_FOREIGN (Tenant 591): voller Satz - darf im Tenant-590-Kontext NIE erscheinen
-    insertTask(jt, TASK_FOREIGN, TASK_FOREIGN_UUID, FOREIGN_TENANT_ID, STATUS_OPEN, "IT-Enrich-Foreign");
+    insertTask(
+        jt, TASK_FOREIGN, TASK_FOREIGN_UUID, FOREIGN_TENANT_ID, STATUS_OPEN, "IT-Enrich-Foreign");
     insertParticipant(
         jt, 590220L, TASK_FOREIGN, FOREIGN_TENANT_ID, USER_A, "PERSON", true, false, false, null);
     insertUserState(jt, 590320L, TASK_FOREIGN, FOREIGN_TENANT_ID, USER_A, true, true, true);
@@ -261,9 +261,7 @@ class TaskEnrichmentBatchQueryIT {
 
     // Nur Actor-A-Rows: TASK_1 (590301, Marker true), TASK_2 (590310, Marker false)
     //   NICHT: 590302 (User B), 590303 (TASK_3 DEACTIVE), 590320 (Fremdtenant)
-    assertThat(rows)
-        .extracting(TaskUserState::getId)
-        .containsExactlyInAnyOrder(590301L, 590310L);
+    assertThat(rows).extracting(TaskUserState::getId).containsExactlyInAnyOrder(590301L, 590310L);
 
     assertThat(rows)
         .filteredOn(s -> s.getId() == 590301L)
@@ -284,7 +282,10 @@ class TaskEnrichmentBatchQueryIT {
             + "INSERT INTO [dbo].[PROD_FIRMA] "
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, GUELTIG_VON) "
             + "VALUES (?, 'ACTIVE', ?, 1, ?, CAST(GETDATE() AS DATE))",
-        id, id, externalId, id);
+        id,
+        id,
+        externalId,
+        id);
   }
 
   private static UUID seedGlobalTag(
@@ -296,8 +297,13 @@ class TaskEnrichmentBatchQueryIT {
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, BEZEICHNUNG, ENTRY_TYPE,"
             + " GUELTIG_VON, SEVERITY_ID) "
             + "VALUES (?, ?, ?, 1, 0, ?, 'SYSTEM_PUBLIC', CAST(GETDATE() AS DATE), 601)",
-        id, id, status, externalId, bezeichnung);
-    return jt.queryForObject("SELECT EXTERNALID FROM [dbo].[TASK_TAG] WHERE ID = ?", UUID.class, id);
+        id,
+        id,
+        status,
+        externalId,
+        bezeichnung);
+    return jt.queryForObject(
+        "SELECT EXTERNALID FROM [dbo].[TASK_TAG] WHERE ID = ?", UUID.class, id);
   }
 
   private static void insertTask(
@@ -314,8 +320,16 @@ class TaskEnrichmentBatchQueryIT {
             + " PRIORITY_ID, DIRECTION_ID, ORIGIN_TENANT_ID, LAST_ACTIVITY_AT, COMMENT_COUNT, "
             + " ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, 'ACTIVE', ?, 1, ?, ?, ?, ?, ?, ?, ?, GETDATE(), 0, 'it-seed', GETDATE())",
-        id, id, externalId, tenantId, title, title + " desc", statusId,
-        PRIORITY_LOW, DIRECTION_BRASI_CUSTOMER, tenantId);
+        id,
+        id,
+        externalId,
+        tenantId,
+        title,
+        title + " desc",
+        statusId,
+        PRIORITY_LOW,
+        DIRECTION_BRASI_CUSTOMER,
+        tenantId);
   }
 
   private static void insertParticipant(
@@ -330,7 +344,16 @@ class TaskEnrichmentBatchQueryIT {
       final boolean participant,
       final String exitKind) {
     insertParticipantWithStatus(
-        jt, id, taskId, tenantId, participantRef, kind, creator, assignee, participant, exitKind,
+        jt,
+        id,
+        taskId,
+        tenantId,
+        participantRef,
+        kind,
+        creator,
+        assignee,
+        participant,
+        exitKind,
         "ACTIVE");
   }
 
@@ -353,8 +376,18 @@ class TaskEnrichmentBatchQueryIT {
             + " PARTICIPANT_KIND, PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, "
             + " PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT, ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, ?, NEWID(), 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'it-seed', GETDATE())",
-        id, id, status, tenantId, taskId, participantRef, kind, tenantId,
-        creator ? 1 : 0, assignee ? 1 : 0, participant ? 1 : 0, exitKind);
+        id,
+        id,
+        status,
+        tenantId,
+        taskId,
+        participantRef,
+        kind,
+        tenantId,
+        creator ? 1 : 0,
+        assignee ? 1 : 0,
+        participant ? 1 : 0,
+        exitKind);
   }
 
   private static void insertUserState(
@@ -386,8 +419,16 @@ class TaskEnrichmentBatchQueryIT {
             + " USER_TENANT_ID, IS_PINNED, IS_FLAGGED, IS_MUTED, UNSUBSCRIBED_AT, "
             + " ANGELEGT_VON, ANGELEGT_AM) "
             + "VALUES (?, ?, NEWID(), 1, ?, ?, ?, ?, ?, ?, ?, NULL, 'it-seed', GETDATE())",
-        id, id, status, tenantId, taskId, userRef, tenantId,
-        pinned ? 1 : 0, flagged ? 1 : 0, muted ? 1 : 0);
+        id,
+        id,
+        status,
+        tenantId,
+        taskId,
+        userRef,
+        tenantId,
+        pinned ? 1 : 0,
+        flagged ? 1 : 0,
+        muted ? 1 : 0);
   }
 
   private static void insertTagAssignment(
@@ -401,9 +442,15 @@ class TaskEnrichmentBatchQueryIT {
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_TAG_ASSIGNMENT] WHERE ID = ?) "
             + "INSERT INTO [dbo].[TASK_TAG_ASSIGNMENT] "
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, TASK_ID, TAG_ID, "
-            + " ANGELEGT_VON, ANGELEGT_AM) "
-            + "VALUES (?, ?, NEWID(), 1, ?, ?, ?, 'it-seed', GETDATE())",
-        id, id, status, tenantId, taskId, tagId);
+            + " SETZENDE_FIRMA_ID, ANGELEGT_VON, ANGELEGT_AM) "
+            + "VALUES (?, ?, NEWID(), 1, ?, ?, ?, ?, 'it-seed', GETDATE())",
+        id,
+        id,
+        status,
+        tenantId,
+        taskId,
+        tagId,
+        tenantId);
   }
 
   // ---- IT-Konfigurations-Context -------------------------------------------------------------

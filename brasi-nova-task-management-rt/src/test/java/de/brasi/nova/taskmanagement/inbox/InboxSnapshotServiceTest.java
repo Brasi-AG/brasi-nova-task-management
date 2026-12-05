@@ -26,6 +26,7 @@ import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
+import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
 import de.brasi.nova.taskmanagement.repository.HandoverTargetRow;
 import de.brasi.nova.taskmanagement.repository.TaskHandoverQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
@@ -35,18 +36,23 @@ import de.brasi.nova.taskmanagement.repository.TaskTagUuidRow;
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.tag.TagCatalogService;
+import de.brasi.nova.taskmanagement.tag.TagVisibilityPolicy;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /**
  * Unit-Tests fuer {@link InboxSnapshotService} (alle Abhaengigkeiten gemockt, kein DB).
@@ -77,6 +83,7 @@ class InboxSnapshotServiceTest {
   private DictionaryCodeResolver resolver;
   private AuditTimeConverter auditTimeConverter;
   private InboxGenerationService inboxGenerationService;
+  private TagVisibilityPolicy tagVisibilityPolicy;
   private InboxSnapshotService service;
 
   @BeforeEach
@@ -94,6 +101,8 @@ class InboxSnapshotServiceTest {
     resolver = mock(DictionaryCodeResolver.class);
     auditTimeConverter = new AuditTimeConverter("Europe/Berlin");
     inboxGenerationService = mock(InboxGenerationService.class);
+    tagVisibilityPolicy = mock(TagVisibilityPolicy.class);
+    when(tagVisibilityPolicy.scoped()).thenReturn(tagVisibilityPolicy);
 
     service =
         new InboxSnapshotService(
@@ -108,7 +117,8 @@ class InboxSnapshotServiceTest {
             userReadRepository,
             resolver,
             auditTimeConverter,
-            inboxGenerationService);
+            inboxGenerationService,
+            tagVisibilityPolicy);
 
     when(resolver.resolveTaskStatusOpen()).thenReturn(OPEN_ID);
     when(resolver.resolveTaskStatusDone()).thenReturn(DONE_ID);
@@ -635,6 +645,7 @@ class InboxSnapshotServiceTest {
             eq("%50!%%"),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11)))
         .thenReturn(buildTasks(1));
@@ -657,6 +668,7 @@ class InboxSnapshotServiceTest {
             eq("%abc%"),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11));
     service.searchArchivePage(USER_REF, "abc", "left", null, 10);
@@ -670,8 +682,69 @@ class InboxSnapshotServiceTest {
             eq("%abc%"),
             any(),
             any(),
+            any(),
             eq(MAX_UUID),
             eq(11));
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_sichtbarer_verbund_eigentuemer_geht_mit_global_an_die_query")
+  void searchArchivePage_sichtbarer_verbund_eigentuemer_geht_mit_global_an_die_query() {
+    final long owner = 7L;
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIds()).thenReturn(List.of(owner));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
+
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.searchArchivePage(USER_REF, "abc", null, null, 10));
+
+    assertThat(searchedTagOwnerIds()).containsExactly(0L, owner);
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_unsichtbarer_verbund_eigentuemer_faellt_weg_nur_global_bleibt")
+  void searchArchivePage_unsichtbarer_verbund_eigentuemer_faellt_weg_nur_global_bleibt() {
+    final long owner = 7L;
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIds()).thenReturn(List.of(owner));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(false);
+
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), TENANT_ID),
+        () -> service.searchArchivePage(USER_REF, "abc", null, null, 10));
+
+    assertThat(searchedTagOwnerIds()).containsExactly(0L);
+  }
+
+  @Test
+  @DisplayName("searchArchivePage_ohne_mandanten_kontext_nur_global_und_keine_policy_frage")
+  void searchArchivePage_ohne_mandanten_kontext_nur_global_und_keine_policy_frage() {
+    when(tagAssignmentQueryRepository.findGroupTagOwnerIds()).thenReturn(List.of(7L));
+
+    service.searchArchivePage(USER_REF, "abc", null, null, 10);
+
+    assertThat(searchedTagOwnerIds()).containsExactly(0L);
+    verify(tagVisibilityPolicy, never()).isAssignmentVisible(anyLong(), anyLong(), anyLong());
+  }
+
+  /** Eigentuemer-Liste, mit der {@code findArchiveSearchPage} genau einmal aufgerufen wurde. */
+  private List<Long> searchedTagOwnerIds() {
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Collection<Long>> captor =
+        ArgumentCaptor.forClass((Class<Collection<Long>>) (Class<?>) Collection.class);
+    verify(taskQueryRepository)
+        .findArchiveSearchPage(
+            eq(USER_REF),
+            eq(DONE_ID),
+            eq(CANCELLED_ID),
+            anyInt(),
+            anyInt(),
+            any(),
+            captor.capture(),
+            any(),
+            any(),
+            any(),
+            anyInt());
+    return new ArrayList<>(captor.getValue());
   }
 
   @Test
@@ -695,6 +768,7 @@ class InboxSnapshotServiceTest {
             eq(1),
             eq(1),
             eq("%abc%"),
+            any(),
             eq(asOf),
             eq(lastActivity),
             eq(lastExternal),
@@ -790,6 +864,45 @@ class InboxSnapshotServiceTest {
     assertThat(s.isMuted()).isTrue();
     assertThat(s.createdAt()).isNotNull();
     assertThat(s.exit()).isNull();
+  }
+
+  @Test
+  @DisplayName("Verbund-Tags: sichtbare und deaktivierte bleiben, unsichtbare ausgeblendet")
+  void loadActivePage_blendet_unsichtbare_verbund_tags_aus() {
+    final long taskId = 1000L; // buildTasks(1) -> id 1000
+    final long owner = 7L;
+    final long otherFirm = 99L;
+    final UUID global = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    final UUID visibleGroup = UUID.fromString("00000000-0000-0000-0000-000000000002");
+    final UUID deactivatedGroup = UUID.fromString("00000000-0000-0000-0000-000000000003");
+    final UUID hiddenGroup = UUID.fromString("00000000-0000-0000-0000-000000000004");
+
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+        .thenReturn(buildTasks(1));
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(any()))
+        .thenReturn(
+            List.of(
+                new TaskTagUuidRow(taskId, global),
+                new TaskTagUuidRow(taskId, visibleGroup),
+                new TaskTagUuidRow(taskId, deactivatedGroup),
+                new TaskTagUuidRow(taskId, hiddenGroup)));
+    // Der Status des Tags kommt in der Zeile nicht vor: deaktiviert zaehlt wie aktiv.
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(any()))
+        .thenReturn(
+            List.of(
+                new GroupTagAssignmentRow(taskId, 2L, visibleGroup, owner, TENANT_ID),
+                new GroupTagAssignmentRow(taskId, 3L, deactivatedGroup, owner, TENANT_ID),
+                new GroupTagAssignmentRow(taskId, 4L, hiddenGroup, owner, otherFirm)));
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID)).thenReturn(false);
+
+    final TaskSummaryModel s =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> items(service.loadActivePage(USER_REF, null, 10)).get(0));
+
+    assertThat(s.tagIds()).containsExactlyInAnyOrder(global, visibleGroup, deactivatedGroup);
   }
 
   /**

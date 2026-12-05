@@ -3,6 +3,7 @@ package de.brasi.nova.taskmanagement.tag;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
+import de.brasi.nova.taskmanagement.entity.TaskTag;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import de.brasi.nova.taskmanagement.tag.model.TagModel;
 import io.keel.framework.api.hateoas.specification.LinkSpecification;
@@ -107,12 +108,38 @@ class TagLinkSpecificationsTest {
     assertThat(spec.isSatisfiedBy(notABaseModel, Optional.empty(), evaluator)).isFalse();
   }
 
+  // ---- TagGlobalSpec (Intake #153, Thema 4) ---------------------------------------------------
+
+  @Test
+  @DisplayName("TagGlobalSpec: getName() == TagHateoas.Specs.IS_GLOBAL")
+  void tag_global_spec_name_matcht_konstante() {
+    assertThat(new TagLinkSpecifications.TagGlobalSpec().getName())
+        .isEqualTo(TagHateoas.Specs.IS_GLOBAL);
+  }
+
+  @Test
+  @DisplayName("TagGlobalSpec: TENANT_ID=0 -> satisfied, Verbund-Tag und ohne Entity -> nicht")
+  void tag_global_spec_nur_globaler_tag() {
+    final LinkSpecification spec = new TagLinkSpecifications.TagGlobalSpec();
+    assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), tagEntity(0L), evaluator)).isTrue();
+    assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), tagEntity(1000000400L), evaluator))
+        .isFalse();
+    assertThat(spec.isSatisfiedBy(tagModel(ModelState.ACTIVE), Optional.empty(), evaluator))
+        .isFalse();
+  }
+
   // ---- Hilfen ---------------------------------------------------------------------------------
 
   private static TagModel tagModel(final ModelState state) {
     final TagModel model = new TagModel(UUID.randomUUID(), "Dringend", "DANGER", "#F87171");
     model.setModelState(state);
     return model;
+  }
+
+  private static Optional<NovaEntity<?>> tagEntity(final long tenantId) {
+    final TaskTag tag = new TaskTag();
+    tag.setTenantId(tenantId);
+    return Optional.of(tag);
   }
 
   /** Minimale RepresentationModel-Subklasse, die KEIN {@link BaseModel} ist (Cast-Guard-Beweis). */

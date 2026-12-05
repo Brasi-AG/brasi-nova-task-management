@@ -104,7 +104,10 @@ public class TaskSummaryInfoModel extends InfoModel<TaskSummaryInfoModel> {
   private List<UUID> participantIds;
 
   @JsonProperty("tagIds")
-  @Schema(description = "UUIDs der zugeordneten Tags (inkl. katalog-inaktiver).")
+  @Schema(
+      description =
+          "UUIDs der zugeordneten Tags (inkl. katalog-inaktiver); Zuordnungen zu Verbund-Tags,"
+              + " die fuer den aktiven Mandanten nicht sichtbar sind, fehlen.")
   private List<UUID> tagIds;
 
   @JsonProperty("isPinned")

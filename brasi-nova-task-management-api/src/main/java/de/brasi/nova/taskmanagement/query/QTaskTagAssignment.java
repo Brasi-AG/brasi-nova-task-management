@@ -20,6 +20,7 @@ import io.keel.framework.persistence.query.path.*;
 public final class QTaskTagAssignment extends QNovaEntity {
 
     public final LongProperty tagId = NovaPropertyFactory.createLong("tagId");
+    public final LongProperty settingFirmId = NovaPropertyFactory.createLong("settingFirmId");
     public final LongProperty taskId = NovaPropertyFactory.createLong("taskId");
 
 

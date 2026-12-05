@@ -18,8 +18,11 @@ import de.brasi.nova.taskmanagement.tag.model.TagUpdateInput;
 import io.keel.framework.api.exception.BusinessRuleException;
 import io.keel.framework.api.exception.EntityNotFoundException;
 import io.keel.framework.api.model.EntityState;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.service.model.PatchValue;
 import io.keel.framework.api.validation.EntityValidationException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -58,13 +61,17 @@ class TagCatalogServiceTest {
   @Mock private TaskTagRepository tagRepository;
   @Mock private TaskTagAssignmentQueryRepository tagAssignmentQueryRepository;
   @Mock private DictionaryCodeResolver resolver;
+  @Mock private TagVisibilityPolicy visibilityPolicy;
 
   private TagCatalogService service;
 
   @BeforeEach
   void setUp() {
-    service = new TagCatalogService(tagRepository, tagAssignmentQueryRepository, resolver);
+    service =
+        new TagCatalogService(
+            tagRepository, tagAssignmentQueryRepository, resolver, visibilityPolicy);
 
+    when(visibilityPolicy.scoped()).thenReturn(visibilityPolicy);
     // Mindest-Stubs fuer den Resolver
     when(resolver.resolveTagSeverity(SEVERITY_CODE_PRIMARY)).thenReturn(SEVERITY_ID_PRIMARY);
     when(resolver.resolveTagSeverity(SEVERITY_CODE_DANGER)).thenReturn(SEVERITY_ID_DANGER);
@@ -687,6 +694,92 @@ class TagCatalogServiceTest {
     assertThat(models.get(0).color()).as("color durchgereicht").isEqualTo("#ABCDEF");
     // kein Reverse-Resolver-Call bei null severityId
     verify(resolver, never()).resolveTagSeverityCode(any());
+  }
+
+  // ---- Intake #153 Thema 4: Verbund-Tags im Katalog -------------------------------------------
+
+  private static final long ACTIVE_FIRM_ID = 1000000500L;
+  private static final long OWNER_ID = 1000000400L;
+  private static final long FOREIGN_OWNER_ID = 1000000900L;
+
+  private static TaskTag tagOf(final String name, final long owner, final EntityState state) {
+    final TaskTag tag = new TaskTag();
+    tag.setUuid(UUID.randomUUID());
+    tag.setId(1000002000L + name.length());
+    tag.setEntryValue(name);
+    tag.setTenantId(owner);
+    tag.setEntityState(state);
+    tag.setValidFrom(LocalDate.now().minusDays(1));
+    return tag;
+  }
+
+  private List<TagModel> listAsActiveFirm() {
+    return TenantContextHolder.runWithTenant(
+        new TenantInfo(UUID.randomUUID(), ACTIVE_FIRM_ID), () -> service.list());
+  }
+
+  @Test
+  @DisplayName("list_verbund_tag_sichtbar: sichtbarer Verbund-Tag steht hinter den globalen")
+  void list_verbund_tag_sichtbar() {
+    final TaskTag global = tagOf("Global", 0L, EntityState.ACTIVE);
+    final TaskTag group = tagOf("Verbund", OWNER_ID, EntityState.ACTIVE);
+    when(tagRepository.findAllValidAndActive()).thenReturn(List.of(global));
+    when(tagRepository.findAllGroupTags()).thenReturn(List.of(group));
+    when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(true);
+
+    final List<TagModel> models = listAsActiveFirm();
+
+    assertThat(models).extracting(TagModel::id).containsExactly(global.getUuid(), group.getUuid());
+  }
+
+  @Test
+  @DisplayName("list_verbund_tag_unsichtbar: Verbund-Tag eines fremden Verbunds fehlt")
+  void list_verbund_tag_unsichtbar() {
+    final TaskTag group = tagOf("Fremd", FOREIGN_OWNER_ID, EntityState.ACTIVE);
+    when(tagRepository.findAllValidAndActive()).thenReturn(List.of());
+    when(tagRepository.findAllGroupTags()).thenReturn(List.of(group));
+    when(visibilityPolicy.isSelectable(FOREIGN_OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(false);
+
+    assertThat(listAsActiveFirm()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("list_verbund_tag_deaktiviert: deaktivierter Verbund-Tag fehlt trotz Sichtbarkeit")
+  void list_verbund_tag_deaktiviert() {
+    final TaskTag group = tagOf("Alt", OWNER_ID, EntityState.DEACTIVE);
+    when(tagRepository.findAllValidAndActive()).thenReturn(List.of());
+    when(tagRepository.findAllGroupTags()).thenReturn(List.of(group));
+    when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(true);
+
+    assertThat(listAsActiveFirm()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "list_verbund_tag_gueltigkeit: Verbund-Tag ausserhalb GUELTIG_VON/BIS fehlt wie beim"
+          + " globalen Katalog")
+  void list_verbund_tag_gueltigkeit() {
+    final TaskTag future = tagOf("Zukunft", OWNER_ID, EntityState.ACTIVE);
+    future.setValidFrom(LocalDate.now().plusDays(1));
+    final TaskTag expired = tagOf("Abgelaufen", OWNER_ID, EntityState.ACTIVE);
+    expired.setValidTo(LocalDate.now().minusDays(1));
+    final TaskTag endsToday = tagOf("Endet", OWNER_ID, EntityState.ACTIVE);
+    endsToday.setValidFrom(LocalDate.now());
+    endsToday.setValidTo(LocalDate.now());
+    when(tagRepository.findAllValidAndActive()).thenReturn(List.of());
+    when(tagRepository.findAllGroupTags()).thenReturn(List.of(future, expired, endsToday));
+    when(visibilityPolicy.isSelectable(OWNER_ID, ACTIVE_FIRM_ID)).thenReturn(true);
+
+    assertThat(listAsActiveFirm()).extracting(TagModel::id).containsExactly(endsToday.getUuid());
+  }
+
+  @Test
+  @DisplayName("list_ohne_mandant: ohne Mandanten-Kontext keine Verbund-Abfrage")
+  void list_ohne_mandant() {
+    when(tagRepository.findAllValidAndActive()).thenReturn(List.of());
+
+    assertThat(service.list()).isEmpty();
+    verify(tagRepository, never()).findAllGroupTags();
   }
 
   // ---- Intake #138 Slice 138-2: deactivate (retire) -------------------------------------------

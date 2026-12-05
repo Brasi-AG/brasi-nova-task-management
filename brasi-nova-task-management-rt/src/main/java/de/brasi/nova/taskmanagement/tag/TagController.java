@@ -71,19 +71,23 @@ import org.springframework.web.bind.annotation.RestController;
           rel = TagHateoas.Rels.UPDATE,
           linkTo = TagHateoas.Targets.UPDATE,
           title = TagHateoas.Titles.UPDATE,
-          conditions = {TagHateoas.Specs.TAG_ADMIN},
+          conditions = {TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_GLOBAL},
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TagHateoas.Rels.DEACTIVATE,
           linkTo = TagHateoas.Targets.DEACTIVATE,
           title = TagHateoas.Titles.DEACTIVATE,
-          conditions = {TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_ACTIVE},
+          conditions = {
+            TagHateoas.Specs.TAG_ADMIN,
+            TagHateoas.Specs.IS_ACTIVE,
+            TagHateoas.Specs.IS_GLOBAL
+          },
           params = {@LinkParam(name = "id", source = "#dto.id")}),
       @LinkRule(
           rel = TagHateoas.Rels.DELETE,
           linkTo = TagHateoas.Targets.DELETE,
           title = TagHateoas.Titles.DELETE,
-          conditions = {TagHateoas.Specs.TAG_ADMIN},
+          conditions = {TagHateoas.Specs.TAG_ADMIN, TagHateoas.Specs.IS_GLOBAL},
           params = {@LinkParam(name = "id", source = "#dto.id")})
     },
     collectionRules = {
@@ -110,11 +114,13 @@ public class TagController {
   @Operation(
       summary = "Tags auflisten",
       description =
-          "Liefert alle aktiven Tags des globalen Katalogs (TENANT_ID=0) als HAL-CollectionModel."
+          "Liefert alle aktiven Tags des globalen Katalogs (TENANT_ID=0) und die aktiven"
+              + " Verbund-Tags, die der aktive Mandant waehlen darf, als HAL-CollectionModel."
               + " Die Tag-Items liegen unter _embedded.tags; jedes Item traegt eine optionale"
               + " UI-Farbe (color als Hex) und einen optionalen severityCode (null bei"
               + " color-only/neutralem Tag) sowie - permission-gegatet (TAG_ADMIN) - additive"
-              + " Affordance-_links (update/deactivate/delete am Item, create am Collection-Level).")
+              + " Affordance-_links (create am Collection-Level; update/deactivate/delete am Item"
+              + " nur an globalen Tags, Verbund-Tags werden ueber /api/v1/group-tags gepflegt).")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",

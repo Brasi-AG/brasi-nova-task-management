@@ -1,5 +1,6 @@
 package de.brasi.nova.taskmanagement.tag;
 
+import de.brasi.nova.taskmanagement.entity.TaskTag;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import io.keel.framework.api.hateoas.specification.LinkSpecification;
 import io.keel.framework.api.model.NovaEntity;
@@ -76,6 +77,34 @@ public final class TagLinkSpecifications {
       } catch (final RuntimeException e) {
         return false;
       }
+    }
+  }
+
+  /**
+   * Bedingung {@link TagHateoas.Specs#IS_GLOBAL}: die geladene Entity ist ein globaler Tag ({@code
+   * TENANT_ID=0}). Verbund-Tags (Intake #153, Thema 4) werden nicht ueber {@code /api/v1/tags}
+   * gepflegt; TAG_ADMIN bekommt an ihnen daher keine update/deactivate/delete-Links. Fehlt die
+   * Entity, gilt die Bedingung als nicht erfuellt (fail-safe).
+   */
+  @Component
+  public static final class TagGlobalSpec implements LinkSpecification {
+
+    @Override
+    public String getName() {
+      return TagHateoas.Specs.IS_GLOBAL;
+    }
+
+    @Override
+    public boolean isSatisfiedBy(
+        final RepresentationModel<?> dto,
+        final Optional<NovaEntity<?>> entityOpt,
+        final PermissionEvaluator evaluator) {
+      return entityOpt
+          .filter(TaskTag.class::isInstance)
+          .map(TaskTag.class::cast)
+          .map(TaskTag::getTenantId)
+          .map(tenantId -> tenantId == TagVisibilityPolicy.GLOBAL_OWNER)
+          .orElse(false);
     }
   }
 }

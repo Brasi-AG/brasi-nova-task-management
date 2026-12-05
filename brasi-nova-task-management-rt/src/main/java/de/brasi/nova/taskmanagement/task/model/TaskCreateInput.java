@@ -55,7 +55,8 @@ public record TaskCreateInput(
         List<UUID> assignees,
     @Schema(
             description =
-                "Optionale Initial-Tags (UUIDs aktiver globaler Katalog-Tags). Max. 100 Eintraege.")
+                "Optionale Initial-Tags (UUIDs aktiver globaler Katalog-Tags oder aktiver"
+                    + " Verbund-Tags, die der aktive Mandant waehlen darf). Max. 100 Eintraege.")
         List<UUID> tagIds,
     @Schema(description = "Optionaler Pin-Marker des Erstellers (null = nicht angepinnt).")
         Boolean isPinned,

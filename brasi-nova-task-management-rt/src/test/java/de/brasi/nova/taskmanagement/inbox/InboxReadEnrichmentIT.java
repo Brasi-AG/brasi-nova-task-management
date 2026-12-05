@@ -334,7 +334,8 @@ class InboxReadEnrichmentIT {
             null,
             resolver,
             new AuditTimeConverter("Europe/Berlin"),
-            generation);
+            generation,
+            null);
   }
 
   @AfterEach
@@ -574,14 +575,15 @@ class InboxReadEnrichmentIT {
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_TAG_ASSIGNMENT] WHERE ID = ?) "
             + "INSERT INTO [dbo].[TASK_TAG_ASSIGNMENT] "
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, TASK_ID, TAG_ID, "
-            + " ANGELEGT_VON, ANGELEGT_AM) "
-            + "VALUES (?, ?, NEWID(), 1, ?, ?, ?, 'it-seed', GETDATE())",
+            + " SETZENDE_FIRMA_ID, ANGELEGT_VON, ANGELEGT_AM) "
+            + "VALUES (?, ?, NEWID(), 1, ?, ?, ?, ?, 'it-seed', GETDATE())",
         id,
         id,
         status,
         tenantId,
         taskId,
-        tagId);
+        tagId,
+        tenantId);
   }
 
   // ---- IT-Konfigurations-Context -------------------------------------------------------------
