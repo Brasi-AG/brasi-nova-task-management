@@ -112,7 +112,10 @@ class AssigneeServiceTest {
   @Mock private FirmReadRepository firmReadRepository;
   @Mock private ForeignRecipientReader foreignRecipientReader;
 
-  /** Echter PersonalScope ueber den Mocks (Bump, Signal, Emit bleiben verifizierbar). */
+  /**
+   * Echter PersonalScope ueber den Mocks (Bump, Signal, Emit bleiben verifizierbar), als Spy fuer
+   * den Beleg "genau ein bumpAndSignal je Vorgang" (Intake #153, Thema 5 Teil 2).
+   */
   private PersonalScope personalScope;
 
   private AssigneeService service;
@@ -120,8 +123,12 @@ class AssigneeServiceTest {
   @BeforeEach
   void setUp() {
     personalScope =
-        new PersonalScope(
-            firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
+        org.mockito.Mockito.spy(
+            new PersonalScope(
+                firmReadRepository,
+                inboxGenerationService,
+                inboxSignalService,
+                notificationService));
     service =
         new AssigneeService(
             taskRepository,
@@ -5118,13 +5125,16 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
-      "i153_fremder_assignee_per_put: PUT mit Firmenfeld legt die fremde Assignee-Zeile an (ohne"
-          + " State, ohne ASSIGN); ein spaeterer PUT ohne sie waehlt sie ab: UNSUBSCRIBED, ohne"
-          + " UNASSIGN, ohne State, Verlauf mit dem Namen aus der Firma")
+      "i153_fremder_assignee_per_put: PUT mit Firmenfeld legt die fremde Assignee-Zeile an, State"
+          + " in X reaktiviert, ASSIGN und Bump in X; ein spaeterer PUT ohne sie waehlt sie ab:"
+          + " UNSUBSCRIBED, State in X abgemeldet, UNASSIGN und Bump in X, Verlauf mit dem Namen aus"
+          + " der Firma (Teil 2)")
   void i153_foreign_assignee_set_and_unset_by_put() {
     final Long taskId = 15305L;
     final Task task = foreignStubTask(taskId, true);
     stubUserDirectory(true);
+    givenRelationActive(FIRM_X_ID);
+    final List<String> calls = recordPersonalCalls();
     when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
         .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
 
@@ -5141,11 +5151,16 @@ class AssigneeServiceTest {
     assertThat(row.getParticipantTenantId()).isEqualTo(FIRM_X_ID);
     assertThat(row.isAssigneeFlag()).isTrue();
     verify(participantQueryRepository).findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF);
-    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
-    verify(userStateService, never()).reactivateAsAssignee(any(), eq(FOREIGN_REF), any(), any());
-    verify(notificationService, never())
-        .emit(eq(FOREIGN_REF), any(), any(), any(), any(), any(), any());
-    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    // Teil 2: State in X gelesen und reaktiviert, ASSIGN und Bump in X, Signal fuer X.
+    assertThat(calls)
+        .containsSubsequence(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            at("state.reactivateAsAssignee", FOREIGN_REF, FIRM_X_ID),
+            inCtx("emit:" + NotificationTypeCodes.ASSIGN, FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID))
+        .contains("signal:" + FIRM_X_ID + ":" + List.of(FOREIGN_REF));
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(personalScope).bumpAndSignal(any());
     verify(taskHistoryService)
         .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_ASSIGNED, FOREIGN_NAME);
 
@@ -5158,7 +5173,9 @@ class AssigneeServiceTest {
         userStateService,
         notificationService,
         taskHistoryService,
-        inboxGenerationService);
+        inboxGenerationService,
+        personalScope);
+    calls.clear();
     when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
         .thenReturn(List.of(row));
 
@@ -5168,13 +5185,24 @@ class AssigneeServiceTest {
     assertThat(row.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
     verify(participantQueryRepository).save(row);
     verify(participantQueryRepository, never()).findByTaskIdAndParticipantRef(taskId, FOREIGN_REF);
-    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
-    verify(userStateQueryRepository, never()).save(any());
-    verify(notificationService, never())
-        .emit(any(), any(), eq(I188_UNASSIGN), any(), any(), any(), any());
-    verify(notificationService, never())
-        .emit(eq(FOREIGN_REF), any(), any(), any(), any(), any(), any());
-    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    // Teil 2: State in X abgemeldet, UNASSIGN und Bump in X.
+    assertThat(calls)
+        .containsSubsequence(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            inCtx("stateSave", FOREIGN_REF, FIRM_X_ID) + ":unsubscribed",
+            inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID));
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(notificationService)
+        .emit(
+            FOREIGN_REF,
+            taskId,
+            NotificationTypeCodes.UNASSIGN,
+            NotificationSeverityCodes.INFO,
+            AssigneeService.UNASSIGN_NOTIFICATION_TEXT,
+            "Testtitel",
+            ACTOR_REF);
+    verify(personalScope).bumpAndSignal(any());
     verify(taskHistoryService)
         .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, FOREIGN_NAME);
   }
@@ -5190,12 +5218,16 @@ class AssigneeServiceTest {
   @Test
   @DisplayName(
       "i153_zwei_firmen_leeres_assignees: dieselbe Person mit Zeilen in X und Y, assignees leer ->"
-          + " beide Zeilen abgewaehlt (UNSUBSCRIBED), je ein Verlaufseintrag, ohne State und"
-          + " Benachrichtigung")
+          + " beide Zeilen abgewaehlt (UNSUBSCRIBED), je ein Verlaufseintrag; X mit laufender"
+          + " Beziehung bekommt Abmeldung, UNASSIGN und Bump in X, Y mit beendeter nichts (Teil 2)")
   void i153_put_without_person_unassigns_rows_of_every_firm() {
     final Long taskId = 15311L;
     final Task task = foreignStubTask(taskId, true);
     stubUserDirectory(true);
+    givenRelationActive(FIRM_X_ID);
+    // Firma Y: Beziehung beendet (Policy ohne Grund).
+    when(foreignParticipantPolicy.currentReason(TENANT_ID, FIRM_Y_ID)).thenReturn(Optional.empty());
+    final List<String> calls = recordPersonalCalls();
     final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
     final TaskParticipant rowY = foreignAssigneeOfFirm(taskId, FIRM_Y_ID);
     when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
@@ -5212,19 +5244,33 @@ class AssigneeServiceTest {
     }
     verify(taskHistoryService, times(2))
         .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, FOREIGN_NAME);
-    verify(userStateQueryRepository, never()).save(any());
-    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    assertThat(calls)
+        .contains(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            inCtx("stateSave", FOREIGN_REF, FIRM_X_ID) + ":unsubscribed",
+            inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID));
+    // Beendete Beziehung (Y): keine Lesung, keine Schreibung, keine Benachrichtigung, kein Bump.
+    assertNothingPersonalIn(calls, FOREIGN_REF, FIRM_Y_ID);
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(notificationService, times(1)).emit(any(), any(), any(), any(), any(), any(), any());
     verify(taskRepository).save(task);
+    verify(personalScope).bumpAndSignal(any());
   }
 
   @Test
   @DisplayName(
       "i153_firmenwechsel_per_assignee_firms: Zeile in Y, Ziel ist Firma X -> die Zeile in Y wird"
-          + " abgewaehlt, die Zeile in X neu zugewiesen (Verlauf: abgewaehlt, dann zugewiesen)")
+          + " abgewaehlt, die Zeile in X neu zugewiesen (Verlauf: abgewaehlt, dann zugewiesen);"
+          + " UNASSIGN und Abmeldung in Y, ASSIGN und State in X, Bump je Firma (Teil 2)")
   void i153_firm_change_unassigns_old_row_and_assigns_new_row() {
     final Long taskId = 15312L;
     final Task task = foreignStubTask(taskId, true);
     stubUserDirectory(true);
+    givenRelationActive(FIRM_X_ID);
+    givenRelationActive(FIRM_Y_ID);
+    when(firmReadRepository.findUuidByTenantId(FIRM_Y_ID)).thenReturn(Optional.of(FIRM_Y_UUID));
+    final List<String> calls = recordPersonalCalls();
     final TaskParticipant rowY = foreignAssigneeOfFirm(taskId, FIRM_Y_ID);
     when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
         .thenReturn(List.of(rowY));
@@ -5247,8 +5293,22 @@ class AssigneeServiceTest {
         .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, FOREIGN_NAME);
     verify(taskHistoryService)
         .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_ASSIGNED, FOREIGN_NAME);
-    verify(userStateService, never()).reactivateAsAssignee(any(), eq(FOREIGN_REF), any(), any());
-    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    // Teil 2: alte Firma Y abgemeldet, neue Firma X reaktiviert; Benachrichtigungen nach
+    // (Mandant, Person) sortiert, Bump je Firma in genau einem bumpAndSignal.
+    assertThat(calls)
+        .contains(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            inCtx("stateRead", FOREIGN_REF, FIRM_Y_ID),
+            inCtx("stateSave", FOREIGN_REF, FIRM_Y_ID) + ":unsubscribed",
+            at("state.reactivateAsAssignee", FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_Y_ID));
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .containsExactly(
+            inCtx("emit:" + NotificationTypeCodes.ASSIGN, FOREIGN_REF, FIRM_X_ID),
+            inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, FIRM_Y_ID));
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(personalScope).bumpAndSignal(any());
   }
 
   @Test
@@ -5273,11 +5333,14 @@ class AssigneeServiceTest {
   @Test
   @DisplayName(
       "i153_fremde_firmenangabe_unveraendert: Zeile in X und Ziel Firma X -> No-Op, die Zeile in Y"
-          + " derselben Person wird abgewaehlt")
+          + " derselben Person wird abgewaehlt; Persoenliches nur in Y, nichts in X (Teil 2)")
   void i153_put_with_firm_entry_unassigns_only_other_firm_rows() {
     final Long taskId = 15314L;
     final Task task = foreignStubTask(taskId, true);
     stubUserDirectory(true);
+    givenRelationActive(FIRM_Y_ID);
+    when(firmReadRepository.findUuidByTenantId(FIRM_Y_ID)).thenReturn(Optional.of(FIRM_Y_UUID));
+    final List<String> calls = recordPersonalCalls();
     final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
     final TaskParticipant rowY = foreignAssigneeOfFirm(taskId, FIRM_Y_ID);
     when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
@@ -5296,16 +5359,29 @@ class AssigneeServiceTest {
         .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, FOREIGN_NAME);
     verify(taskHistoryService, never())
         .record(any(), any(), any(), eq(AssigneeService.HISTORY_ASSIGNED), any());
+    // Teil 2: die abgewaehlte Zeile in Y bekommt State-Abmeldung, UNASSIGN und Bump in Y; die
+    // unveraenderte Zeile in X nichts.
+    assertThat(calls)
+        .contains(
+            inCtx("stateSave", FOREIGN_REF, FIRM_Y_ID) + ":unsubscribed",
+            inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, FIRM_Y_ID),
+            at("bump", FOREIGN_REF, FIRM_Y_ID));
+    assertNothingPersonalIn(calls, FOREIGN_REF, FIRM_X_ID);
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(personalScope).bumpAndSignal(any());
   }
 
   @Test
   @DisplayName(
       "i153_fremden_teilnehmer_entfernen: ohne eigene Zeile ueber die Fremdliste -> UNSUBSCRIBED,"
-          + " Zuweisung weg, Verlauf mit Namen aus der Firma, ohne State und ohne REMOVED")
+          + " Zuweisung weg, Verlauf mit Namen aus der Firma; State in X abgemeldet, REMOVED und Bump"
+          + " in X (Teil 2)")
   void i153_remove_foreign_participant_unsubscribed() {
     final Long taskId = 15306L;
     final Task task = foreignStubTask(taskId, true);
     stubUserDirectory(true);
+    givenRelationActive(FIRM_X_ID);
+    final List<String> calls = recordPersonalCalls();
     when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ACTOR_REF))
         .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
     final TaskParticipant target = foreignRow(taskId, true);
@@ -5318,10 +5394,24 @@ class AssigneeServiceTest {
     assertThat(target.getExitAt()).isNotNull();
     assertThat(target.isAssigneeFlag()).isFalse();
     verify(participantQueryRepository).save(target);
-    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
-    verify(userStateQueryRepository, never()).save(any());
-    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
-    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
+    assertThat(calls)
+        .containsSubsequence(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            inCtx("stateSave", FOREIGN_REF, FIRM_X_ID) + ":unsubscribed",
+            inCtx("emit:" + NotificationTypeCodes.REMOVED, FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID))
+        .contains("signal:" + FIRM_X_ID + ":" + List.of(FOREIGN_REF));
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(notificationService)
+        .emit(
+            FOREIGN_REF,
+            taskId,
+            NotificationTypeCodes.REMOVED,
+            NotificationSeverityCodes.INFO,
+            "Du wurdest aus der Aufgabe entfernt.",
+            "Testtitel",
+            ACTOR_REF);
+    verify(personalScope).bumpAndSignal(any());
     verify(taskHistoryService)
         .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_NAME);
     verify(taskRepository).save(task);
@@ -5413,39 +5503,39 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
-      "i153_fremde_ohne_state_und_benachrichtigung: gemischte Aufnahme -> die eigene Person bekommt"
-          + " State, PARTICIPANT-Benachrichtigung und Bump, die fremde nichts davon")
-  void i153_foreign_user_gets_no_state_no_notification() {
+      "i153_fremde_state_und_benachrichtigung_in_x: gemischte Aufnahme -> die eigene Person bekommt"
+          + " State, PARTICIPANT und Bump in D, die fremde dasselbe in ihrer Firma X, nach der"
+          + " eigenen (Teil 2)")
+  void i153_foreign_user_gets_state_and_notification_in_firm() {
     final Long taskId = 15308L;
     final Task task = foreignStubTask(taskId, true);
     stubUserDirectory(true);
+    final List<String> calls = recordPersonalCalls();
 
     service.addParticipants(
         task.getUuid(),
         new ParticipantAddInput(List.of(OWN_REF, FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
 
     verify(participantQueryRepository, times(2)).save(any(TaskParticipant.class));
-    verify(userStateService).ensure(eq(taskId), eq(OWN_REF), any(), any());
-    verify(userStateService, never()).ensure(any(), eq(FOREIGN_REF), any(), any());
-    verify(userStateService, never()).reactivate(any(), eq(FOREIGN_REF), any(), any());
-    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, FOREIGN_REF);
-    verify(notificationService)
-        .emit(
-            eq(OWN_REF),
-            eq(taskId),
-            eq(NotificationTypeCodes.PARTICIPANT),
-            any(),
-            any(),
-            any(),
-            eq(ACTOR_REF));
-    verify(notificationService, never())
-        .emit(eq(FOREIGN_REF), any(), any(), any(), any(), any(), any());
-    verify(inboxGenerationService).bump(TENANT_ID, OWN_REF);
-    verify(inboxGenerationService, never()).bump(anyLong(), eq(FOREIGN_REF));
-    @SuppressWarnings("unchecked")
-    final ArgumentCaptor<Collection<UUID>> signalled = ArgumentCaptor.forClass(Collection.class);
-    verify(inboxSignalService).invalidate(eq(TENANT_ID), signalled.capture());
-    assertThat(signalled.getValue()).contains(OWN_REF).doesNotContain(FOREIGN_REF);
+    final String ownParticipant =
+        inCtx("emit:" + NotificationTypeCodes.PARTICIPANT, OWN_REF, TENANT_ID);
+    final String foreignParticipant =
+        inCtx("emit:" + NotificationTypeCodes.PARTICIPANT, FOREIGN_REF, FIRM_X_ID);
+    assertThat(calls)
+        .contains(
+            inCtx("stateRead", OWN_REF, TENANT_ID),
+            at("state.ensure", OWN_REF, TENANT_ID),
+            at("bump", OWN_REF, TENANT_ID),
+            "signal:" + TENANT_ID + ":" + List.of(OWN_REF),
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            at("state.ensure", FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID),
+            "signal:" + FIRM_X_ID + ":" + List.of(FOREIGN_REF));
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .as("fremde Benachrichtigung nach der eigenen")
+        .containsExactly(ownParticipant, foreignParticipant);
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(personalScope).bumpAndSignal(any());
   }
 
   @Test
@@ -5517,11 +5607,15 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
-      "B4 Austritt fremd: EXIT_KIND auf der fremden Zeile unter D, kein UserState/Bump fuer Akteur")
+      "B4 Austritt fremd: EXIT_KIND auf der fremden Zeile unter D; State des Akteurs in seiner Firma"
+          + " X abgemeldet, Bump und Signal in X, kein UNASSIGN (Teil 2)")
   void foreign_exit_sets_exit_kind_on_foreign_row_under_provider() {
     final Long taskId = 1534L;
     final UUID taskUuid = UUID.randomUUID();
     final TaskParticipant row = givenForeignExit(taskId, taskUuid);
+    // Firma X des fremden Akteurs ist der Kontext-Mandant; aus D heraus wird sie per UUID betreten.
+    when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    final List<String> calls = recordPersonalCalls();
     final List<Long> saveTenants = new ArrayList<>();
     when(participantQueryRepository.save(any(TaskParticipant.class)))
         .thenAnswer(
@@ -5540,17 +5634,21 @@ class AssigneeServiceTest {
     assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
     verify(participantQueryRepository, never()).findByTaskIdAndParticipantRef(any(), any());
     verify(membershipGuard, never()).requireWriteMember(any(), any(), anyLong());
-    // Kein UserState, keine Benachrichtigung, kein Bump/Signal fuer den fremden Akteur.
-    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(taskId, ACTOR_REF);
-    verify(userStateQueryRepository, never()).save(any(TaskUserState.class));
+    // Teil 2: State des Akteurs in seiner Firma X gelesen und abgemeldet, Bump und Signal in X;
+    // der Leser aus D in D. Keine Benachrichtigung (kein UNASSIGN beim eigenen Austritt).
+    assertThat(calls)
+        .containsSubsequence(
+            inCtx("stateRead", ACTOR_REF, TENANT_ID),
+            inCtx("stateSave", ACTOR_REF, TENANT_ID) + ":unsubscribed",
+            at("bump", ACTOR_REF, TENANT_ID))
+        .contains(
+            at("bump", PROVIDER_READER, PROVIDER_ID),
+            "signal:" + TENANT_ID + ":" + List.of(ACTOR_REF),
+            "signal:" + PROVIDER_ID + ":" + List.of(PROVIDER_READER));
+    assertNothingPersonalIn(calls, ACTOR_REF, PROVIDER_ID);
     org.mockito.Mockito.verifyNoInteractions(userStateService);
     verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
-    verify(inboxGenerationService, never()).bump(anyLong(), eq(ACTOR_REF));
-    verify(inboxGenerationService).bump(PROVIDER_ID, PROVIDER_READER);
-    @SuppressWarnings("unchecked")
-    final ArgumentCaptor<Collection<UUID>> refs = ArgumentCaptor.forClass(Collection.class);
-    verify(inboxSignalService).invalidate(eq(PROVIDER_ID), refs.capture());
-    assertThat(refs.getValue()).containsExactly(PROVIDER_READER);
+    verify(personalScope).bumpAndSignal(any());
     // Verlauf in D.
     verify(taskHistoryService)
         .record(eq(taskId), eq(PROVIDER_ID), eq(ACTOR_REF), eq(I180_LEFT), any());
@@ -5586,5 +5684,308 @@ class AssigneeServiceTest {
     verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
     verify(handoverRepository, never()).save(any(TaskHandover.class));
     verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: State, Benachrichtigung und Bump fremder Personen in X ----
+
+  /** UUID der Firma Y (fuer Tests, in denen auch Y eine laufende Beziehung hat). */
+  private static final UUID FIRM_Y_UUID = UUID.fromString("00000153-0005-4000-8000-00000000f002");
+
+  /** Leser der Aufgabe aus Firma X (fremde Zeile, geliefert vom ForeignRecipientReader). */
+  private static final UUID FIRM_X_READER =
+      UUID.fromString("00000153-0005-4000-8000-000000000a02");
+
+  /** Kontext-Mandant im Augenblick eines Aufrufs (Beleg fuer "in X"). */
+  private static Long contextTenant() {
+    return TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+  }
+
+  /** Laufende Beziehung zwischen dem Mandanten der Aufgabe und der Firma (Policy, Stand jetzt). */
+  private void givenRelationActive(final long firm) {
+    when(foreignParticipantPolicy.currentReason(TENANT_ID, firm))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
+  }
+
+  /**
+   * Protokolliert persoenliche Lesungen und Schreibungen mit dem Kontext-Mandanten als Text:
+   * {@code stateRead:<ref>@<ctx>}, {@code stateSave:<ref>@<ctx>[:unsubscribed]}, {@code
+   * state.<methode>:<ref>/<tenantArg>@<ctx>}, {@code emit:<typ>:<ref>@<ctx>}, {@code
+   * bump:<ref>/<tenantArg>@<ctx>} und {@code signal:<tenantArg>:[<refs sortiert>]}. Die
+   * State-Lesung liefert je Person eine State-Zeile.
+   *
+   * @return das fortlaufende Protokoll
+   */
+  private List<String> recordPersonalCalls() {
+    final List<String> calls = new ArrayList<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final Long taskId = inv.getArgument(0);
+              final UUID ref = inv.getArgument(1);
+              calls.add("stateRead:" + ref + "@" + contextTenant());
+              return new ArrayList<>(List.of(userStateFor(taskId, ref)));
+            })
+        .when(userStateQueryRepository)
+        .findByTaskIdAndUserRef(any(), any());
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final TaskUserState state = inv.getArgument(0);
+              calls.add(
+                  "stateSave:"
+                      + state.getUserRef()
+                      + "@"
+                      + contextTenant()
+                      + (state.getUnsubscribedAt() != null ? ":unsubscribed" : ""));
+              return state;
+            })
+        .when(userStateQueryRepository)
+        .save(any(TaskUserState.class));
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              calls.add(stateCall("reactivateAsAssignee", inv));
+              return null;
+            })
+        .when(userStateService)
+        .reactivateAsAssignee(any(), any(), any(), any());
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              calls.add(stateCall("reactivate", inv));
+              return null;
+            })
+        .when(userStateService)
+        .reactivate(any(), any(), any(), any());
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              calls.add(stateCall("ensure", inv));
+              return Boolean.TRUE;
+            })
+        .when(userStateService)
+        .ensure(any(), any(), any(), any());
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final UUID ref = inv.getArgument(0);
+              final String typeCode = inv.getArgument(2);
+              calls.add("emit:" + typeCode + ":" + ref + "@" + contextTenant());
+              return UUID.randomUUID();
+            })
+        .when(notificationService)
+        .emit(any(), any(), any(), any(), any(), any(), any());
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final long tenant = inv.getArgument(0);
+              final UUID ref = inv.getArgument(1);
+              calls.add("bump:" + ref + "/" + tenant + "@" + contextTenant());
+              return null;
+            })
+        .when(inboxGenerationService)
+        .bump(anyLong(), any());
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final long tenant = inv.getArgument(0);
+              final Collection<UUID> refs = inv.getArgument(1);
+              calls.add("signal:" + tenant + ":" + refs.stream().sorted().toList());
+              return null;
+            })
+        .when(inboxSignalService)
+        .invalidate(anyLong(), any());
+    return calls;
+  }
+
+  /** Protokolleintrag eines UserStateService-Aufrufs (Person, Mandant-Argument, Kontext). */
+  private static String stateCall(
+      final String method, final org.mockito.invocation.InvocationOnMock inv) {
+    final UUID ref = inv.getArgument(1);
+    final Long tenant = inv.getArgument(2);
+    return "state." + method + ":" + ref + "/" + tenant + "@" + contextTenant();
+  }
+
+  /** Erwarteter Eintrag mit Mandant-Argument und Kontext-Mandant gleich {@code tenant}. */
+  private static String at(final String kind, final UUID ref, final long tenant) {
+    return kind + ":" + ref + "/" + tenant + "@" + tenant;
+  }
+
+  /** Erwarteter Eintrag mit Kontext-Mandant {@code tenant}. */
+  private static String inCtx(final String kind, final UUID ref, final long tenant) {
+    return kind + ":" + ref + "@" + tenant;
+  }
+
+  /** Keine persoenliche Lesung, Schreibung, Benachrichtigung, kein Bump/Signal im Mandanten. */
+  private static void assertNothingPersonalIn(
+      final List<String> calls, final UUID ref, final long tenant) {
+    assertThat(calls)
+        .as("nichts Persoenliches fuer %s im Mandanten %s", ref, tenant)
+        .noneMatch(
+            c ->
+                c.contains(ref + "@" + tenant)
+                    || c.contains(ref + "/" + tenant)
+                    || (c.startsWith("signal:" + tenant + ":") && c.contains(ref.toString())));
+  }
+
+  @Test
+  @DisplayName(
+      "Teil 2: fremder Assignee bei beendeter Beziehung abgewaehlt -> nur Zeile und Verlauf; keine"
+          + " State-Lesung oder -Schreibung, kein UNASSIGN, kein Bump in X")
+  void i153_foreign_unassign_with_ended_relation_writes_nothing_personal() {
+    final Long taskId = 15320L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    when(foreignParticipantPolicy.currentReason(TENANT_ID, FIRM_X_ID)).thenReturn(Optional.empty());
+    final List<String> calls = recordPersonalCalls();
+    final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
+    when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
+        .thenReturn(List.of(rowX));
+
+    service.updateAssignees(task.getUuid(), new AssigneeUpdateInput(Set.of()));
+
+    assertThat(rowX.isAssigneeFlag()).isFalse();
+    assertThat(rowX.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    verify(participantQueryRepository).save(rowX);
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, FOREIGN_NAME);
+    verify(foreignParticipantPolicy).currentReason(TENANT_ID, FIRM_X_ID);
+    assertNothingPersonalIn(calls, FOREIGN_REF, FIRM_X_ID);
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(personalScope).bumpAndSignal(any());
+  }
+
+  @Test
+  @DisplayName(
+      "Teil 2: fremden Teilnehmer bei beendeter Beziehung entfernen -> Zeile UNSUBSCRIBED und"
+          + " Verlauf; kein State, kein REMOVED, kein Bump in X")
+  void i153_remove_foreign_with_ended_relation_writes_nothing_personal() {
+    final Long taskId = 15321L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    when(foreignParticipantPolicy.currentReason(TENANT_ID, FIRM_X_ID)).thenReturn(Optional.empty());
+    final List<String> calls = recordPersonalCalls();
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ACTOR_REF))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+    final TaskParticipant target = foreignRow(taskId, true);
+    when(participantQueryRepository.findForeignByTaskIdAndParticipantRef(taskId, FOREIGN_REF))
+        .thenReturn(List.of(target));
+
+    service.removeParticipant(task.getUuid(), FOREIGN_REF);
+
+    assertThat(target.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    verify(participantQueryRepository).save(target);
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_NAME);
+    assertNothingPersonalIn(calls, FOREIGN_REF, FIRM_X_ID);
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(personalScope).bumpAndSignal(any());
+  }
+
+  @Test
+  @DisplayName(
+      "Teil 2: Leser-Map an bumpAndSignal enthaelt die fremden Leser je Firma und die neu"
+          + " zugewiesene fremde Person; genau ein Aufruf, Bump je Mandant im Mandanten")
+  void i153_reader_map_contains_foreign_readers_per_firm() {
+    final Long taskId = 15322L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(taskId))
+        .thenReturn(List.of(userStateFor(taskId, ACTOR_REF)));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(Map.of(FIRM_X_ID, List.of(FIRM_X_READER)));
+    final List<String> calls = recordPersonalCalls();
+
+    service.updateAssignees(
+        task.getUuid(),
+        new AssigneeUpdateInput(Set.of(ACTOR_REF, FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Map<Long, Collection<UUID>>> readers = ArgumentCaptor.forClass(Map.class);
+    verify(personalScope).bumpAndSignal(readers.capture());
+    final Map<Long, Collection<UUID>> byTenant = readers.getValue();
+    assertThat(byTenant).containsOnlyKeys(TENANT_ID, FIRM_X_ID);
+    assertThat(byTenant.get(TENANT_ID)).containsExactlyInAnyOrder(ACTOR_REF);
+    assertThat(byTenant.get(FIRM_X_ID)).containsExactlyInAnyOrder(FIRM_X_READER, FOREIGN_REF);
+    verify(foreignRecipientReader).readers(taskId, TENANT_ID);
+    assertThat(calls)
+        .contains(
+            at("bump", ACTOR_REF, TENANT_ID),
+            at("bump", FIRM_X_READER, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID),
+            "signal:" + TENANT_ID + ":" + List.of(ACTOR_REF),
+            "signal:" + FIRM_X_ID + ":" + List.of(FOREIGN_REF, FIRM_X_READER));
+    assertNothingPersonalIn(calls, FIRM_X_READER, TENANT_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "Teil 2: fremde ausgetretene Zeile erneut aufgenommen -> State in X reaktiviert (nicht"
+          + " ensure), PARTICIPANT und Bump in X")
+  void i153_foreign_participant_readded_reactivates_state_in_firm() {
+    final Long taskId = 15323L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    final TaskParticipant exited = foreignRow(taskId, false);
+    exited.setExitKind(ExitKind.UNSUBSCRIBED);
+    exited.setExitAt(java.time.LocalDateTime.now().minusDays(1));
+    when(participantQueryRepository.findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF))
+        .thenReturn(List.of(exited));
+    final List<String> calls = recordPersonalCalls();
+
+    service.addParticipants(
+        task.getUuid(),
+        new ParticipantAddInput(List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    assertThat(exited.getExitKind()).isNull();
+    assertThat(exited.isParticipantFlag()).isTrue();
+    verify(participantQueryRepository).save(exited);
+    assertThat(calls)
+        .containsSubsequence(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID),
+            at("state.reactivate", FOREIGN_REF, FIRM_X_ID),
+            inCtx("emit:" + NotificationTypeCodes.PARTICIPANT, FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID));
+    verify(userStateService, never()).ensure(any(), any(), any(), any());
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+    verify(personalScope).bumpAndSignal(any());
+  }
+
+  @Test
+  @DisplayName(
+      "Teil 2: Uebergabe fremd -> Ziel-Benachrichtigung in D, danach Selbstbestaetigung HANDOVER in"
+          + " der Firma X des Akteurs; State des Akteurs in X abgemeldet, Bump je Mandant")
+  void foreign_handover_confirms_actor_in_own_firm() {
+    final Long taskId = 1536L;
+    final UUID taskUuid = UUID.randomUUID();
+    givenForeignExit(taskId, taskUuid);
+    when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    final UUID target = UUID.fromString("00000153-0005-4000-8000-0000000b4e03");
+    when(membershipGuard.isWriteMember(taskId, target, PROVIDER_ID)).thenReturn(true);
+    when(participantQueryRepository.save(any(TaskParticipant.class)))
+        .thenAnswer(inv -> inv.getArgument(0));
+    final List<String> calls = recordPersonalCalls();
+
+    service.exit(taskUuid, new ExitInput(ExitKind.HANDOVER, List.of(target), false));
+
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .containsExactly(
+            inCtx("emit:" + NotificationTypeCodes.HANDOVER, target, PROVIDER_ID),
+            inCtx("emit:" + NotificationTypeCodes.HANDOVER, ACTOR_REF, TENANT_ID));
+    verify(notificationService)
+        .emit(
+            eq(ACTOR_REF),
+            eq(taskId),
+            eq(NotificationTypeCodes.HANDOVER),
+            eq(NotificationSeverityCodes.INFO),
+            eq("Du hast die Aufgabe uebergeben und verlassen."),
+            any(),
+            eq(ACTOR_REF));
+    assertThat(calls)
+        .contains(
+            inCtx("stateRead", ACTOR_REF, TENANT_ID),
+            inCtx("stateSave", ACTOR_REF, TENANT_ID) + ":unsubscribed",
+            at("bump", ACTOR_REF, TENANT_ID),
+            at("bump", target, PROVIDER_ID));
+    assertNothingPersonalIn(calls, ACTOR_REF, PROVIDER_ID);
+    // Kontext nach dem Fremdpfad zurueck auf den Kontext-Mandanten.
+    assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
+    verify(personalScope).bumpAndSignal(any());
   }
 }
