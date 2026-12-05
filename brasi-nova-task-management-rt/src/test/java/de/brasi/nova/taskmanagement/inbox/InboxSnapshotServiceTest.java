@@ -1265,8 +1265,13 @@ class InboxSnapshotServiceTest {
               return d.equals(tenantNow())
                   ? List.of(
                       participant(
-                          foreignTask, providerAssignee, ParticipantKind.PERSON, true, true,
-                          false, null))
+                          foreignTask,
+                          providerAssignee,
+                          ParticipantKind.PERSON,
+                          true,
+                          true,
+                          false,
+                          null))
                   : List.of(
                       participant(
                           ownTask, ownAssignee, ParticipantKind.PERSON, true, true, false, null));
@@ -1420,8 +1425,7 @@ class InboxSnapshotServiceTest {
             () -> service.loadSnapshot(USER_REF, TENANT_ID, true));
 
     assertThat(calls)
-        .containsExactlyInAnyOrder(
-            "users@500[1000]", "users@600[1001]", "foreignUsers@600[1001]");
+        .containsExactlyInAnyOrder("users@500[1000]", "users@600[1001]", "foreignUsers@600[1001]");
     assertThat(snapshot.participantSummaries())
         .extracting(ParticipantSummary::loginName)
         .containsExactly("x@brasi.de", "d@brasi.de", "f@brasi.de");

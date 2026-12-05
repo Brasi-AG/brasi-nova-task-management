@@ -9,9 +9,9 @@ import java.util.UUID;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Read-only-Repository fuer {@link User} (PROD_BENUTZER). Tenant-scoped: {@code :tenantId} wird
- * vom KSF-Framework automatisch gebunden (kein tenantId-Parameter in der Methode). Kein Scaffold;
- * keine Schreibpfade.
+ * Read-only-Repository fuer {@link User} (PROD_BENUTZER). Tenant-scoped: {@code :tenantId} wird vom
+ * KSF-Framework automatisch gebunden (kein tenantId-Parameter in der Methode). Kein Scaffold; keine
+ * Schreibpfade.
  */
 public interface UserReadRepository extends NovaRepository<User> {
 
@@ -54,8 +54,8 @@ public interface UserReadRepository extends NovaRepository<User> {
   /**
    * Erste Seite der Teilnehmer-Suche (kein Keyset-Praedikat).
    *
-   * <p>Gibt maximal {@code limit} Eintraege zurueck. LIKE-Pattern wird nur angewendet, wenn
-   * {@code like} nicht null ist. {@code :tenantId} wird automatisch gebunden.
+   * <p>Gibt maximal {@code limit} Eintraege zurueck. LIKE-Pattern wird nur angewendet, wenn {@code
+   * like} nicht null ist. {@code :tenantId} wird automatisch gebunden.
    *
    * @param like LIKE-Pattern (z.B. "%test%"; null = kein Namensfilter)
    * @param limit maximale Anzahl Eintraege (limit+1 uebergeben fuer hasMore-Pruefung)
@@ -79,12 +79,12 @@ public interface UserReadRepository extends NovaRepository<User> {
   /**
    * Folgeseite der Teilnehmer-Suche (Keyset-Praedikat: EXTERNALID > afterExternalId).
    *
-   * <p>Gibt maximal {@code limit} Eintraege zurueck, die nach {@code afterExternalId} liegen
-   * (MSSQL {@code uniqueidentifier}-Ordnung ist konsistent). {@code :tenantId} automatisch gebunden.
+   * <p>Gibt maximal {@code limit} Eintraege zurueck, die nach {@code afterExternalId} liegen (MSSQL
+   * {@code uniqueidentifier}-Ordnung ist konsistent). {@code :tenantId} automatisch gebunden.
    *
-   * @param like            LIKE-Pattern (null = kein Namensfilter)
+   * @param like LIKE-Pattern (null = kein Namensfilter)
    * @param afterExternalId Keyset-Position (letzte EXTERNALID der vorherigen Seite)
-   * @param limit           maximale Anzahl Eintraege
+   * @param limit maximale Anzahl Eintraege
    * @return Liste der Benutzer (geordnet nach EXTERNALID ASC)
    */
   @NovaQuery(
@@ -109,18 +109,18 @@ public interface UserReadRepository extends NovaRepository<User> {
 
   /**
    * Liefert die distinkten aktiven, nicht ausgetretenen Teilnehmer-Benutzer der angegebenen
-   * Aufgaben ("Seiten-Teilnehmer" fuer den Snapshot, arch-v2 §2.1). JOIN ueber
-   * {@code TASK_PARTICIPANT.PARTICIPANT_REF = PROD_BENUTZER.EXTERNALID}; gefiltert auf aktive,
-   * nicht ausgetretene Teilnehmer ({@code EXIT_KIND IS NULL}, {@code ENTITY_STATUS='ACTIVE'}).
-   * {@code :tenantId} wird automatisch gebunden (beide Tabellen tenant-scoped; 1a: PERSON im
-   * selben Mandanten). <b>Tenant-Scope-Sweep (Auflage 8/B2):</b> zusaetzlich
-   * {@code p.PARTICIPANT_TENANT_ID = :tenantId} und {@code p.PARTICIPANT_KIND = 'PERSON'}, damit
+   * Aufgaben ("Seiten-Teilnehmer" fuer den Snapshot, arch-v2 §2.1). JOIN ueber {@code
+   * TASK_PARTICIPANT.PARTICIPANT_REF = PROD_BENUTZER.EXTERNALID}; gefiltert auf aktive, nicht
+   * ausgetretene Teilnehmer ({@code EXIT_KIND IS NULL}, {@code ENTITY_STATUS='ACTIVE'}). {@code
+   * :tenantId} wird automatisch gebunden (beide Tabellen tenant-scoped; 1a: PERSON im selben
+   * Mandanten). <b>Tenant-Scope-Sweep (Auflage 8/B2):</b> zusaetzlich {@code
+   * p.PARTICIPANT_TENANT_ID = :tenantId} und {@code p.PARTICIPANT_KIND = 'PERSON'}, damit
    * Anomalie-Teilnehmerzeilen mit fremdem Teilnehmer-Mandanten nicht in die
    * Snapshot-participantSummaries gelangen.
    *
    * <p><b>Pflicht des Aufrufers:</b> {@code taskIds} nie leer uebergeben - MSSQL {@code IN ()} ist
-   * ein Syntaxfehler. Der Service ueberspringt leere Mengen und liefert eine leere Liste.
-   * Die Collection wird von {@code NamedParameterJdbcTemplate} fuer {@code IN (:taskIds)} expandiert.
+   * ein Syntaxfehler. Der Service ueberspringt leere Mengen und liefert eine leere Liste. Die
+   * Collection wird von {@code NamedParameterJdbcTemplate} fuer {@code IN (:taskIds)} expandiert.
    *
    * @param taskIds interne Aufgaben-IDs der aktuellen Seite (nicht leer)
    * @return distinkte aktive Teilnehmer-Benutzer, geordnet nach EXTERNALID ASC
@@ -149,8 +149,8 @@ public interface UserReadRepository extends NovaRepository<User> {
   /**
    * Fremde aktive Teilnehmer der Seiten-Aufgaben (Intake #153, Thema 5 Teil 2): Gegenstueck zu
    * {@link #findActiveParticipantsForTasks} fuer PERSON-Zeilen mit {@code PARTICIPANT_TENANT_ID}
-   * ungleich dem Mandanten der Aufgabe. Die Person steht im Benutzerstamm ihrer Firma, daher
-   * {@code b.TENANT_ID = p.PARTICIPANT_TENANT_ID}; die Teilnehmerzeile bleibt an {@code :tenantId}
+   * ungleich dem Mandanten der Aufgabe. Die Person steht im Benutzerstamm ihrer Firma, daher {@code
+   * b.TENANT_ID = p.PARTICIPANT_TENANT_ID}; die Teilnehmerzeile bleibt an {@code :tenantId}
    * (Mandant D der Aufgaben) gebunden. {@code taskIds} nie leer (MSSQL {@code IN ()}).
    *
    * @param taskIds interne Aufgaben-IDs im Kontext-Mandanten (nicht leer)

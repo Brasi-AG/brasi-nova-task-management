@@ -64,8 +64,7 @@ import org.springframework.stereotype.Service;
  * Assignees/Teilnehmer/Tags pro Zeile, persoenliche Marker, {@code isDone}, Archiv-{@code exit}) -
  * Query-Zahl pro Seite = konstant x Zahl der Mandanten der Seite (eigener Mandant plus je fremdem
  * Mandanten D eine Gruppe, Intake #153 Thema 5 Teil 2), kein N+1. Die Anreicherung laeuft INNERHALB
- * des
- * Generation-Brackets VOR dem abschliessenden Generation-Read, damit das asOf-gebundene {@code
+ * des Generation-Brackets VOR dem abschliessenden Generation-Read, damit das asOf-gebundene {@code
  * exit}-Praedikat des Anfragers unter derselben Invariante wie die Seiten-Sichtbarkeit ermittelt
  * wird (SPEC O-1/O-2).
  *
@@ -592,8 +591,8 @@ public class InboxSnapshotService {
    * fremdem Mandanten D laufen Teilnehmer (eigene und fremde Zeilen), Tags (Sicht von X auf eine
    * Aufgabe in D, Thema 6) und Uebergabeziele unter {@code runWithTenant(D)}, denn diese Daten
    * gehoeren D. Der persoenliche State gehoert X und wird mit EINER Abfrage ueber alle Seiten-IDs
-   * ausserhalb des D-Scopes gelesen. Query-Zahl je Seite = konstant x Zahl der Mandanten (kein
-   * N+1 je Aufgabe).
+   * ausserhalb des D-Scopes gelesen. Query-Zahl je Seite = konstant x Zahl der Mandanten (kein N+1
+   * je Aufgabe).
    */
   private Map<Long, TaskEnrichment> enrich(
       final List<Task> pageTasks, final UUID userRef, final LocalDateTime asOf) {
@@ -624,13 +623,7 @@ public class InboxSnapshotService {
     final List<TaskUserState> actorStateRows =
         userStateQueryRepository.findByTaskIdsAndUserRef(taskIds, userRef);
     return enrichmentAssembler.assemble(
-        taskIds,
-        rows.participants(),
-        rows.tags(),
-        actorStateRows,
-        rows.handovers(),
-        userRef,
-        asOf);
+        taskIds, rows.participants(), rows.tags(), actorStateRows, rows.handovers(), userRef, asOf);
   }
 
   /**
@@ -700,10 +693,7 @@ public class InboxSnapshotService {
 
   /** IDs der eigenen Aufgaben der Seite in Seitenreihenfolge. */
   private static List<Long> ownTaskIds(final List<Task> pageTasks, final Long contextTenantId) {
-    return pageTasks.stream()
-        .filter(t -> !isForeign(t, contextTenantId))
-        .map(Task::getId)
-        .toList();
+    return pageTasks.stream().filter(t -> !isForeign(t, contextTenantId)).map(Task::getId).toList();
   }
 
   /** IDs der fremden Aufgaben der Seite je Mandant D, Mandanten aufsteigend. */
@@ -929,9 +919,9 @@ public class InboxSnapshotService {
    * ausserhalb der Generation-Invariante.
    *
    * <p>Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): eigene Aufgaben wie bisher; je fremdem
-   * Mandanten D unter {@code runWithTenant(D)} die Personen von D und die fremden Personen (aus
-   * dem Benutzerstamm ihrer Firma). Jede Person erscheint einmal, in der Reihenfolge eigene
-   * Gruppe, dann D aufsteigend.
+   * Mandanten D unter {@code runWithTenant(D)} die Personen von D und die fremden Personen (aus dem
+   * Benutzerstamm ihrer Firma). Jede Person erscheint einmal, in der Reihenfolge eigene Gruppe,
+   * dann D aufsteigend.
    */
   private List<ParticipantSummary> participantSummariesFor(final List<Task> pageTasks) {
     if (pageTasks.isEmpty()) {
