@@ -21,11 +21,11 @@ import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.entity.enums.ParticipantKind;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
-import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
@@ -5692,8 +5692,7 @@ class AssigneeServiceTest {
   private static final UUID FIRM_Y_UUID = UUID.fromString("00000153-0005-4000-8000-00000000f002");
 
   /** Leser der Aufgabe aus Firma X (fremde Zeile, geliefert vom ForeignRecipientReader). */
-  private static final UUID FIRM_X_READER =
-      UUID.fromString("00000153-0005-4000-8000-000000000a02");
+  private static final UUID FIRM_X_READER = UUID.fromString("00000153-0005-4000-8000-000000000a02");
 
   /** Kontext-Mandant im Augenblick eines Aufrufs (Beleg fuer "in X"). */
   private static Long contextTenant() {
@@ -5707,8 +5706,8 @@ class AssigneeServiceTest {
   }
 
   /**
-   * Protokolliert persoenliche Lesungen und Schreibungen mit dem Kontext-Mandanten als Text:
-   * {@code stateRead:<ref>@<ctx>}, {@code stateSave:<ref>@<ctx>[:unsubscribed]}, {@code
+   * Protokolliert persoenliche Lesungen und Schreibungen mit dem Kontext-Mandanten als Text: {@code
+   * stateRead:<ref>@<ctx>}, {@code stateSave:<ref>@<ctx>[:unsubscribed]}, {@code
    * state.<methode>:<ref>/<tenantArg>@<ctx>}, {@code emit:<typ>:<ref>@<ctx>}, {@code
    * bump:<ref>/<tenantArg>@<ctx>} und {@code signal:<tenantArg>:[<refs sortiert>]}. Die
    * State-Lesung liefert je Person eine State-Zeile.

@@ -184,9 +184,7 @@ public class ForeignRecipientReader {
       }
       byTenant.computeIfAbsent(tenantId, key -> new ArrayList<>()).add(row);
     }
-    byTenant
-        .keySet()
-        .removeIf(tenantId -> policy.currentReason(taskTenantId, tenantId).isEmpty());
+    byTenant.keySet().removeIf(tenantId -> policy.currentReason(taskTenantId, tenantId).isEmpty());
     return byTenant;
   }
 

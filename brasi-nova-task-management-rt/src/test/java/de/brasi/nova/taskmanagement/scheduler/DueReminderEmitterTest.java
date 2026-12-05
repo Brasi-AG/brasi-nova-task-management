@@ -81,7 +81,12 @@ class DueReminderEmitterTest {
         mock(BaseTaskReminderReceiptRepository.class);
     final NotificationService notifications = mock(NotificationService.class);
     final InboxSignalService signals = mock(InboxSignalService.class);
-    final DueReminderEmitter emitter = new DueReminderEmitter(receipts, notifications, signals, mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class));
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(
+            receipts,
+            notifications,
+            signals,
+            mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class));
     final UUID recipient = UUID.randomUUID();
 
     emitter.emitOnce(7L, 70L, recipient, LocalDate.now(), "Faellig", true);
@@ -98,7 +103,12 @@ class DueReminderEmitterTest {
         mock(BaseTaskReminderReceiptRepository.class);
     final NotificationService notifications = mock(NotificationService.class);
     final InboxSignalService signals = mock(InboxSignalService.class);
-    final DueReminderEmitter emitter = new DueReminderEmitter(receipts, notifications, signals, mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class));
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(
+            receipts,
+            notifications,
+            signals,
+            mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class));
     final UUID recipient = UUID.randomUUID();
 
     emitter.emitOnce(7L, 70L, recipient, LocalDate.now(), "Faellig", false);
@@ -113,16 +123,20 @@ class DueReminderEmitterTest {
 
   @Test
   void foreignRecipientGetsDueInFirmXWhileReceiptStaysInTaskTenant() {
-    final BaseTaskReminderReceiptRepository receipts = mock(BaseTaskReminderReceiptRepository.class);
+    final BaseTaskReminderReceiptRepository receipts =
+        mock(BaseTaskReminderReceiptRepository.class);
     final NotificationService notifications = mock(NotificationService.class);
     final InboxSignalService signals = mock(InboxSignalService.class);
-    final de.brasi.nova.taskmanagement.participant.PersonalScope scope = mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class);
-    final DueReminderEmitter emitter = new DueReminderEmitter(receipts, notifications, signals, scope);
+    final de.brasi.nova.taskmanagement.participant.PersonalScope scope =
+        mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class);
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(receipts, notifications, signals, scope);
     final java.util.UUID ref = java.util.UUID.randomUUID();
 
     emitter.emitOnce(7L, 42L, ref, 9L, java.time.LocalDate.of(2026, 12, 5), "Titel", false);
 
-    verify(receipts).save(org.mockito.ArgumentMatchers.argThat(r -> Long.valueOf(7L).equals(r.getTenantId())));
+    verify(receipts)
+        .save(org.mockito.ArgumentMatchers.argThat(r -> Long.valueOf(7L).equals(r.getTenantId())));
     verify(scope)
         .emit(
             eq(9L),
@@ -139,11 +153,14 @@ class DueReminderEmitterTest {
 
   @Test
   void mutedForeignRecipientGetsSignalButNoDue() {
-    final BaseTaskReminderReceiptRepository receipts = mock(BaseTaskReminderReceiptRepository.class);
+    final BaseTaskReminderReceiptRepository receipts =
+        mock(BaseTaskReminderReceiptRepository.class);
     final NotificationService notifications = mock(NotificationService.class);
     final InboxSignalService signals = mock(InboxSignalService.class);
-    final de.brasi.nova.taskmanagement.participant.PersonalScope scope = mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class);
-    final DueReminderEmitter emitter = new DueReminderEmitter(receipts, notifications, signals, scope);
+    final de.brasi.nova.taskmanagement.participant.PersonalScope scope =
+        mock(de.brasi.nova.taskmanagement.participant.PersonalScope.class);
+    final DueReminderEmitter emitter =
+        new DueReminderEmitter(receipts, notifications, signals, scope);
     final java.util.UUID ref = java.util.UUID.randomUUID();
 
     emitter.emitOnce(7L, 42L, ref, 9L, java.time.LocalDate.of(2026, 12, 5), "Titel", true);

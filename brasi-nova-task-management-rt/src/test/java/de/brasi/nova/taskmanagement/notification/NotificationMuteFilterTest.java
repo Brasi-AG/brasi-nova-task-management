@@ -206,8 +206,7 @@ class NotificationMuteFilterTest {
             new ForeignRecipients(Map.of(FOREIGN_X, List.of(LOUD, NO_STATE)), Map.of()));
 
     assertThat(result.get(FOREIGN_X)).containsExactly(LOUD, NO_STATE);
-    assertThat(
-            filter.withoutMutedForeign(NotificationTypeCodes.COMMENT, ForeignRecipients.empty()))
+    assertThat(filter.withoutMutedForeign(NotificationTypeCodes.COMMENT, ForeignRecipients.empty()))
         .isEmpty();
   }
 

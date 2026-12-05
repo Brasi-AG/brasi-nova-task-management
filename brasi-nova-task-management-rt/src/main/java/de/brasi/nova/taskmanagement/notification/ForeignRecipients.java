@@ -28,8 +28,7 @@ public record ForeignRecipients(
    * Mandant aufsteigend kopiert (Ordnung wie {@code PersonalScope#bumpAndSignal}).
    */
   public ForeignRecipients {
-    recipientsByTenant =
-        ForeignRecipients.<List<UUID>>sortedCopy(recipientsByTenant, List::copyOf);
+    recipientsByTenant = ForeignRecipients.<List<UUID>>sortedCopy(recipientsByTenant, List::copyOf);
     mutedRefsByTenant = ForeignRecipients.<Set<UUID>>sortedCopy(mutedRefsByTenant, Set::copyOf);
   }
 

@@ -185,8 +185,7 @@ public class NotificationMuteFilter {
     final Map<Long, List<UUID>> result = new TreeMap<>();
     int suppressed = 0;
     for (final Map.Entry<Long, List<UUID>> entry : recipients.recipientsByTenant().entrySet()) {
-      final Set<UUID> muted =
-          recipients.mutedRefsByTenant().getOrDefault(entry.getKey(), Set.of());
+      final Set<UUID> muted = recipients.mutedRefsByTenant().getOrDefault(entry.getKey(), Set.of());
       final List<UUID> loud =
           entry.getValue().stream().filter(ref -> !muted.contains(ref)).toList();
       suppressed += entry.getValue().size() - loud.size();

@@ -715,7 +715,11 @@ public class TaskCommandService {
       foreign.run(
           () ->
               doPatch(
-                  taskExternalId, foreign.task(), foreign.taskTenantId(), actorRef, input,
+                  taskExternalId,
+                  foreign.task(),
+                  foreign.taskTenantId(),
+                  actorRef,
+                  input,
                   foreign.participation().firmTenantId()));
       return;
     }
@@ -1211,7 +1215,8 @@ public class TaskCommandService {
                       new ForeignNotice(
                           firm, ref, NotificationTypeCodes.MENTION, DESCRIPTION_MENTION_TEXT)));
       foreignNotices.stream()
-          .sorted(Comparator.comparingLong(ForeignNotice::tenantId).thenComparing(ForeignNotice::ref))
+          .sorted(
+              Comparator.comparingLong(ForeignNotice::tenantId).thenComparing(ForeignNotice::ref))
           .forEach(
               n ->
                   personalScope.emit(

@@ -66,7 +66,11 @@ class MentionRecipientServiceTest {
   void setUp() {
     service =
         new MentionRecipientService(
-            userReadRepository, membershipGuard, assigneeService, divisionMentionResolver, foreignParticipationService);
+            userReadRepository,
+            membershipGuard,
+            assigneeService,
+            divisionMentionResolver,
+            foreignParticipationService);
     // Default: Akteur, Ausgenommener und Mitglied sind WRITE-Mitglieder, das Nicht-Mitglied nicht.
     when(membershipGuard.isWriteMember(eq(TASK_ID), any(), eq(TENANT_ID))).thenReturn(true);
     when(membershipGuard.isWriteMember(TASK_ID, NON_MEMBER_REF, TENANT_ID)).thenReturn(false);
@@ -253,8 +257,10 @@ class MentionRecipientServiceTest {
   }
 
   /** Fremde Beteiligung (Intake #153, Thema 5 Teil 2): standardmaessig keine. */
-  private final de.brasi.nova.taskmanagement.participant.ForeignParticipationService foreignParticipationService =
-      org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.participant.ForeignParticipationService.class);
+  private final de.brasi.nova.taskmanagement.participant.ForeignParticipationService
+      foreignParticipationService =
+          org.mockito.Mockito.mock(
+              de.brasi.nova.taskmanagement.participant.ForeignParticipationService.class);
 
   // ---- Intake #153, Thema 5 Teil 2: MENTION an fremde Schreibmitglieder ----
 
@@ -280,7 +286,13 @@ class MentionRecipientServiceTest {
 
     final MentionRecipients result =
         serviceWithForeign()
-            .collect(42L, 7L, java.util.UUID.randomUUID(), null, java.util.List.of(foreignRef), java.util.List.of());
+            .collect(
+                42L,
+                7L,
+                java.util.UUID.randomUUID(),
+                null,
+                java.util.List.of(foreignRef),
+                java.util.List.of());
 
     assertThat(result.foreignTargets()).isEqualTo(java.util.Map.of(foreignRef, 9L));
     assertThat(result.notifyTargets()).isEmpty();
@@ -295,7 +307,10 @@ class MentionRecipientServiceTest {
     when(foreignParticipationService.check(42L, 7L, endedRef))
         .thenReturn(
             new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
-                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ENDED, 9L, null, false));
+                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ENDED,
+                9L,
+                null,
+                false));
     when(foreignParticipationService.check(42L, 7L, exitedRef))
         .thenReturn(
             new de.brasi.nova.taskmanagement.participant.ForeignParticipation(

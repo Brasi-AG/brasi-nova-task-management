@@ -556,8 +556,7 @@ public class AssigneeService {
           personalScope.inTenantOf(
               firm,
               () ->
-                  userStateService.reactivateAsAssignee(
-                      taskId, assigneeRef, firm, foreignStates));
+                  userStateService.reactivateAsAssignee(taskId, assigneeRef, firm, foreignStates));
           foreignEmits.add(
               new ForeignEmit(
                   firm,
@@ -614,7 +613,8 @@ public class AssigneeService {
           if (step.firm() == tenantId) {
             unsubscribeState(statesByRef.get(new Recipient(tenantId, removedRef)));
           } else {
-            unsubscribeStateIn(step.firm(), statesByRef.get(new Recipient(step.firm(), removedRef)));
+            unsubscribeStateIn(
+                step.firm(), statesByRef.get(new Recipient(step.firm(), removedRef)));
           }
           log.info(
               "AssigneeService.updateAssignees: Assignee {} aus Aufgabe {} (id={}) abgewaehlt"
@@ -920,11 +920,11 @@ public class AssigneeService {
    * <p>Wirkung wie bei einer mandantengleichen Person: jede nicht ausgetretene fremde Zeile
    * verliert die Zuweisung ({@code ASSIGNEE_FLAG=false}) und tritt mit {@code
    * EXIT_KIND=UNSUBSCRIBED} aus ({@link #saveUnsubscribedParticipant}), dazu ein Verlaufseintrag
-   * mit dem Namen aus dem Benutzerstamm der Firma. Teil 2: je Firma X mit laufender Beziehung
-   * wird der State der Person in X abgemeldet, REMOVED in X erzeugt und die Person in X gebumpt
-   * und signalisiert; bei beendeter Beziehung nichts davon. Die Leser der Aufgabe (eigene und
-   * fremde) werden in einem Aufruf gebumpt. Sind alle Zeilen
-   * schon ausgetreten: idempotent ohne Aenderung. Alle Reads stehen vor der ersten Schreibung.
+   * mit dem Namen aus dem Benutzerstamm der Firma. Teil 2: je Firma X mit laufender Beziehung wird
+   * der State der Person in X abgemeldet, REMOVED in X erzeugt und die Person in X gebumpt und
+   * signalisiert; bei beendeter Beziehung nichts davon. Die Leser der Aufgabe (eigene und fremde)
+   * werden in einem Aufruf gebumpt. Sind alle Zeilen schon ausgetreten: idempotent ohne Aenderung.
+   * Alle Reads stehen vor der ersten Schreibung.
    *
    * @param task die Aufgabe (Eigentuemerseite, schon geprueft)
    * @param taskExternalId externe UUID der Aufgabe
@@ -1137,8 +1137,8 @@ public class AssigneeService {
   }
 
   /**
-   * Liest den State einer Person in ihrem Mandanten (Intake #153, Thema 5 Teil 2): im Mandanten
-   * der Aufgabe direkt, in einer fremden Firma X unter {@link PersonalScope#inTenantOf}.
+   * Liest den State einer Person in ihrem Mandanten (Intake #153, Thema 5 Teil 2): im Mandanten der
+   * Aufgabe direkt, in einer fremden Firma X unter {@link PersonalScope#inTenantOf}.
    *
    * @param taskId interne Aufgaben-ID
    * @param ref UUID der Person
@@ -1172,8 +1172,8 @@ public class AssigneeService {
   /**
    * Laeuft die Beziehung zwischen Aufgaben-Mandant und Firma jetzt (Intake #153, Thema 5 Teil 2)?
    * Einzige Quelle ist {@link ForeignParticipantPolicy#currentReason} (Stand jetzt, nicht zum
-   * Zeitpunkt der Aufnahme). Beendet oder nie bestanden: keine persoenliche Schreibung in X,
-   * keine Benachrichtigung, kein Bump (fail-closed).
+   * Zeitpunkt der Aufnahme). Beendet oder nie bestanden: keine persoenliche Schreibung in X, keine
+   * Benachrichtigung, kein Bump (fail-closed).
    *
    * @param tenantId Mandant D der Aufgabe
    * @param firmTenantId Firma X der Person
@@ -1194,9 +1194,9 @@ public class AssigneeService {
   private record ForeignEmit(long tenantId, UUID ref, String typeCode, String text) {}
 
   /**
-   * Erzeugt die gesammelten fremden Benachrichtigungen in der Firma des Empfaengers, sortiert
-   * nach (Mandant, Person): eine feste Mandantenfolge nach den eigenen Benachrichtigungen haelt
-   * die Sequenz-Vergabe frei von Zyklen D/X (Bauplan A4).
+   * Erzeugt die gesammelten fremden Benachrichtigungen in der Firma des Empfaengers, sortiert nach
+   * (Mandant, Person): eine feste Mandantenfolge nach den eigenen Benachrichtigungen haelt die
+   * Sequenz-Vergabe frei von Zyklen D/X (Bauplan A4).
    *
    * @param emits gesammelte Benachrichtigungen
    * @param taskId interne Aufgaben-ID

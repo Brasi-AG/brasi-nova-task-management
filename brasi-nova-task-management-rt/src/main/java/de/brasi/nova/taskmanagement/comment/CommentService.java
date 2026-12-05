@@ -248,9 +248,9 @@ public class CommentService {
    *
    * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
    * Aufgabe ({@code tenantId} = D). Erwaehnte Nicht-Mitglieder werden verworfen ({@code
-   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch). Teil 2: Bump und Signal
-   * des fremden Akteurs laufen in seiner Firma X; fremde Leser werden in ihrer Firma X gebumpt,
-   * fremde Assignees, Elternautoren und Erwaehnte in ihrer Firma X benachrichtigt.
+   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch). Teil 2: Bump und Signal des
+   * fremden Akteurs laufen in seiner Firma X; fremde Leser werden in ihrer Firma X gebumpt, fremde
+   * Assignees, Elternautoren und Erwaehnte in ihrer Firma X benachrichtigt.
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param task geladene, sichtbare Aufgabe

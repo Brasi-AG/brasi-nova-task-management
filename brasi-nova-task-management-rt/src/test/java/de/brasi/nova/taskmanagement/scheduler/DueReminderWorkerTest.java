@@ -228,17 +228,23 @@ class DueReminderWorkerTest {
   // ---- Intake #153, Thema 5 Teil 2: Verdrahtung fremder Empfaenger (B4b) ----
 
   /** Fremde Empfaenger: standardmaessig keine (leere Lesungen, kein Mute). */
-  private final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader foreignRecipientReader =
-      emptyForeignRecipientReader();
+  private final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader
+      foreignRecipientReader = emptyForeignRecipientReader();
 
-  private static de.brasi.nova.taskmanagement.notification.ForeignRecipientReader emptyForeignRecipientReader() {
+  private static de.brasi.nova.taskmanagement.notification.ForeignRecipientReader
+      emptyForeignRecipientReader() {
     final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader reader =
-        org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.notification.ForeignRecipientReader.class);
+        org.mockito.Mockito.mock(
+            de.brasi.nova.taskmanagement.notification.ForeignRecipientReader.class);
     org.mockito.Mockito.lenient()
-        .when(reader.memberRecipients(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .when(
+            reader.memberRecipients(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
         .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
     org.mockito.Mockito.lenient()
-        .when(reader.assigneeRecipients(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .when(
+            reader.assigneeRecipients(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
         .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
     return reader;
   }
