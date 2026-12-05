@@ -3084,6 +3084,11 @@ class TaskCommandServiceTest {
     when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
         .thenReturn(List.of(hiddenAssignedUuid.toString(), hiddenOtherFirmUuid.toString()));
     when(tagRepository.findAnyByIdAcrossOwners(4291L)).thenReturn(Optional.of(hiddenAssigned));
+    // Seit Thema 6 wird auch die fremd gesetzte Zuordnung auf Sichtbarkeit geprueft (sichtbar
+    // unberuehrbar = No-op, verborgen = 400); ohne Tag gaelte sie als global und damit sichtbar.
+    when(tagRepository.findAnyByIdAcrossOwners(4293L)).thenReturn(Optional.of(hiddenOtherFirm));
+    when(tagVisibilityPolicy.isAssignmentVisible(88L, OTHER_FIRM, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
     when(tagVisibilityPolicy.isAssignmentVisible(88L, TENANT_ID, TENANT_ID, TENANT_ID))
         .thenReturn(false);
     when(tagVisibilityPolicy.isSelectable(88L, TENANT_ID)).thenReturn(false);
