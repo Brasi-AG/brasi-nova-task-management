@@ -311,7 +311,7 @@ class DictionaryAndKeysetQueryIT {
     final UUID externalId = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff");
 
     final List<Task> page = taskKeysetQueryRepository.findActivePage(
-        USER_REF, openStatusId, asOf, lastActivityAt, externalId, 10);
+        USER_REF, List.of(-1L), openStatusId, asOf, lastActivityAt, externalId, 10);
 
     assertThat(page)
         .as("Inbox-Query muss den geseedeten TASK finden (TASK_STATUS_ID=101, USER_REF gesetzt)")
@@ -331,7 +331,7 @@ class DictionaryAndKeysetQueryIT {
     final UUID externalId = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff");
 
     final List<Task> page = taskKeysetQueryRepository.findActivePage(
-        otherUser, openStatusId, asOf, lastActivityAt, externalId, 10);
+        otherUser, List.of(-1L), openStatusId, asOf, lastActivityAt, externalId, 10);
 
     assertThat(page)
         .as("Inbox-Query darf fuer anderen Benutzer keine Tasks des geseedeten Users liefern")
@@ -347,7 +347,7 @@ class DictionaryAndKeysetQueryIT {
 
     final List<Task> page =
         taskKeysetQueryRepository.findArchiveLeftPage(
-            USER_REF, farFuture(), farFuture(), maxExternalId(), 50);
+            USER_REF, List.of(-1L), List.of(-1L), farFuture(), farFuture(), maxExternalId(), 50);
 
     assertThat(page)
         .as("Left-Query muss den Task finden, den der User via TASK_PARTICIPANT.EXIT_KIND"
@@ -362,7 +362,7 @@ class DictionaryAndKeysetQueryIT {
 
     final List<Task> page =
         taskKeysetQueryRepository.findArchiveLeftPage(
-            USER_REF, farFuture(), farFuture(), maxExternalId(), 50);
+            USER_REF, List.of(-1L), List.of(-1L), farFuture(), farFuture(), maxExternalId(), 50);
 
     assertThat(page)
         .as("Left-Query muss den Task finden, von dem der User sich via UNSUBSCRIBED_AT abgemeldet hat")
@@ -377,7 +377,7 @@ class DictionaryAndKeysetQueryIT {
 
     final List<Task> page =
         taskKeysetQueryRepository.findArchiveLeftPage(
-            otherUser, farFuture(), farFuture(), maxExternalId(), 50);
+            otherUser, List.of(-1L), List.of(-1L), farFuture(), farFuture(), maxExternalId(), 50);
 
     assertThat(page)
         .as("Left-Query darf fuer einen fremden Benutzer weder den EXIT_KIND- noch den"

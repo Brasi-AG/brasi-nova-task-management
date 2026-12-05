@@ -84,6 +84,7 @@ class InboxSnapshotServiceTest {
   private AuditTimeConverter auditTimeConverter;
   private InboxGenerationService inboxGenerationService;
   private TagVisibilityPolicy tagVisibilityPolicy;
+  private ForeignInboxScope foreignInboxScope;
   private InboxSnapshotService service;
 
   @BeforeEach
@@ -103,6 +104,10 @@ class InboxSnapshotServiceTest {
     inboxGenerationService = mock(InboxGenerationService.class);
     tagVisibilityPolicy = mock(TagVisibilityPolicy.class);
     when(tagVisibilityPolicy.scoped()).thenReturn(tagVisibilityPolicy);
+    foreignInboxScope = mock(ForeignInboxScope.class);
+    when(foreignInboxScope.resolve(any()))
+        .thenReturn(
+            new ForeignInboxScope.ForeignOwners(ForeignInboxScope.NONE, ForeignInboxScope.NONE));
 
     service =
         new InboxSnapshotService(
@@ -118,7 +123,8 @@ class InboxSnapshotServiceTest {
             resolver,
             auditTimeConverter,
             inboxGenerationService,
-            tagVisibilityPolicy);
+            tagVisibilityPolicy,
+            foreignInboxScope);
 
     when(resolver.resolveTaskStatusOpen()).thenReturn(OPEN_ID);
     when(resolver.resolveTaskStatusDone()).thenReturn(DONE_ID);
@@ -145,7 +151,7 @@ class InboxSnapshotServiceTest {
   void snapshot_asOf_user_scoped_kein_sequence() {
     final List<Task> pageTasks = buildTasks(2);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF),
+            eq(USER_REF), any(),
             eq(OPEN_ID),
             any(LocalDateTime.class),
             any(LocalDateTime.class),
@@ -154,11 +160,11 @@ class InboxSnapshotServiceTest {
         .thenReturn(pageTasks);
     when(userReadRepository.findActiveParticipantsForTasks(any()))
         .thenReturn(List.of(buildUser("kim@brasi.de", "Kim Test")));
-    when(taskQueryRepository.countArchiveAll(eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any()))
+    when(taskQueryRepository.countArchiveAll(eq(USER_REF), any(), any(), eq(DONE_ID), eq(CANCELLED_ID), any()))
         .thenReturn(5L);
-    when(taskQueryRepository.countArchiveDone(eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any()))
+    when(taskQueryRepository.countArchiveDone(eq(USER_REF), any(), eq(DONE_ID), eq(CANCELLED_ID), any()))
         .thenReturn(3L);
-    when(taskQueryRepository.countArchiveLeft(eq(USER_REF), any())).thenReturn(2L);
+    when(taskQueryRepository.countArchiveLeft(eq(USER_REF), any(), any(), any())).thenReturn(2L);
 
     final InboxSnapshotModel snapshot = service.loadSnapshot(USER_REF, TENANT_ID, true);
 
@@ -169,7 +175,7 @@ class InboxSnapshotServiceTest {
 
     verify(taskQueryRepository)
         .findActivePage(
-            eq(USER_REF),
+            eq(USER_REF), any(),
             eq(OPEN_ID),
             any(LocalDateTime.class),
             any(LocalDateTime.class),
@@ -185,7 +191,7 @@ class InboxSnapshotServiceTest {
 
     final Instant asOfInstant = snapshot.asOf();
     final LocalDateTime asOfLdt = LocalDateTime.ofInstant(asOfInstant, auditTimeConverter.zone());
-    verify(taskQueryRepository).countArchiveAll(USER_REF, DONE_ID, CANCELLED_ID, asOfLdt);
+    verify(taskQueryRepository).countArchiveAll(USER_REF, List.of(-1L), List.of(-1L), DONE_ID, CANCELLED_ID, asOfLdt);
 
     // Slice 5: InboxSnapshotModel ist jetzt eine Klasse (nicht mehr Record) -> Felder statt
     // Record-Components pruefen. Invariante: kein Sequence-/Delta-Feld im Wire-Vertrag.
@@ -202,11 +208,11 @@ class InboxSnapshotServiceTest {
   @DisplayName("snapshot_leere_aktive_seite_participantSummaries_leer_ohne_IN_leer")
   void snapshot_leere_aktive_seite_participantSummaries_leer_ohne_in_leer() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(List.of());
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
 
     final InboxSnapshotModel snapshot = service.loadSnapshot(USER_REF, TENANT_ID, true);
 
@@ -221,11 +227,11 @@ class InboxSnapshotServiceTest {
   @DisplayName("snapshot_ohne_notification_read_liefert_leere_notifications")
   void snapshot_ohne_notification_read_liefert_leere_notifications() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(buildTasks(1));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
     when(userReadRepository.findActiveParticipantsForTasks(any())).thenReturn(List.of());
 
     final InboxSnapshotModel snapshot = service.loadSnapshot(USER_REF, TENANT_ID, false);
@@ -242,11 +248,11 @@ class InboxSnapshotServiceTest {
   @DisplayName("snapshot_mit_notification_read_liefert_notifications_durchgereicht")
   void snapshot_mit_notification_read_liefert_notifications() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(buildTasks(1));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
     when(userReadRepository.findActiveParticipantsForTasks(any())).thenReturn(List.of());
     // Distinktive Seite (all, cursor=null) -> beweist Pass-Through ohne NotificationModel zu bauen.
     final NotificationPage distinct = new NotificationPage(List.of(), "cursor-xyz", true);
@@ -267,7 +273,7 @@ class InboxSnapshotServiceTest {
   void loadActivePage_first_page_hasMore_true_und_nextCursor_gesetzt() {
     final int limit = 2;
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(limit + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(limit + 1)))
         .thenReturn(buildTasks(3));
 
     final CursorCollectionModel<TaskSummaryModel> page =
@@ -295,7 +301,7 @@ class InboxSnapshotServiceTest {
             List.of(asOf.toString(), lastActivity.toString(), lastExternal.toString(), "0"));
 
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
         .thenReturn(buildTasks(1));
 
     final CursorCollectionModel<TaskSummaryModel> page =
@@ -306,7 +312,7 @@ class InboxSnapshotServiceTest {
     assertThat(page.getNextCursor()).isNull();
     assertThat(page.getAsOf()).isEqualTo(auditTimeConverter.toInstant(asOf));
     verify(taskQueryRepository)
-        .findActivePage(USER_REF, OPEN_ID, asOf, lastActivity, lastExternal, limit + 1);
+        .findActivePage(USER_REF, List.of(-1L), OPEN_ID, asOf, lastActivity, lastExternal, limit + 1);
   }
 
   @Test
@@ -348,7 +354,7 @@ class InboxSnapshotServiceTest {
             List.of(asOf.toString(), lastActivity.toString(), lastExternal.toString(), "5"));
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(7L);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
         .thenReturn(buildTasks(1));
 
     assertThatThrownBy(() -> service.loadActivePage(USER_REF, cursor, limit))
@@ -367,7 +373,7 @@ class InboxSnapshotServiceTest {
             List.of(asOf.toString(), lastActivity.toString(), lastExternal.toString(), "5"));
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(5L);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
         .thenReturn(buildTasks(3));
 
     final CursorCollectionModel<TaskSummaryModel> page =
@@ -391,7 +397,7 @@ class InboxSnapshotServiceTest {
             List.of(asOf.toString(), lastActivity.toString(), lastExternal.toString(), "2"));
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(3L);
     when(taskQueryRepository.findArchiveAllPage(
-            eq(USER_REF),
+            eq(USER_REF), any(), any(),
             eq(DONE_ID),
             eq(CANCELLED_ID),
             eq(asOf),
@@ -413,7 +419,7 @@ class InboxSnapshotServiceTest {
     // Versuch 1: g1=0, g2=1 (Bump waehrend Assembly) -> Retry; Versuch 2: g1=1, g2=1 -> stabil.
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(0L, 1L, 1L, 1L);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(limit + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(limit + 1)))
         .thenReturn(buildTasks(3));
 
     final CursorCollectionModel<TaskSummaryModel> page =
@@ -424,7 +430,7 @@ class InboxSnapshotServiceTest {
     assertThat(KeysetCursor.decode(page.getNextCursor(), 4).get(3)).isEqualTo("1");
     // Zwei Versuche -> Seite zweimal abgefragt.
     verify(taskQueryRepository, times(2))
-        .findActivePage(eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(limit + 1));
+        .findActivePage(eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(limit + 1));
   }
 
   @Test
@@ -433,13 +439,13 @@ class InboxSnapshotServiceTest {
     // Jeder After-Read weicht ab -> 3 Versuche scheitern -> 410.
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(0L, 1L, 2L, 3L, 4L, 5L);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), anyInt()))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), anyInt()))
         .thenReturn(buildTasks(1));
 
     assertThatThrownBy(() -> service.loadActivePage(USER_REF, null, 10))
         .isInstanceOf(SnapshotExpiredException.class);
     verify(taskQueryRepository, times(3))
-        .findActivePage(eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), anyInt());
+        .findActivePage(eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), anyInt());
   }
 
   @Test
@@ -448,7 +454,7 @@ class InboxSnapshotServiceTest {
     final int limit = 2;
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(0L, 4L, 4L, 4L);
     when(taskQueryRepository.findArchiveAllPage(
-            eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(limit + 1)))
+            eq(USER_REF), any(), any(), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(limit + 1)))
         .thenReturn(buildTasks(3));
 
     final CursorCollectionModel<TaskSummaryModel> page =
@@ -463,7 +469,7 @@ class InboxSnapshotServiceTest {
   void loadArchivePage_first_page_exhaustion_wirft_410() {
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(0L, 1L, 2L, 3L, 4L, 5L);
     when(taskQueryRepository.findArchiveAllPage(
-            eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), anyInt()))
+            eq(USER_REF), any(), any(), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), anyInt()))
         .thenReturn(buildTasks(1));
 
     assertThatThrownBy(() -> service.loadArchivePage(USER_REF, "all", null, 10))
@@ -479,11 +485,11 @@ class InboxSnapshotServiceTest {
     // > DEFAULT_LIMIT -> hasMore=true, damit der auf der stabilen Generation gestempelte nextCursor
     // tatsaechlich geprueft werden kann (Codex-Auflage 2).
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(buildTasks(DEFAULT_LIMIT + 1));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(1L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(1L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(1L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(1L);
     when(userReadRepository.findActiveParticipantsForTasks(any())).thenReturn(List.of());
 
     final InboxSnapshotModel snapshot = service.loadSnapshot(USER_REF, TENANT_ID, true);
@@ -496,7 +502,7 @@ class InboxSnapshotServiceTest {
     // Zwei Versuche -> aktive Seite zweimal abgefragt.
     verify(taskQueryRepository, times(2))
         .findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1));
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1));
   }
 
   @Test
@@ -504,11 +510,11 @@ class InboxSnapshotServiceTest {
   void loadSnapshot_exhaustion_wirft_410() {
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(0L, 1L, 2L, 3L, 4L, 5L);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(buildTasks(1));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
 
     assertThatThrownBy(() -> service.loadSnapshot(USER_REF, TENANT_ID, true))
         .isInstanceOf(SnapshotExpiredException.class);
@@ -520,11 +526,11 @@ class InboxSnapshotServiceTest {
     // Stabile requester-Generation -> genau 2 Generation-Reads (g1, g2); participantSummaries
     // (LIVE, nach dem Bracket) loesen KEINE weiteren Generation-Reads aus und kein 410.
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(buildTasks(1));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
     when(userReadRepository.findActiveParticipantsForTasks(any()))
         .thenReturn(List.of(buildUser("a@brasi.de", "A"), buildUser("b@brasi.de", "B")));
 
@@ -540,22 +546,22 @@ class InboxSnapshotServiceTest {
   @DisplayName("loadActivePage_limit_untergrenze_auf_1_geclampt")
   void loadActivePage_limit_untergrenze_auf_1_geclampt() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(2)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(2)))
         .thenReturn(List.of());
     service.loadActivePage(USER_REF, null, 0);
     verify(taskQueryRepository)
-        .findActivePage(eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(2));
+        .findActivePage(eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(2));
   }
 
   @Test
   @DisplayName("loadActivePage_limit_obergrenze_auf_100_geclampt")
   void loadActivePage_limit_obergrenze_auf_100_geclampt() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(101)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(101)))
         .thenReturn(List.of());
     service.loadActivePage(USER_REF, null, 999);
     verify(taskQueryRepository)
-        .findActivePage(eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(101));
+        .findActivePage(eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(101));
   }
 
   // ---- Archiv-Filter-Routing -----------------------------------------------------------------
@@ -564,40 +570,40 @@ class InboxSnapshotServiceTest {
   @DisplayName("loadArchivePage_filter_done_nutzt_done_query")
   void loadArchivePage_filter_done_nutzt_done_query() {
     when(taskQueryRepository.findArchiveDonePage(
-            eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
     final CursorCollectionModel<TaskSummaryModel> page =
         service.loadArchivePage(USER_REF, "done", null, 10);
     assertThat(items(page)).hasSize(1);
     verify(taskQueryRepository)
         .findArchiveDonePage(
-            eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11));
+            eq(USER_REF), any(), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11));
   }
 
   @Test
   @DisplayName("loadArchivePage_filter_left_nutzt_left_query")
   void loadArchivePage_filter_left_nutzt_left_query() {
-    when(taskQueryRepository.findArchiveLeftPage(eq(USER_REF), any(), any(), eq(MAX_UUID), eq(11)))
+    when(taskQueryRepository.findArchiveLeftPage(eq(USER_REF), any(), any(), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
     final CursorCollectionModel<TaskSummaryModel> page =
         service.loadArchivePage(USER_REF, "left", null, 10);
     assertThat(items(page)).hasSize(1);
     verify(taskQueryRepository)
-        .findArchiveLeftPage(eq(USER_REF), any(), any(), eq(MAX_UUID), eq(11));
+        .findArchiveLeftPage(eq(USER_REF), any(), any(), any(), any(), eq(MAX_UUID), eq(11));
   }
 
   @Test
   @DisplayName("loadArchivePage_filter_null_default_all_nutzt_all_query")
   void loadArchivePage_filter_null_default_all_nutzt_all_query() {
     when(taskQueryRepository.findArchiveAllPage(
-            eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), any(), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
     final CursorCollectionModel<TaskSummaryModel> page =
         service.loadArchivePage(USER_REF, null, null, 10);
     assertThat(items(page)).hasSize(1);
     verify(taskQueryRepository)
         .findArchiveAllPage(
-            eq(USER_REF), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11));
+            eq(USER_REF), any(), any(), eq(DONE_ID), eq(CANCELLED_ID), any(), any(), eq(MAX_UUID), eq(11));
   }
 
   @Test
@@ -637,7 +643,7 @@ class InboxSnapshotServiceTest {
   @DisplayName("searchArchivePage_filter_all_bindet_beide_zweige_und_escaped_muster")
   void searchArchivePage_filter_all_bindet_beide_zweige_und_escaped_muster() {
     when(taskQueryRepository.findArchiveSearchPage(
-            eq(USER_REF),
+            eq(USER_REF), any(), any(),
             eq(DONE_ID),
             eq(CANCELLED_ID),
             eq(1),
@@ -660,7 +666,7 @@ class InboxSnapshotServiceTest {
     service.searchArchivePage(USER_REF, "abc", "done", null, 10);
     verify(taskQueryRepository)
         .findArchiveSearchPage(
-            eq(USER_REF),
+            eq(USER_REF), any(), any(),
             eq(DONE_ID),
             eq(CANCELLED_ID),
             eq(1),
@@ -674,7 +680,7 @@ class InboxSnapshotServiceTest {
     service.searchArchivePage(USER_REF, "abc", "left", null, 10);
     verify(taskQueryRepository)
         .findArchiveSearchPage(
-            eq(USER_REF),
+            eq(USER_REF), any(), any(),
             eq(DONE_ID),
             eq(CANCELLED_ID),
             eq(0),
@@ -733,7 +739,7 @@ class InboxSnapshotServiceTest {
         ArgumentCaptor.forClass((Class<Collection<Long>>) (Class<?>) Collection.class);
     verify(taskQueryRepository)
         .findArchiveSearchPage(
-            eq(USER_REF),
+            eq(USER_REF), any(), any(),
             eq(DONE_ID),
             eq(CANCELLED_ID),
             anyInt(),
@@ -762,7 +768,7 @@ class InboxSnapshotServiceTest {
                 "2",
                 ArchiveSearchTerm.of("abc").cursorScope("all")));
     when(taskQueryRepository.findArchiveSearchPage(
-            eq(USER_REF),
+            eq(USER_REF), any(), any(),
             eq(DONE_ID),
             eq(CANCELLED_ID),
             eq(1),
@@ -817,11 +823,11 @@ class InboxSnapshotServiceTest {
   @DisplayName("loadSnapshot_setzt_currentUserId_auf_anfrager")
   void loadSnapshot_setzt_currentUserId() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(buildTasks(1));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
     when(userReadRepository.findActiveParticipantsForTasks(any())).thenReturn(List.of());
 
     final InboxSnapshotModel snapshot = service.loadSnapshot(USER_REF, TENANT_ID, true);
@@ -839,7 +845,7 @@ class InboxSnapshotServiceTest {
     final UUID tag = UUID.randomUUID();
 
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
     when(participantQueryRepository.findActiveByTaskIds(any()))
         .thenReturn(
@@ -878,7 +884,7 @@ class InboxSnapshotServiceTest {
     final UUID hiddenGroup = UUID.fromString("00000000-0000-0000-0000-000000000004");
 
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
     when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(any()))
         .thenReturn(
@@ -913,16 +919,16 @@ class InboxSnapshotServiceTest {
   @DisplayName("i194: Task.attachmentCount 7 -> attachmentCount 7 in Liste, Archiv und Snapshot")
   void i194_mappers_pass_attachment_count() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(tasksWithAttachmentCount(7));
-    when(taskQueryRepository.findArchiveLeftPage(eq(USER_REF), any(), any(), eq(MAX_UUID), eq(11)))
+    when(taskQueryRepository.findArchiveLeftPage(eq(USER_REF), any(), any(), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(tasksWithAttachmentCount(7));
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
         .thenReturn(tasksWithAttachmentCount(7));
-    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any())).thenReturn(0L);
-    when(taskQueryRepository.countArchiveLeft(any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
     when(userReadRepository.findActiveParticipantsForTasks(any())).thenReturn(List.of());
 
     final TaskSummaryModel active = items(service.loadActivePage(USER_REF, null, 10)).get(0);
@@ -940,7 +946,7 @@ class InboxSnapshotServiceTest {
   @DisplayName("isDone=true fuer Status DONE UND CANCELLED, false fuer OPEN")
   void isDone_fuer_done_und_cancelled() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
 
     when(resolver.resolveTaskStatusCode(any())).thenReturn("DONE");
@@ -958,7 +964,7 @@ class InboxSnapshotServiceTest {
   void exit_handover_in_summary() {
     final long taskId = 1000L;
     final LocalDateTime before = LocalDateTime.of(2020, 1, 1, 0, 0);
-    when(taskQueryRepository.findArchiveLeftPage(eq(USER_REF), any(), any(), eq(MAX_UUID), eq(11)))
+    when(taskQueryRepository.findArchiveLeftPage(eq(USER_REF), any(), any(), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
     final TaskParticipant exited =
         participant(
@@ -986,7 +992,7 @@ class InboxSnapshotServiceTest {
   @DisplayName("N+1-Sentinel: je Batch-Repo GENAU 1 Aufruf pro Versuch (nicht-leere Seite)")
   void nplus1_sentinel_genau_ein_aufruf_pro_versuch() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(3));
 
     service.loadActivePage(USER_REF, null, 10);
@@ -1002,7 +1008,7 @@ class InboxSnapshotServiceTest {
   @DisplayName("N+1-Sentinel: leere Seite -> 0 Batch-Aufrufe (kein IN())")
   void nplus1_sentinel_leere_seite_null_aufrufe() {
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(List.of());
 
     service.loadActivePage(USER_REF, null, 10);
@@ -1019,7 +1025,7 @@ class InboxSnapshotServiceTest {
     // Versuch 1 instabil (0->1), Versuch 2 stabil (1->1): Enrichment laeuft je Versuch einmal.
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(0L, 1L, 1L, 1L);
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
         .thenReturn(buildTasks(1));
 
     service.loadActivePage(USER_REF, null, 10);
@@ -1044,7 +1050,7 @@ class InboxSnapshotServiceTest {
             List.of(asOf.toString(), lastActivity.toString(), lastExternal.toString(), "5"));
     when(inboxGenerationService.currentGeneration(USER_REF)).thenReturn(7L); // Mismatch -> 410
     when(taskQueryRepository.findActivePage(
-            eq(USER_REF), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
+            eq(USER_REF), any(), eq(OPEN_ID), eq(asOf), eq(lastActivity), eq(lastExternal), eq(limit + 1)))
         .thenReturn(buildTasks(1));
 
     assertThatThrownBy(() -> service.loadActivePage(USER_REF, cursor, limit))

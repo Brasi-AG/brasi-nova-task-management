@@ -257,7 +257,7 @@ class TaskKeysetSnapshotIT {
   void findActivePage_liefert_task_bei_unsubscribed_at_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findActivePage(USER_A_REF, STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findActivePage(USER_A_REF, List.of(-1L), STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T1 muss erscheinen: ANGELEGT_AM=%s < asOf=%s, UNSUBSCRIBED_AT=%s > asOf",
@@ -279,7 +279,7 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_nicht_bei_unsubscribed_at_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T2 darf NICHT erscheinen: UNSUBSCRIBED_AT=%s > asOf=%s", T_AFTER, T0)
@@ -300,7 +300,7 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_nicht_bei_exit_at_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T3 darf NICHT erscheinen: EXIT_AT=%s > asOf=%s", T_AFTER, T0)
@@ -321,7 +321,7 @@ class TaskKeysetSnapshotIT {
   void findActivePage_enthaelt_task_nicht_bei_angelegt_am_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findActivePage(USER_A_REF, STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findActivePage(USER_A_REF, List.of(-1L), STATUS_OPEN, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T4 darf NICHT erscheinen: ANGELEGT_AM=%s > asOf=%s (Beitritt nach Wasserzeichen)",
@@ -344,7 +344,7 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_mit_null_exit_at_und_angelegt_vor_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T5 muss erscheinen: EXIT_KIND=HANDOVER, EXIT_AT=null, ANGELEGT_AM=%s < asOf=%s",
@@ -367,7 +367,7 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_enthaelt_task_nicht_bei_participant_angelegt_nach_asof(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
+        repo.findArchiveLeftPage(USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 10);
 
     assertThat(page)
         .as("T6 darf NICHT erscheinen: EXIT_KIND=HANDOVER, EXIT_AT=null, ANGELEGT_AM=%s > asOf=%s",
@@ -390,7 +390,7 @@ class TaskKeysetSnapshotIT {
   void findArchiveLeftPage_schliesst_nach_asof_beigetretenen_unsubscribed_aus(
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
-        repo.findArchiveLeftPage(USER_A_REF, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+        repo.findArchiveLeftPage(USER_A_REF, List.of(-1L), List.of(-1L), T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
 
     assertThat(page)
         .as("T7 darf NICHT erscheinen: ANGELEGT_AM=%s > asOf=%s trotz UNSUBSCRIBED_AT=%s <= asOf",
@@ -411,7 +411,7 @@ class TaskKeysetSnapshotIT {
       "countArchiveLeft_zaehlt_nach_asof_beigetretenen_unsubscribed_nicht: erwartet genau 1 (nur T5)")
   void countArchiveLeft_zaehlt_nach_asof_beigetretenen_unsubscribed_nicht(
       @Autowired TaskKeysetQueryRepository repo) {
-    final long count = repo.countArchiveLeft(USER_A_REF, T0);
+    final long count = repo.countArchiveLeft(USER_A_REF, List.of(-1L), List.of(-1L), T0);
 
     assertThat(count)
         .as("archive-left zum Wasserzeichen T0 = {T5}; T7 (ANGELEGT_AM>asOf) darf nicht zaehlen")
@@ -432,8 +432,8 @@ class TaskKeysetSnapshotIT {
       @Autowired TaskKeysetQueryRepository repo) {
     final List<Task> page =
         repo.findArchiveAllPage(
-            USER_A_REF, STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
-    final long count = repo.countArchiveAll(USER_A_REF, STATUS_DONE, STATUS_CANCELLED, T0);
+            USER_A_REF, List.of(-1L), List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0, CURSOR_LAST_ACTIVITY, CURSOR_EXT_ID, 50);
+    final long count = repo.countArchiveAll(USER_A_REF, List.of(-1L), List.of(-1L), STATUS_DONE, STATUS_CANCELLED, T0);
 
     assertThat(page)
         .as("T7 darf NICHT in archive-all erscheinen (s2-Zweig, ANGELEGT_AM>asOf)")
