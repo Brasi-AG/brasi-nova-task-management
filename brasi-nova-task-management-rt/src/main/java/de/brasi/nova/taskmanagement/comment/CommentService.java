@@ -15,9 +15,13 @@ import de.brasi.nova.taskmanagement.entity.TaskUserState;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationSeverityCodes;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.repository.BaseTaskCommentRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
@@ -31,11 +35,16 @@ import io.keel.framework.api.security.user.UserAccessor;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,6 +89,9 @@ public class CommentService {
   private final AttachmentModelMapper attachmentModelMapper;
   private final AttachmentProperties attachmentProperties;
   private final MentionRecipientService mentionRecipientService;
+  private final PersonalScope personalScope;
+  private final ForeignRecipientReader foreignRecipientReader;
+  private final ForeignParticipationService foreignParticipationService;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public CommentService(
@@ -97,7 +109,10 @@ public class CommentService {
       final AttachmentWriter attachmentWriter,
       final AttachmentModelMapper attachmentModelMapper,
       final AttachmentProperties attachmentProperties,
-      final MentionRecipientService mentionRecipientService) {
+      final MentionRecipientService mentionRecipientService,
+      final PersonalScope personalScope,
+      final ForeignRecipientReader foreignRecipientReader,
+      final ForeignParticipationService foreignParticipationService) {
     this.taskRepository = taskRepository;
     this.commentRepository = commentRepository;
     this.userStateQueryRepository = userStateQueryRepository;
@@ -113,6 +128,9 @@ public class CommentService {
     this.attachmentModelMapper = attachmentModelMapper;
     this.attachmentProperties = attachmentProperties;
     this.mentionRecipientService = mentionRecipientService;
+    this.personalScope = personalScope;
+    this.foreignRecipientReader = foreignRecipientReader;
+    this.foreignParticipationService = foreignParticipationService;
   }
 
   /**
@@ -212,7 +230,7 @@ public class CommentService {
                   actorRef,
                   input,
                   attachments,
-                  true));
+                  foreign.participation().firmTenantId()));
     }
     final Task task = requireVisible(own.get(), tenantId);
 
@@ -221,7 +239,7 @@ public class CommentService {
     // Non-/Ex-Member
     // -> neutrale 404 (kein Kommentar, kein Count/Activity-Bump, kein Notify).
     membershipGuard.requireWriteMember(task.getId(), actorRef, tenantId);
-    return doCreateComment(taskExternalId, task, tenantId, actorRef, input, attachments, false);
+    return doCreateComment(taskExternalId, task, tenantId, actorRef, input, attachments, null);
   }
 
   /**
@@ -230,9 +248,9 @@ public class CommentService {
    *
    * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
    * Aufgabe ({@code tenantId} = D). Erwaehnte Nicht-Mitglieder werden verworfen ({@code
-   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch); fuer den fremden Akteur
-   * selbst gibt es keinen Generation-Bump und kein Signal, Leser und Teilnehmer aus D werden wie
-   * bisher bedient.
+   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch). Teil 2: Bump und Signal
+   * des fremden Akteurs laufen in seiner Firma X; fremde Leser werden in ihrer Firma X gebumpt,
+   * fremde Assignees, Elternautoren und Erwaehnte in ihrer Firma X benachrichtigt.
    *
    * @param taskExternalId externe UUID der Aufgabe
    * @param task geladene, sichtbare Aufgabe
@@ -240,7 +258,7 @@ public class CommentService {
    * @param actorRef kommentierende Person
    * @param input Kommentar-Eingabe
    * @param attachments vorbereitete Anhaenge, nie {@code null}
-   * @param foreign ob der Akteur fremder Teilnehmer ist
+   * @param foreignActorFirm Firma X eines fremden Akteurs, {@code null} beim eigenen Akteur
    * @return {@link CommentModel} des neuen Kommentars
    */
   private CommentModel doCreateComment(
@@ -250,7 +268,7 @@ public class CommentService {
       final UUID actorRef,
       final CommentCreateInput input,
       final List<PreparedAttachment> attachments,
-      final boolean foreign) {
+      final Long foreignActorFirm) {
     final Long taskId = task.getId();
 
     // Eltern-Kommentar aufloesen (falls angegeben)
@@ -283,16 +301,34 @@ public class CommentService {
     participantQueryRepository.findArchiveReadersByTaskId(taskId).stream()
         .map(TaskParticipant::getParticipantRef)
         .forEach(readerRefs::add);
+    // Fremde Leser je Firma X mit laufender Beziehung (Intake #153, Thema 5 Teil 2), ebenfalls vor
+    // der ersten Schreibung; Bump und Signal am Ende in EINER Map je Mandant (PersonalScope).
+    final Map<Long, Set<UUID>> readers = new TreeMap<>();
+    readers.put(tenantId, readerRefs);
+    foreignRecipientReader
+        .readers(taskId, tenantId)
+        .forEach((firm, refs) -> readers.computeIfAbsent(firm, f -> new HashSet<>()).addAll(refs));
 
     // REPLY-Empfaenger VOR dem TASK-save bestimmen: der Eltern-Autor erhaelt genau dann eine REPLY-
     // Benachrichtigung, wenn er nicht der Akteur und aktiver WRITE-Member ist (sonst kein Ping an
     // eine verlassene/fremde Task). Die WRITE-Pruefung ist ein reiner EXISTS-Read.
     UUID replyRecipient = null;
+    Long foreignReplyFirm = null;
     if (parentComment != null) {
       final UUID parentAuthor = parentComment.getAuthorRef();
-      if (!actorRef.equals(parentAuthor)
-          && membershipGuard.isWriteMember(taskId, parentAuthor, tenantId)) {
-        replyRecipient = parentAuthor;
+      if (!actorRef.equals(parentAuthor)) {
+        if (membershipGuard.isWriteMember(taskId, parentAuthor, tenantId)) {
+          replyRecipient = parentAuthor;
+        } else {
+          // Fremder Elternautor (Intake #153, Thema 5 Teil 2): REPLY in seiner Firma X, nur als
+          // laufendes, nicht ausgetretenes fremdes Mitglied (gleiche Quelle wie der Guard).
+          final ForeignParticipation participation =
+              foreignParticipationService.check(taskId, tenantId, parentAuthor);
+          if (participation != null && participation.mayWrite()) {
+            replyRecipient = parentAuthor;
+            foreignReplyFirm = participation.firmTenantId();
+          }
+        }
       }
     }
 
@@ -338,10 +374,20 @@ public class CommentService {
       assigneeRefs = List.of();
     }
 
+    // Fremde Assignees (Intake #153, Thema 5 Teil 2): COMMENT in ihrer Firma X, Mute aus der
+    // State-Lesung in X; ebenfalls vor der ersten Schreibung gelesen.
+    final Map<Long, List<UUID>> foreignAssignees =
+        parentComment == null
+            ? muteFilter.withoutMutedForeign(
+                NotificationTypeCodes.COMMENT,
+                foreignRecipientReader.assigneeRecipients(taskId, tenantId))
+            : Map.of();
+
     // Aufnahme der erwaehnten Nicht-Mitglieder: erst jetzt, nachdem auch die Assignees gelesen sind
     // (die Aufnahme ist die erste Schreibung des Pfads).
     final MentionRecipients mentions = mentionRecipientService.admit(mentionCandidates);
     final Set<UUID> mentionTargets = mentions.notifyTargets();
+    final Map<UUID, Long> foreignMentionTargets = mentions.foreignTargets();
     readerRefs.addAll(mentions.admitted());
 
     // Test-Seam: deterministische Synchronisation der Nebenlaeufigkeits-ITs GENAU NACH den
@@ -408,7 +454,7 @@ public class CommentService {
 
     // REPLY (nur bei Reply-Kommentar): an den Eltern-Autor, sofern aktiver WRITE-Member und nicht
     // der Akteur (Standard-Selfservice Slice 3/Auflage 4; bereits oben geprueft).
-    if (replyRecipient != null) {
+    if (replyRecipient != null && foreignReplyFirm == null) {
       notificationService.emit(
           replyRecipient,
           taskId,
@@ -468,15 +514,66 @@ public class CommentService {
           assigneeRef);
     }
 
-    // Fremder Akteur (Intake #153, Thema 5): kein Bump und kein Signal fuer ihn selbst.
-    if (foreign) {
+    // Fremde Benachrichtigungen (Intake #153, Thema 5 Teil 2) nach den eigenen, in der Firma X
+    // des Empfaengers, sortiert nach (Mandant, Person). Je Person genau eine: REPLY vor MENTION vor
+    // COMMENT, kein Selbst-Ping (Regeln wie bei eigenen Empfaengern).
+    final List<ForeignNotice> foreignNotices = new ArrayList<>();
+    final Set<UUID> foreignNotified = new HashSet<>();
+    if (replyRecipient != null && foreignReplyFirm != null) {
+      foreignNotified.add(replyRecipient);
+      foreignNotices.add(
+          new ForeignNotice(
+              foreignReplyFirm,
+              replyRecipient,
+              NotificationTypeCodes.REPLY,
+              "Es gibt eine neue Antwort auf deinen Kommentar."));
+    }
+    foreignMentionTargets.forEach(
+        (ref, firm) -> {
+          if (foreignNotified.add(ref)) {
+            foreignNotices.add(
+                new ForeignNotice(
+                    firm,
+                    ref,
+                    NotificationTypeCodes.MENTION,
+                    "Du wurdest in einem Kommentar erwaehnt."));
+          }
+        });
+    foreignAssignees.forEach(
+        (firm, refs) ->
+            refs.stream()
+                .filter(ref -> !ref.equals(actorRef))
+                .filter(foreignNotified::add)
+                .forEach(
+                    ref ->
+                        foreignNotices.add(
+                            new ForeignNotice(
+                                firm,
+                                ref,
+                                NotificationTypeCodes.COMMENT,
+                                "Neuer Kommentar bei der dir zugewiesenen Aufgabe."))));
+    foreignNotices.stream()
+        .sorted(Comparator.comparingLong(ForeignNotice::tenantId).thenComparing(ForeignNotice::ref))
+        .forEach(
+            n ->
+                personalScope.emit(
+                    n.tenantId(),
+                    n.ref(),
+                    taskId,
+                    n.typeCode(),
+                    NotificationSeverityCodes.INFO,
+                    n.text(),
+                    task.getTitle(),
+                    actorRef));
+
+    // Fremder Akteur (Teil 2): Bump und Signal in seiner Firma X statt im Mandanten der Aufgabe.
+    if (foreignActorFirm != null) {
       readerRefs.remove(actorRef);
+      readers.computeIfAbsent(foreignActorFirm, f -> new HashSet<>()).add(actorRef);
     }
-    // TASK-save vor global UUID-sortiertem Bump; Signal fuer exakt dieselbe deduplizierte Menge.
-    if (!readerRefs.isEmpty()) {
-      inboxGenerationService.bumpSorted(tenantId, readerRefs);
-      inboxSignalService.invalidate(tenantId, readerRefs);
-    }
+    // TASK-save vor dem Bump; genau ein Aufruf je Transaktion ueber alle Mandanten, Signal fuer
+    // dieselbe Menge (PersonalScope#bumpAndSignal).
+    personalScope.bumpAndSignal(readers);
 
     // Antwort-DTO zusammenstellen
     final Instant createdAt = auditTimeConverter.toInstant(saved.getCreatedAt());
@@ -493,6 +590,16 @@ public class CommentService {
         // Intake #152: gespeicherte Anhaenge in Eingabereihenfolge; ohne Anhaenge leer, nie null.
         attachmentModels);
   }
+
+  /**
+   * Geplante Benachrichtigung an eine fremde Person in ihrer Firma X (Intake #153, Thema 5 Teil 2).
+   *
+   * @param tenantId Mandant X der Person
+   * @param ref UUID der Person
+   * @param typeCode Typ-CODE
+   * @param text Anzeigetext
+   */
+  private record ForeignNotice(long tenantId, UUID ref, String typeCode, String text) {}
 
   /**
    * Speichert die Anhaenge eines neuen Kommentars (Intake #152 B2). Laeuft in der Transaktion von
