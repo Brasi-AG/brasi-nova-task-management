@@ -140,7 +140,10 @@ Describe "incremental updater with a real DeploymentDistBuilder manifest" {
     @{ case = "schemaVersion is given as text"; mutate = { param($m) $m.schemaVersion = "1" } },
     @{ case = "schemaVersion is removed"; mutate = { param($m) $m.PSObject.Properties.Remove("schemaVersion") } },
     @{ case = "the application entry in files carries another sha256"; mutate = { param($m) (@($m.files | Where-Object { $_.classification -eq 'application' })[0]).sha256 = (Get-LabelSha256 'other-application') } },
-    @{ case = "the application entry in files carries another size"; mutate = { param($m) $f = @($m.files | Where-Object { $_.classification -eq 'application' })[0]; $f.size = $f.size + 1 } }
+    @{ case = "the application entry in files carries another size"; mutate = { param($m) $f = @($m.files | Where-Object { $_.classification -eq 'application' })[0]; $f.size = $f.size + 1 } },
+    @{ case = "a null entry sits in files next to valid entries"; mutate = { param($m) $m.files = @($m.files[0]) + @($null) + @($m.files[1..($m.files.Count - 1)]) } },
+    @{ case = "files is null"; mutate = { param($m) $m.files = $null } },
+    @{ case = "files is removed"; mutate = { param($m) $m.PSObject.Properties.Remove("files") } }
   ) {
     $fixture = New-RealManifestFixture ("real-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
 
@@ -402,7 +405,14 @@ Describe "incremental updater manifest validation and run lock" {
     @{ case = "applicationArtifact.sha256 geaendert, Anwendungseintrag nicht"; mutate = { param($m) $m.applicationArtifact.sha256 = (Get-LabelSha256 "other-application") } },
     @{ case = "Anwendungseintrag mit groesserer Groesse"; mutate = { param($m) $f = Get-ApplicationFile $m; $f.size = $f.size + 1 } },
     @{ case = "Anwendungseintrag mit Groesse 0"; mutate = { param($m) (Get-ApplicationFile $m).size = 0 } },
-    @{ case = "applicationArtifact.size geaendert, Anwendungseintrag nicht"; mutate = { param($m) $m.applicationArtifact.size = $m.applicationArtifact.size + 1 } }
+    @{ case = "applicationArtifact.size geaendert, Anwendungseintrag nicht"; mutate = { param($m) $m.applicationArtifact.size = $m.applicationArtifact.size + 1 } },
+    @{ case = "null-Eintrag in files neben gueltigen Eintraegen"; mutate = { param($m) $m.files = @($m.files[0], $null, $m.files[1]) } },
+    @{ case = "null-Eintrag am Ende von files"; mutate = { param($m) $m.files = @($m.files[0], $m.files[1], $null) } },
+    @{ case = "files null"; mutate = { param($m) $m.files = $null } },
+    @{ case = "fehlendem files"; mutate = { param($m) $m.PSObject.Properties.Remove("files") } },
+    @{ case = "files mit nur einem null-Eintrag"; mutate = { param($m) $m.files = @($null) } },
+    @{ case = "leerem files"; mutate = { param($m) $m.files = @() } },
+    @{ case = "Text als Eintrag in files"; mutate = { param($m) $m.files = @($m.files[0], "lib/dep.jar", $m.files[1]) } }
   ) {
     $fixture = New-ValidationFixture ("invalid-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
 
@@ -481,6 +491,27 @@ Describe "incremental updater manifest validation and run lock" {
     $result = Invoke-ValidationUpdater $fixture
 
     $result.Failure | Should -Match "Manifest ungueltig: files\[\]\.classification \(genau ein Eintrag application erwartet\) 'gefunden: $found'"
+    @(Get-GhLogLines $fixture.GhLog).Count | Should -Be 1
+    ($global:UpdaterCalls -join ",") | Should -Be ""
+  }
+
+  # Ein null-Eintrag in files[] wird abgewiesen, nicht uebersprungen; fehlendes oder null-wertiges files ist Pflichtfehler.
+  # Ein leeres files[] bleibt bei der bisherigen Pruefung (kein Anwendungseintrag).
+  It "names the rule when files[] is not a usable list of objects (<case>)" -ForEach @(
+    @{ case = "null entry next to valid entries"; mutate = { param($m) $m.files = @($m.files[0], $null, $m.files[1]) }; expected = "Manifest ungueltig: files\[\] 'kein Objekt'" },
+    @{ case = "null entry at the end"; mutate = { param($m) $m.files = @($m.files[0], $m.files[1], $null) }; expected = "Manifest ungueltig: files\[\] 'kein Objekt'" },
+    @{ case = "only a null entry"; mutate = { param($m) $m.files = @($null) }; expected = "Manifest ungueltig: files\[\] 'kein Objekt'" },
+    @{ case = "text entry"; mutate = { param($m) $m.files = @($m.files[0], "lib/dep.jar", $m.files[1]) }; expected = "Manifest ungueltig: files\[\] 'kein Objekt'" },
+    @{ case = "files is null"; mutate = { param($m) $m.files = $null }; expected = "Manifest ungueltig: files 'fehlt'" },
+    @{ case = "files is missing"; mutate = { param($m) $m.PSObject.Properties.Remove("files") }; expected = "Manifest ungueltig: files 'fehlt'" },
+    @{ case = "files is an empty list"; mutate = { param($m) $m.files = @() }; expected = "Manifest ungueltig: files\[\]\.classification \(genau ein Eintrag application erwartet\) 'gefunden: 0'" }
+  ) {
+    $fixture = New-ValidationFixture ("rule-files-" + (Get-LabelSha256 $case).Substring(0, 12)) $mutate
+
+    $result = Invoke-ValidationUpdater $fixture
+
+    $result.Failure | Should -Match $expected
+    $result.Failure | Should -Match "Abbruch vor jedem Download, jedem Loeschen und jedem Stop"
     @(Get-GhLogLines $fixture.GhLog).Count | Should -Be 1
     ($global:UpdaterCalls -join ",") | Should -Be ""
   }
