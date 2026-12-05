@@ -361,11 +361,11 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
    * Mandanten der Aufgabe, deren {@code PARTICIPANT_TENANT_ID} davon abweicht, auch ausgetretene
    * ({@code EXIT_KIND} bleibt dem Aufrufer).
    *
-   * <p>Gegenstueck zu {@link #findActiveByTaskIds} fuer das Aufgaben-Detail: dort erscheinen
-   * fremde Assignees und Beteiligte, und der Austritt eines fremden Anfragers wird aus seiner
-   * Zeile abgeleitet. Genau eine Aufgabe, konstante Parameterzahl ({@code :tenantId}, {@code
-   * :taskId}), keine IN-Liste. {@code :tenantId} wird automatisch vom KSF-{@code
-   * NovaQueryTenantValidator} aus dem {@code TenantContextHolder} gebunden.
+   * <p>Gegenstueck zu {@link #findActiveByTaskIds} fuer das Aufgaben-Detail: dort erscheinen fremde
+   * Assignees und Beteiligte, und der Austritt eines fremden Anfragers wird aus seiner Zeile
+   * abgeleitet. Genau eine Aufgabe, konstante Parameterzahl ({@code :tenantId}, {@code :taskId}),
+   * keine IN-Liste. {@code :tenantId} wird automatisch vom KSF-{@code NovaQueryTenantValidator} aus
+   * dem {@code TenantContextHolder} gebunden.
    *
    * @param taskId interne Aufgaben-ID
    * @return die fremden Zeilen, nach {@code PARTICIPANT_TENANT_ID} und {@code PARTICIPANT_REF}
