@@ -376,8 +376,10 @@ public class TaskFacadeController {
               + " Personen in den erwaehnten Abteilungen (Vorgabe) ergeben 400, und nichts wird"
               + " geaendert, auch die Beschreibung nicht."
               + " Fremde Teilnehmer (Nutzer einer betreuten Firma, die an einer Aufgabe ihres"
-              + " Dienstleisters mitarbeiten): tagIds wird ignoriert, die Tags der Aufgabe gehoeren"
-              + " dem Dienstleister und bleiben unveraendert.")
+              + " Dienstleisters mitarbeiten) setzen und entfernen mit tagIds nur eigene"
+              + " Zuordnungen (Verbund-Tags ihres Verbunds, globale Tags); Zuordnungen des"
+              + " Dienstleisters bleiben unveraendert. Jede Zuordnung gehoert der setzenden Firma;"
+              + " ein schon von der anderen Seite gesetzter globaler Tag bleibt deren Zuordnung.")
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Aufgabe erfolgreich aktualisiert."),
     @ApiResponse(

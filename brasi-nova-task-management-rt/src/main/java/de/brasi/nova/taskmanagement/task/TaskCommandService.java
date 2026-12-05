@@ -496,9 +496,9 @@ public class TaskCommandService {
   }
 
   /**
-   * Ob der aktive Mandant eine bestehende Tag-Zuordnung im PUT-Set aendern (behalten oder
-   * entfernen) darf (Intake #153, Thema 4): nur Zuordnungen, die er selbst gesetzt hat und die fuer
-   * ihn sichtbar sind ({@link TagVisibilityPolicy#isAssignmentVisible}). Alle anderen bleiben
+   * Ob die handelnde Firma eine bestehende Tag-Zuordnung im PUT-Set aendern (behalten oder
+   * entfernen) darf (Intake #153, Thema 4/6): nur Zuordnungen, die sie selbst gesetzt hat und die
+   * fuer sie sichtbar sind ({@link TagVisibilityPolicy#isAssignmentVisible}). Alle anderen bleiben
    * unangetastet.
    *
    * <p>Fehlt {@code SETZENDE_FIRMA_ID} (Altbestand vor der Befuellung), gilt der Mandant der
@@ -506,49 +506,113 @@ public class TaskCommandService {
    * alle Eigentuemer nach; ist der Tag nicht auffindbar, gilt er als global.
    *
    * @param current bestehende aktive Zuordnung
-   * @param tenantId aktiver Mandant (= Mandant der Aufgabe)
+   * @param actingFirmId handelnde Firma (eigener Pfad: Mandant der Aufgabe; Fremdpfad: Firma der
+   *     Beteiligung)
+   * @param taskTenantId Mandant der Aufgabe
    * @param tagById Ablage der nachgelesenen Tags je Tag-ID (fuer die Verlaufsnamen)
    * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
    * @return {@code true}, wenn die Zuordnung zur aenderbaren Ist-Menge gehoert
    */
-  private boolean isChangeableByTenant(
+  private boolean isChangeableBy(
       final TaskTagAssignment current,
-      final long tenantId,
+      final long actingFirmId,
+      final long taskTenantId,
       final Map<Long, TaskTag> tagById,
       final TagVisibilityPolicy policy) {
-    final Long settingFirm = current.getSettingFirmId();
-    final long settingFirmId = settingFirm != null ? settingFirm : tenantId;
-    if (settingFirmId != tenantId) {
+    if (settingFirmOf(current, taskTenantId) != actingFirmId) {
       return false;
     }
+    return isVisibleTo(current, actingFirmId, taskTenantId, tagById, policy);
+  }
+
+  /**
+   * Ob eine bestehende Tag-Zuordnung fuer die handelnde Firma sichtbar ist (Intake #153, Thema 6):
+   * {@link TagVisibilityPolicy#isAssignmentVisible} mit Eigentuemer, setzender Firma (Altbestand
+   * ohne Wert = Mandant der Aufgabe), handelnder Firma als Betrachter und Mandant der Aufgabe.
+   * Liest den Tag ueber alle Eigentuemer nach und legt ihn in {@code tagById} ab; ist er nicht
+   * auffindbar, gilt er als global.
+   *
+   * @param current bestehende aktive Zuordnung
+   * @param actingFirmId handelnde Firma (Betrachter)
+   * @param taskTenantId Mandant der Aufgabe
+   * @param tagById Ablage der nachgelesenen Tags je Tag-ID
+   * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
+   * @return {@code true}, wenn die handelnde Firma die Zuordnung sieht
+   */
+  private boolean isVisibleTo(
+      final TaskTagAssignment current,
+      final long actingFirmId,
+      final long taskTenantId,
+      final Map<Long, TaskTag> tagById,
+      final TagVisibilityPolicy policy) {
+    final TaskTag known = tagById.get(current.getTagId());
     final Optional<TaskTag> tag =
-        TenantContextHolder.runAsSystem(
-            () -> tagRepository.findAnyByIdAcrossOwners(current.getTagId()));
+        known != null
+            ? Optional.of(known)
+            : TenantContextHolder.runAsSystem(
+                () -> tagRepository.findAnyByIdAcrossOwners(current.getTagId()));
     tag.ifPresent(t -> tagById.put(current.getTagId(), t));
     final long owner =
         tag.map(TaskCommandService::ownerOf).orElse(TagVisibilityPolicy.GLOBAL_OWNER);
-    return policy.isAssignmentVisible(owner, settingFirmId, tenantId);
+    return policy.isAssignmentVisible(
+        owner, settingFirmOf(current, taskTenantId), actingFirmId, taskTenantId);
+  }
+
+  /**
+   * Setzende Firma einer Zuordnung; Altbestand ohne {@code SETZENDE_FIRMA_ID} gilt als vom
+   * Mandanten der Aufgabe gesetzt.
+   *
+   * @param assignment die Zuordnung
+   * @param taskTenantId Mandant der Aufgabe
+   * @return setzende Firma
+   */
+  private static long settingFirmOf(final TaskTagAssignment assignment, final long taskTenantId) {
+    final Long settingFirm = assignment.getSettingFirmId();
+    return settingFirm != null ? settingFirm : taskTenantId;
+  }
+
+  /**
+   * Ob eine Tag-Aenderung der handelnden Firma einen Verlaufseintrag schreibt (Intake #153, Thema
+   * 6, Entscheid E1): im eigenen Pfad immer; im Fremdpfad nur, wenn der Mandant der Aufgabe die von
+   * der handelnden Firma gesetzte Zuordnung sieht. Globale Tags sind immer sichtbar.
+   *
+   * @param ownerTenantId Eigentuemer des Tags; 0 = global
+   * @param actingFirmId handelnde (= setzende) Firma
+   * @param taskTenantId Mandant der Aufgabe
+   * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
+   * @return {@code true}, wenn der Verlauf geschrieben wird
+   */
+  private static boolean writesTagHistory(
+      final long ownerTenantId,
+      final long actingFirmId,
+      final long taskTenantId,
+      final TagVisibilityPolicy policy) {
+    return actingFirmId == taskTenantId
+        || policy.isAssignmentVisible(ownerTenantId, actingFirmId, taskTenantId, taskTenantId);
   }
 
   /**
    * Verbund-Fallback im PUT-Set fuer eine gewuenschte UUID ohne globalen Treffer (Intake #153,
-   * Thema 4).
+   * Thema 4/6).
    *
-   * <ul>
+   * <ol>
    *   <li>Gehoert der Tag zu einer aenderbaren Zuordnung, wird er zurueckgegeben, auch wenn er
    *       inzwischen deaktiviert ist (Bestandsschutz wie Intake #138).
-   *   <li>Ist der Tag fuer den aktiven Mandanten nicht sichtbar, gilt immer derselbe 400 wie bei
-   *       einer unbekannten UUID, gleich ob eine (verborgene) Zuordnung besteht. Sonst waere eine
-   *       verborgene Zuordnung ueber den Unterschied 204/400 erkennbar.
-   *   <li>Gehoert der sichtbare Tag zu einer unangetasteten Zuordnung (von einer anderen Firma
-   *       gesetzt), ist die UUID ein No-op: der Tag ist im Detail ohnehin sichtbar.
-   *   <li>Sonst muss er aktiv, gueltig und fuer den aktiven Mandanten waehlbar sein.
-   * </ul>
+   *   <li>Gehoert der Tag zu einer unangetasteten, fuer die handelnde Firma sichtbaren Zuordnung
+   *       (von einer anderen Firma gesetzt, z. B. ein Verbund-Tag des Dienstleisters, den der
+   *       fremde Teilnehmer schickt), ist die UUID ein No-op: der Tag ist im Detail ohnehin
+   *       sichtbar.
+   *   <li>Darf die handelnde Firma den Tag nicht waehlen, gilt derselbe 400 wie bei einer
+   *       unbekannten UUID, gleich ob eine (verborgene) Zuordnung besteht. Sonst waere eine
+   *       verborgene Zuordnung ueber den Unterschied 204/400 erkennbar (Entscheid 17).
+   *   <li>Sonst muss er aktiv und gueltig sein (neue Zuordnung), sonst 400.
+   * </ol>
    *
    * @param tagUuid gewuenschte Tag-UUID
-   * @param tenantId aktiver Mandant
+   * @param actingFirmId handelnde Firma
    * @param changeableTagIds Tag-IDs der aenderbaren Zuordnungen
-   * @param untouchableTagIds Tag-IDs der unangetasteten Zuordnungen
+   * @param visibleUntouchableTagIds Tag-IDs der unangetasteten, fuer die handelnde Firma sichtbaren
+   *     Zuordnungen
    * @param policy Sichtbarkeitsregel des laufenden Aufrufs ({@link TagVisibilityPolicy#scoped()})
    * @return der aufgeloeste Tag
    * @throws EntityValidationException (400) bei unbekanntem, inaktivem neuem oder nicht waehlbarem
@@ -556,9 +620,9 @@ public class TaskCommandService {
    */
   private TaskTag resolveDesiredGroupTag(
       final UUID tagUuid,
-      final long tenantId,
+      final long actingFirmId,
       final Set<Long> changeableTagIds,
-      final Set<Long> untouchableTagIds,
+      final Set<Long> visibleUntouchableTagIds,
       final TagVisibilityPolicy policy) {
     final Optional<TaskTag> active =
         TenantContextHolder.runAsSystem(
@@ -575,12 +639,14 @@ public class TaskCommandService {
     if (changeableTagIds.contains(tagId)) {
       return found.get();
     }
-    // Unsichtbar fuer den Mandanten: derselbe 400 wie bei unbekannter UUID, auch mit Zuordnung.
-    if (!policy.isSelectable(ownerOf(found.get()), tenantId)) {
-      throw unknownTag(tagUuid);
-    }
-    if (untouchableTagIds.contains(tagId)) {
+    // Sichtbar, aber von einer anderen Firma gesetzt: No-op (der Aufrufer ueberspringt den Tag).
+    if (visibleUntouchableTagIds.contains(tagId)) {
       return found.get();
+    }
+    // Nicht waehlbar fuer die handelnde Firma: derselbe 400 wie bei unbekannter UUID, auch mit
+    // (verborgener) Zuordnung.
+    if (!policy.isSelectable(ownerOf(found.get()), actingFirmId)) {
+      throw unknownTag(tagUuid);
     }
     if (active.isEmpty()) {
       throw unknownTag(tagUuid);
@@ -712,15 +778,19 @@ public class TaskCommandService {
           membershipGuard
               .resolveForeign(taskExternalId, tenantId, actorRef, TaskMembershipGuard.Mode.WRITE)
               .orElseThrow(() -> new EntityNotFoundException(TASK_NOT_FOUND));
+      // Handelnde Firma (Intake #153, Thema 6) VOR foreign.run lesen: im Rumpf liefert der
+      // Kontext den Mandanten der Aufgabe (D), nicht die Firma der Beteiligung (X).
+      final long actingFirmId = foreign.participation().firmTenantId();
       foreign.run(
           () ->
               doPatch(
                   taskExternalId,
                   foreign.task(),
                   foreign.taskTenantId(),
+                  actingFirmId,
                   actorRef,
                   input,
-                  foreign.participation().firmTenantId()));
+                  actingFirmId));
       return;
     }
     final Task task = requireVisible(own.get(), tenantId);
@@ -729,22 +799,31 @@ public class TaskCommandService {
     // Mutation. Nur aktive, nicht ausgetretene PERSON-Mitglieder duerfen patchen; Non-/Ex-Member ->
     // neutrale 404 (keine History, kein Save, kein Bump/Invalidate).
     membershipGuard.requireWriteMember(task.getId(), actorRef, tenantId);
-    doPatch(taskExternalId, task, tenantId, actorRef, input, null);
+    doPatch(taskExternalId, task, tenantId, tenantId, actorRef, input, null);
   }
 
   /**
    * Rumpf von {@link #patch} nach Laden und Mitgliedschaftspruefung.
    *
    * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
-   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Ein mitgeschicktes {@code
-   * tagIds} wird ignoriert (Entscheid 8b: die Tags von D bleiben unveraendert, kein 403). Fuer den
-   * fremden Akteur selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein
-   * Signal; Leser und Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden
-   * nicht aufgenommen ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
+   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Fuer den fremden Akteur
+   * selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein Signal; Leser und
+   * Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden nicht aufgenommen
+   * ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
+   *
+   * <p>Tags (Intake #153, Thema 6, loest Entscheid 8b ab): {@code tagIds} ist die Wunschmenge der
+   * eigenen Zuordnungen der handelnden Firma ({@code actingFirmId}). Der fremde Teilnehmer setzt
+   * und entfernt nur Zuordnungen, die seine Firma X gesetzt hat (Verbund-Tags seines Verbunds,
+   * globale Tags); Zuordnungen des Dienstleisters bleiben unveraendert. Jede Zuordnung gehoert der
+   * setzenden Firma; ein schon von der anderen Seite gesetzter globaler Tag bleibt deren Zuordnung
+   * (No-op, eine Zuordnung je Aufgabe und Tag, Entscheid E5). Setzt oder entfernt X einen
+   * Verbund-Tag, den D nicht sieht, entsteht kein Verlaufseintrag (Entscheid E1).
    *
    * @param taskExternalId externe UUID der Aufgabe (fuer Logs)
    * @param task geladene, sichtbare Aufgabe
-   * @param tenantId Mandant der Aufgabe
+   * @param tenantId Mandant der Aufgabe (D)
+   * @param actingFirmId handelnde Firma: im eigenen Pfad der Mandant der Aufgabe, im Fremdpfad die
+   *     Firma der Beteiligung (X)
    * @param actorRef handelnde Person
    * @param input Patch-Eingabe
    * @param foreignActorFirm Firma X eines fremden Akteurs, {@code null} beim eigenen Akteur
@@ -753,6 +832,7 @@ public class TaskCommandService {
       final UUID taskExternalId,
       final Task task,
       final long tenantId,
+      final long actingFirmId,
       final UUID actorRef,
       final TaskPatchInput input,
       final Long foreignActorFirm) {
@@ -891,15 +971,9 @@ public class TaskCommandService {
           newPriorityCode);
     }
 
-    // tagIds im Fremdpfad (Entscheid 8b): ignorieren, die Tags von D bleiben unveraendert.
-    if (foreign && input.tagIds().isPresent()) {
-      log.info(
-          "TaskCommandService.patch: tagIds eines fremden Teilnehmers fuer Aufgabe {} ignoriert.",
-          taskExternalId);
-    }
-
-    // tagIds: PUT-Set-Semantik (R-PATCH)
-    if (!foreign && input.tagIds().isPresent()) {
+    // tagIds: PUT-Set-Semantik (R-PATCH) ueber die eigenen Zuordnungen der handelnden Firma; im
+    // Fremdpfad als Firma der Beteiligung (Intake #153, Thema 6, loest Entscheid 8b ab).
+    if (input.tagIds().isPresent()) {
       final Set<UUID> desiredTagUuids =
           input.tagIds().get() != null ? input.tagIds().get() : Set.of();
 
@@ -917,19 +991,25 @@ public class TaskCommandService {
       // eines inaktiven Tags bleibt 400.
       final List<TaskTagAssignment> currentAssignments =
           tagAssignmentQueryRepository.findActiveByTaskId(taskId);
-      // Verbund-Tags (Intake #153, Thema 4): Zuordnungen, die eine andere Firma gesetzt hat oder
-      // die fuer den aktiven Mandanten unsichtbar sind, bleiben unangetastet - sie zaehlen weder
+      // Verbund-Tags (Intake #153, Thema 4/6): Zuordnungen, die eine andere Firma gesetzt hat oder
+      // die fuer die handelnde Firma unsichtbar sind, bleiben unangetastet - sie zaehlen weder
       // zur aenderbaren Ist-Menge noch werden sie entfernt. Entfernen darf nur die setzende Firma.
+      // Die unangetasteten teilen sich in sichtbare (UUID in der Wunschmenge = No-op) und
+      // verborgene (UUID = 400 wie unbekannt, Entscheid 17).
       final Map<Long, TaskTag> currentTagById = new java.util.HashMap<>();
+      final Set<Long> visibleUntouchableTagIds = new HashSet<>();
       final Set<Long> untouchableTagIds = new HashSet<>();
       final Map<Long, TaskTagAssignment> currentByTagId = new java.util.HashMap<>();
       // Verbund-Graph je Anfrage hoechstens einmal lesen, nicht je Pruefung.
       final TagVisibilityPolicy scopedPolicy = tagVisibilityPolicy.scoped();
       for (final TaskTagAssignment current : currentAssignments) {
-        if (isChangeableByTenant(current, tenantId, currentTagById, scopedPolicy)) {
+        if (isChangeableBy(current, actingFirmId, tenantId, currentTagById, scopedPolicy)) {
           currentByTagId.put(current.getTagId(), current);
         } else {
           untouchableTagIds.add(current.getTagId());
+          if (isVisibleTo(current, actingFirmId, tenantId, currentTagById, scopedPolicy)) {
+            visibleUntouchableTagIds.add(current.getTagId());
+          }
         }
       }
       // Externe UUIDs der bereits aktiv zugeordneten Tags (status-agnostisch projiziert) -
@@ -970,10 +1050,14 @@ public class TaskCommandService {
                 }
                 return hits;
               });
-      // Verbund-Fallback nur fuer UUIDs ohne globalen Treffer. Unangetastete, fuer den Mandanten
-      // sichtbare Zuordnungen (von einer anderen Firma gesetzt) in der Wunschmenge sind ein No-op
-      // und fallen hier heraus; unsichtbare Verbund-Tags liefern den 400 wie unbekannte UUIDs.
+      // Verbund-Fallback nur fuer UUIDs ohne globalen Treffer. Unangetastete, fuer die handelnde
+      // Firma sichtbare Zuordnungen (von einer anderen Firma gesetzt) in der Wunschmenge sind ein
+      // No-op und fallen hier heraus; unsichtbare Verbund-Tags liefern den 400 wie unbekannte
+      // UUIDs. Ein globaler Tag, den schon die andere Seite gesetzt hat, ist ebenfalls ein No-op
+      // und bleibt deren Zuordnung (eine Zuordnung je Aufgabe und Tag, Entscheid E5).
       final Map<UUID, Long> tagUuidToId = new java.util.HashMap<>();
+      // Eigentuemer je aufgeloester Tag-ID: entscheidet, ob D den Tag im Verlauf sehen darf (E1).
+      final Map<Long, Long> tagOwnerById = new java.util.HashMap<>();
       // Neu zuzuordnende Verbund-Tags (Fallback-Treffer, noch nicht gesetzt): werden vor der ersten
       // Zuordnung gesperrt, damit das Loeschen eines Verbund-Tags nicht parallel durchgeht.
       final List<TaskTag> newGroupTags = new java.util.ArrayList<>();
@@ -983,13 +1067,14 @@ public class TaskCommandService {
                 ? hit.getValue().get()
                 : resolveDesiredGroupTag(
                     hit.getKey(),
-                    tenantId,
+                    actingFirmId,
                     currentByTagId.keySet(),
-                    untouchableTagIds,
+                    visibleUntouchableTagIds,
                     scopedPolicy);
         if (untouchableTagIds.contains(found.getId())) {
           continue;
         }
+        tagOwnerById.put(found.getId(), ownerOf(found));
         if (hit.getValue().isEmpty()
             && !currentByTagId.containsKey(found.getId())
             && ownerOf(found) != TagVisibilityPolicy.GLOBAL_OWNER) {
@@ -1034,16 +1119,19 @@ public class TaskCommandService {
             // Bereits vorhandener (inaktiver) Eintrag: reaktivieren statt neuen anlegen
             final TaskTagAssignment exAssignment = existing.get();
             exAssignment.setEntityState(io.keel.framework.api.model.EntityState.ACTIVE);
-            // Wer reaktiviert, setzt die Zuordnung neu (Intake #153, Thema 4).
-            exAssignment.setSettingFirmId(tenantId);
+            // Wer reaktiviert, setzt die Zuordnung neu (Intake #153, Thema 4): setzende Firma ist
+            // die handelnde Firma, gespeichert bleibt sie beim Mandanten der Aufgabe (Thema 6).
+            exAssignment.setSettingFirmId(actingFirmId);
+            exAssignment.setTenantId(tenantId);
             tagAssignmentQueryRepository.save(exAssignment);
           } else {
-            // Kein Eintrag: neu anlegen
+            // Kein Eintrag: neu anlegen (TENANT_ID = Mandant der Aufgabe, setzende Firma =
+            // handelnde Firma, Intake #153, Thema 6)
             final TaskTagAssignment assignment = new TaskTagAssignment();
             assignment.setTenantId(tenantId);
             assignment.setTaskId(taskId);
             assignment.setTagId(tagId);
-            assignment.setSettingFirmId(tenantId);
+            assignment.setSettingFirmId(actingFirmId);
             tagAssignmentQueryRepository.save(assignment);
           }
         }
@@ -1068,7 +1156,17 @@ public class TaskCommandService {
         // Pro hinzugefuegtem Tag (inkl. Reaktivierung) ein "Tag hinzugefuegt", pro entferntem Tag
         // ein "Tag entfernt"; changeDetail = Tag-Name (gekuerzt auf 500). Der History-Eintrag darf
         // nie am fehlenden Namen scheitern (Fallback-Kette: entryValue -> UUID -> tagId).
+        // Intake #153, Thema 6 (Entscheid E1): setzt oder entfernt ein fremder Teilnehmer einen
+        // Verbund-Tag, den der Mandant der Aufgabe nicht sieht, entsteht kein Verlaufseintrag (der
+        // Name wuerde sonst im Verlauf von D sichtbar).
         for (final Long tagId : toAdd) {
+          if (!writesTagHistory(
+              tagOwnerById.getOrDefault(tagId, TagVisibilityPolicy.GLOBAL_OWNER),
+              actingFirmId,
+              tenantId,
+              scopedPolicy)) {
+            continue;
+          }
           historyService.record(
               taskId,
               tenantId,
@@ -1077,6 +1175,14 @@ public class TaskCommandService {
               truncate(resolveAddedTagName(tagId, tagNameById, tagUuidById), 500));
         }
         for (final Long tagId : removedTagIds) {
+          final TaskTag removedTag = currentTagById.get(tagId);
+          if (!writesTagHistory(
+              removedTag != null ? ownerOf(removedTag) : TagVisibilityPolicy.GLOBAL_OWNER,
+              actingFirmId,
+              tenantId,
+              scopedPolicy)) {
+            continue;
+          }
           historyService.record(
               taskId,
               tenantId,

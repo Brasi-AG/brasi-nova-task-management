@@ -509,8 +509,12 @@ class SpringDocApiDocsIT {
         .as("tags traegt eine description")
         .isNotBlank();
     assertThat(schemas.path("TagRefModel").isMissingNode())
-        .as("TagRefModel-Schema (id/name/color) vorhanden")
+        .as("TagRefModel-Schema (id/name/color/removable) vorhanden")
         .isFalse();
+    // Intake #153, Thema 6: removable je zugeordnetem Tag dokumentiert
+    assertThat(schemas.path("TagRefModel").path("properties").has("removable"))
+        .as("TagRefModel.removable dokumentiert: " + schemas.path("TagRefModel"))
+        .isTrue();
   }
 
   @Test

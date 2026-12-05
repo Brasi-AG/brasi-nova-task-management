@@ -8,8 +8,9 @@ import java.util.Optional;
  * <p>Ein Tag gehoert entweder dem globalen Katalog ({@link #GLOBAL_OWNER}) oder einem Verbund,
  * vertreten durch eine oberste Mutter ({@code TASK_TAG.TENANT_ID} = {@code PROD_FIRMA.ID}). Ein
  * Verbund-Tag ist fuer eine Firma waehlbar und sichtbar, wenn Eigentuemer und Firma am heutigen
- * Stichtag eine gemeinsame oberste Mutter haben. Die Schnittstelle ist fuer Thema 6 erweiterbar
- * (feinere Sichtbarkeit der Zuordnung nach setzender Firma).
+ * Stichtag eine gemeinsame oberste Mutter haben. Seit Thema 6 wertet die Sichtbarkeit einer
+ * Zuordnung zusaetzlich die setzende Firma und den Mandanten der Aufgabe aus (Tags auf
+ * Dienstleister-Aufgaben).
  */
 public interface TagVisibilityPolicy {
 
@@ -27,17 +28,25 @@ public interface TagVisibilityPolicy {
   boolean isSelectable(long ownerTenantId, long firmId);
 
   /**
-   * Ob eine bestehende Tag-Zuordnung fuer die betrachtende Firma sichtbar ist.
+   * Ob eine bestehende Tag-Zuordnung fuer die betrachtende Firma sichtbar ist (Intake #153, Thema
+   * 6).
    *
-   * <p>Ebene 2: dieselbe Regel wie {@link #isSelectable} mit der betrachtenden Firma. Die setzende
-   * Firma wird hier noch nicht ausgewertet; sie ist fuer Thema 6 vorgesehen.
+   * <p>Globale Tags sind immer sichtbar. Eine Verbund-Zuordnung (Eigentuemer O, setzende Firma S)
+   * auf einer Aufgabe des Mandanten T ist fuer den Betrachter V sichtbar, wenn {@code
+   * isSelectable(O, V) || (S == T && isSelectable(O, T))}: der Betrachter sieht Tags seines eigenen
+   * Verbunds, und ein fremder Teilnehmer sieht zusaetzlich die Verbund-Tags, die der Mandant der
+   * Aufgabe selbst gesetzt hat und noch sehen darf. Fuer {@code V == T} (eigener Pfad, Inbox,
+   * Archiv) ist das genau {@link #isSelectable} mit dem Betrachter.
    *
    * @param ownerTenantId Eigentuemer des Tags; 0 = global
-   * @param settingFirmId Firma, die die Zuordnung gesetzt hat ({@code SETZENDE_FIRMA_ID})
-   * @param viewerFirmId betrachtende Firma, meist der aktive Mandant
+   * @param settingFirmId Firma, die die Zuordnung gesetzt hat ({@code SETZENDE_FIRMA_ID}); bei
+   *     Altbestand ohne Wert setzt der Aufrufer den Mandanten der Aufgabe ein
+   * @param viewerFirmId betrachtende Firma ({@code PROD_FIRMA.ID})
+   * @param taskTenantId Mandant der Aufgabe ({@code TASK.TENANT_ID})
    * @return {@code true}, wenn die Zuordnung angezeigt werden darf
    */
-  boolean isAssignmentVisible(long ownerTenantId, long settingFirmId, long viewerFirmId);
+  boolean isAssignmentVisible(
+      long ownerTenantId, long settingFirmId, long viewerFirmId, long taskTenantId);
 
   /**
    * Eigentuemer eines neuen Verbund-Tags, den die angegebene Firma anlegt: ihre oberste(n)

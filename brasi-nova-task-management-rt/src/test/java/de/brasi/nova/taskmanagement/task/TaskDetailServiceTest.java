@@ -208,17 +208,18 @@ class TaskDetailServiceTest {
     when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
         .thenReturn(
             List.of(
-                new TaskTagRefRow(tagHi, "Retired-Tag", null),
-                new TaskTagRefRow(tagLo, "Aktiv-Tag", "#F87171")));
+                new TaskTagRefRow(tagHi, "Retired-Tag", null, TENANT_ID),
+                new TaskTagRefRow(tagLo, "Aktiv-Tag", "#F87171", null)));
 
     final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
 
-    // stabil nach id sortiert (lexikografisch), deckungsgleich mit tagIds
+    // stabil nach id sortiert (lexikografisch), deckungsgleich mit tagIds; eigener Pfad: selbst
+    // gesetzt und Altbestand (setzende Firma null) sind entfernbar
     assertThat(detail.tags()).extracting(TagRefModel::id).containsExactly(tagLo, tagHi);
     assertThat(detail.tags())
         .containsExactly(
-            new TagRefModel(tagLo, "Aktiv-Tag", "#F87171"),
-            new TagRefModel(tagHi, "Retired-Tag", null));
+            new TagRefModel(tagLo, "Aktiv-Tag", "#F87171", true),
+            new TagRefModel(tagHi, "Retired-Tag", null, true));
   }
 
   @Test
@@ -245,10 +246,10 @@ class TaskDetailServiceTest {
     when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
         .thenReturn(
             List.of(
-                new TaskTagRefRow(global, "Global", null),
-                new TaskTagRefRow(visibleGroup, "Verbund", "#F87171"),
-                new TaskTagRefRow(deactivatedGroup, "Verbund-alt", null),
-                new TaskTagRefRow(hiddenGroup, "Fremd", null)));
+                new TaskTagRefRow(global, "Global", null, TENANT_ID),
+                new TaskTagRefRow(visibleGroup, "Verbund", "#F87171", TENANT_ID),
+                new TaskTagRefRow(deactivatedGroup, "Verbund-alt", null, TENANT_ID),
+                new TaskTagRefRow(hiddenGroup, "Fremd", null, otherFirm)));
     // Der Status des Tags kommt in der Zeile nicht vor: deaktiviert zaehlt wie aktiv.
     when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(taskId)))
         .thenReturn(
@@ -256,8 +257,10 @@ class TaskDetailServiceTest {
                 new GroupTagAssignmentRow(taskId, 2L, visibleGroup, owner, TENANT_ID),
                 new GroupTagAssignmentRow(taskId, 3L, deactivatedGroup, owner, TENANT_ID),
                 new GroupTagAssignmentRow(taskId, 4L, hiddenGroup, owner, otherFirm)));
-    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID)).thenReturn(true);
-    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID)).thenReturn(false);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, TENANT_ID, TENANT_ID, TENANT_ID))
+        .thenReturn(true);
+    when(tagVisibilityPolicy.isAssignmentVisible(owner, otherFirm, TENANT_ID, TENANT_ID))
+        .thenReturn(false);
 
     final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
 
@@ -613,7 +616,9 @@ class TaskDetailServiceTest {
       UUID.fromString("00000000-0000-0000-0000-0000000001f5");
 
   @Test
-  @DisplayName("#153 fremd ACTIVE: Detail im Mandanten D, Tags von D lesend, ohne Quell-Verweis")
+  @DisplayName(
+      "#153 fremd ACTIVE: Detail im Mandanten D, Tag von D sichtbar und nicht entfernbar, ohne"
+          + " Quell-Verweis")
   void i153_foreign_active_detail_under_task_tenant_with_tags_and_without_source() {
     final long taskId = 1530L;
     final UUID taskUuid = UUID.randomUUID();
@@ -633,14 +638,15 @@ class TaskDetailServiceTest {
               return List.of(tag.toString());
             });
     when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId))
-        .thenReturn(List.of(new TaskTagRefRow(tag, "D-Tag", "#F87171")));
+        .thenReturn(List.of(new TaskTagRefRow(tag, "D-Tag", "#F87171", FOREIGN_TASK_TENANT_ID)));
 
     TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
     try {
       final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
 
       assertThat(detail.tagIds()).containsExactly(tag);
-      assertThat(detail.tags()).extracting(TagRefModel::name).containsExactly("D-Tag");
+      // Thema 6: X sieht den Tag von D, darf ihn aber nicht entfernen (setzende Firma D)
+      assertThat(detail.tags()).containsExactly(new TagRefModel(tag, "D-Tag", "#F87171", false));
       assertThat(detail.source()).isNull();
       assertThat(detail.isPinned()).isFalse();
       assertThat(tenantInside.get()).isEqualTo(FOREIGN_TASK_TENANT_ID);
@@ -767,6 +773,140 @@ class TaskDetailServiceTest {
           .isEqualTo(java.time.Instant.parse("2026-01-10T08:30:00Z"));
       assertThat(detail.assignees()).containsExactly(otherForeignAssignee);
       assertThat(detail.participantIds()).isEmpty();
+    } finally {
+      TenantContextHolder.clear();
+    }
+  }
+
+  // ---- Intake #153 Thema 6: Tags auf Dienstleister-Aufgaben ---------------------------------
+  // X = TENANT_ID (Firma der Beteiligung, Kontext), D = FOREIGN_TASK_TENANT_ID (Mandant der
+  // Aufgabe). Im Fremdpfad ist X der Betrachter, D der Mandant der Aufgabe.
+
+  private static final long GROUP_OWNER = 7L;
+  private static final long THIRD_FIRM = 99L;
+
+  @Test
+  @DisplayName(
+      "#153 Thema 6: Fremd-Detail zeigt den Verbund-Tag des Dienstleisters, nicht entfernbar;"
+          + " Altbestand ohne setzende Firma zaehlt als von D gesetzt")
+  void i153_foreign_detail_shows_provider_group_tag() {
+    final long taskId = 1540L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID providerGroup = UUID.fromString("00000000-0000-0000-0000-000000001541");
+    final UUID legacyGlobal = UUID.fromString("00000000-0000-0000-0000-000000001542");
+    givenForeign(taskUuid, foreignTask(taskId, taskUuid), activeParticipation());
+    givenTags(
+        taskId,
+        new TaskTagRefRow(providerGroup, "D-Verbund", "#F87171", FOREIGN_TASK_TENANT_ID),
+        new TaskTagRefRow(legacyGlobal, "Alt-Global", null, null));
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(
+                new GroupTagAssignmentRow(
+                    taskId, 1L, providerGroup, GROUP_OWNER, FOREIGN_TASK_TENANT_ID)));
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            GROUP_OWNER, FOREIGN_TASK_TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(true);
+
+    final TaskDetailModel detail = loadForeignDetail(taskUuid);
+
+    assertThat(detail.tagIds()).containsExactly(providerGroup, legacyGlobal);
+    assertThat(detail.tags())
+        .containsExactly(
+            new TagRefModel(providerGroup, "D-Verbund", "#F87171", false),
+            new TagRefModel(legacyGlobal, "Alt-Global", null, false));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 Thema 6: Fremd-Detail blendet den Verbund-Tag einer dritten Firma aus (Betrachter ist"
+          + " die Firma der Beteiligung)")
+  void i153_foreign_detail_hides_other_firm_group_tag() {
+    final long taskId = 1543L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID thirdGroup = UUID.fromString("00000000-0000-0000-0000-000000001544");
+    givenForeign(taskUuid, foreignTask(taskId, taskUuid), activeParticipation());
+    givenTags(taskId, new TaskTagRefRow(thirdGroup, "Dritt-Verbund", null, FOREIGN_TASK_TENANT_ID));
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(
+                new GroupTagAssignmentRow(
+                    taskId, 2L, thirdGroup, THIRD_FIRM, FOREIGN_TASK_TENANT_ID)));
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            THIRD_FIRM, FOREIGN_TASK_TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(false);
+
+    final TaskDetailModel detail = loadForeignDetail(taskUuid);
+
+    assertThat(detail.tagIds()).isEmpty();
+    assertThat(detail.tags()).isEmpty();
+    verify(tagVisibilityPolicy)
+        .isAssignmentVisible(THIRD_FIRM, FOREIGN_TASK_TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 Thema 6: Fremd-Detail zeigt den von der Firma der Beteiligung gesetzten Verbund-Tag,"
+          + " entfernbar")
+  void i153_foreign_detail_shows_own_group_tag_removable() {
+    final long taskId = 1545L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID ownGroup = UUID.fromString("00000000-0000-0000-0000-000000001546");
+    givenForeign(taskUuid, foreignTask(taskId, taskUuid), activeParticipation());
+    givenTags(taskId, new TaskTagRefRow(ownGroup, "X-Verbund", "#22C55E", TENANT_ID));
+    when(tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(new GroupTagAssignmentRow(taskId, 3L, ownGroup, GROUP_OWNER, TENANT_ID)));
+    when(tagVisibilityPolicy.isAssignmentVisible(
+            GROUP_OWNER, TENANT_ID, TENANT_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(true);
+
+    final TaskDetailModel detail = loadForeignDetail(taskUuid);
+
+    assertThat(detail.tagIds()).containsExactly(ownGroup);
+    assertThat(detail.tags())
+        .containsExactly(new TagRefModel(ownGroup, "X-Verbund", "#22C55E", true));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 Thema 6: eigenes Detail zeigt den globalen Tag der Dienstleisterfirma, nicht"
+          + " entfernbar; eigener und Altbestand entfernbar")
+  void i153_own_detail_foreign_global_tag_not_removable() {
+    final long taskId = 1547L;
+    final long providerFirm = 700L;
+    final UUID taskUuid = UUID.randomUUID();
+    final UUID providerGlobal = UUID.fromString("00000000-0000-0000-0000-000000001548");
+    final UUID ownGlobal = UUID.fromString("00000000-0000-0000-0000-000000001549");
+    final UUID legacyGlobal = UUID.fromString("00000000-0000-0000-0000-00000000154a");
+    when(taskRepository.findByUuid(taskUuid.toString()))
+        .thenReturn(Optional.of(task(taskId, taskUuid)));
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId)).thenReturn(List.of());
+    givenTags(
+        taskId,
+        new TaskTagRefRow(providerGlobal, "X-Global", null, providerFirm),
+        new TaskTagRefRow(ownGlobal, "D-Global", null, TENANT_ID),
+        new TaskTagRefRow(legacyGlobal, "Alt-Global", null, null));
+
+    final TaskDetailModel detail = service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
+
+    assertThat(detail.tags())
+        .containsExactly(
+            new TagRefModel(providerGlobal, "X-Global", null, false),
+            new TagRefModel(ownGlobal, "D-Global", null, true),
+            new TagRefModel(legacyGlobal, "Alt-Global", null, true));
+  }
+
+  private void givenTags(final long taskId, final TaskTagRefRow... rows) {
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId))
+        .thenReturn(java.util.Arrays.stream(rows).map(row -> row.uuid().toString()).toList());
+    when(tagAssignmentQueryRepository.findActiveTagRefsByTaskId(taskId)).thenReturn(List.of(rows));
+  }
+
+  private TaskDetailModel loadForeignDetail(final UUID taskUuid) {
+    TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
+    try {
+      return service.loadDetail(taskUuid, TENANT_ID, TENANT_UUID, USER_REF);
     } finally {
       TenantContextHolder.clear();
     }

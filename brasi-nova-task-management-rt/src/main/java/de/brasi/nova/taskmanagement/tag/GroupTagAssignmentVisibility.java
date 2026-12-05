@@ -12,14 +12,15 @@ import java.util.TreeSet;
 import java.util.UUID;
 
 /**
- * Anzeige-Filter fuer Verbund-Tag-Zuordnungen (Intake #153, Thema 4): ermittelt je Aufgabe die
- * Tag-UUIDs, die fuer den aktiven Mandanten ausgeblendet werden.
+ * Anzeige-Filter fuer Verbund-Tag-Zuordnungen (Intake #153, Thema 4 und 6): ermittelt je Aufgabe
+ * die Tag-UUIDs, die fuer die betrachtende Firma ausgeblendet werden.
  *
  * <p>Globale Tags kommen in den Zeilen nicht vor und bleiben damit immer sichtbar. Eine
- * Verbund-Zuordnung ist sichtbar, wenn {@link TagVisibilityPolicy#isAssignmentVisible} gilt; der
- * Status des Tags spielt keine Rolle (deaktivierte Tags bleiben an der Aufgabe sichtbar). Fehlt der
- * aktive Mandant, werden alle Verbund-Zuordnungen ausgeblendet (fail-closed). Fehlt die setzende
- * Firma (Altbestand), gilt der Mandant der Aufgabe, also der aktive Mandant.
+ * Verbund-Zuordnung ist sichtbar, wenn {@link TagVisibilityPolicy#isAssignmentVisible} gilt
+ * (Eigentuemer, setzende Firma, Betrachter, Mandant der Aufgabe); der Status des Tags spielt keine
+ * Rolle (deaktivierte Tags bleiben an der Aufgabe sichtbar). Fehlt der Betrachter oder der Mandant
+ * der Aufgabe, werden alle Verbund-Zuordnungen ausgeblendet (fail-closed). Fehlt die setzende Firma
+ * (Altbestand), gilt der Mandant der Aufgabe als setzende Firma, nicht der Betrachter.
  */
 public final class GroupTagAssignmentVisibility {
 
@@ -30,20 +31,23 @@ public final class GroupTagAssignmentVisibility {
    *
    * @param rows Verbund-Tag-Zuordnungen ({@code findGroupTagRowsByTaskIds})
    * @param policy Sichtbarkeitsregel; wird nur bei nicht leeren Zeilen gefragt
-   * @param viewerFirmId aktiver Mandant, {@code null} wenn unbekannt
+   * @param viewerFirmId betrachtende Firma, {@code null} wenn unbekannt
+   * @param taskTenantId Mandant der Aufgaben ({@code TASK.TENANT_ID}), {@code null} wenn unbekannt;
+   *     im eigenen Pfad gleich dem Betrachter
    * @return Aufgaben-ID -&gt; auszublendende Tag-UUIDs; leer, wenn nichts auszublenden ist
    */
   public static Map<Long, Set<UUID>> hiddenTagUuidsByTask(
       final List<GroupTagAssignmentRow> rows,
       final TagVisibilityPolicy policy,
-      final Long viewerFirmId) {
+      final Long viewerFirmId,
+      final Long taskTenantId) {
     if (rows == null || rows.isEmpty()) {
       return Map.of();
     }
     final TagVisibilityPolicy scoped = policy.scoped();
     final Map<Long, Set<UUID>> hidden = new HashMap<>();
     for (final GroupTagAssignmentRow row : rows) {
-      if (!isVisible(row, scoped, viewerFirmId)) {
+      if (!isVisible(row, scoped, viewerFirmId, taskTenantId)) {
         hidden.computeIfAbsent(row.taskId(), id -> new HashSet<>()).add(row.tagUuid());
       }
     }
@@ -52,13 +56,14 @@ public final class GroupTagAssignmentVisibility {
 
   /**
    * Ermittelt die Eigentuemer, deren Tags fuer den aktiven Mandanten sichtbar sind (Archivsuche).
-   * Gleiche Regel wie die Anzeige ({@link TagVisibilityPolicy#isAssignmentVisible}, ohne setzende
-   * Firma wie bei Altbestand: es gilt der aktive Mandant), damit Suchtreffer und angezeigte
-   * Zuordnungen zusammenpassen.
+   * Gleiche Regel wie die Anzeige ({@link TagVisibilityPolicy#isAssignmentVisible}) im eigenen
+   * Pfad: Betrachter, setzende Firma und Mandant der Aufgabe sind der aktive Mandant, damit
+   * Suchtreffer und angezeigte Zuordnungen zusammenpassen.
    *
-   * <p>Ebene 2 wertet nur den Eigentuemer aus. Sobald die Regel die setzende Firma auswertet (Thema
-   * 6), reicht die Eigentuemer-Menge nicht mehr; dann braucht die Archivsuche eine Bedingung zur
-   * setzenden Firma.
+   * <p>Das Archiv listet nur Aufgaben mit eigener Beteiligung im aktiven Mandanten; Betrachter und
+   * Mandant der Aufgabe fallen dort zusammen, die Eigentuemer-Menge ist fuer diesen Pfad exakt. Die
+   * Archivsuche fremder Teilnehmer (Betrachter ungleich Mandant der Aufgabe) braucht dagegen eine
+   * Bedingung zur setzenden Firma und gehoert ins Folgethema {@code tm-foreign-participants-inbox}.
    *
    * @param ownerIds Eigentuemer der Verbund-Tags ({@code findGroupTagOwnerIds}), darf leer sein
    * @param policy Sichtbarkeitsregel; wird nur bei nicht leerer Menge und bekanntem Mandanten
@@ -79,7 +84,7 @@ public final class GroupTagAssignmentVisibility {
     for (final Long ownerId : new TreeSet<>(ownerIds)) {
       if (ownerId != null
           && ownerId.longValue() != TagVisibilityPolicy.GLOBAL_OWNER
-          && scoped.isAssignmentVisible(ownerId, viewerFirmId, viewerFirmId)) {
+          && scoped.isAssignmentVisible(ownerId, viewerFirmId, viewerFirmId, viewerFirmId)) {
         visible.add(ownerId);
       }
     }
@@ -87,12 +92,16 @@ public final class GroupTagAssignmentVisibility {
   }
 
   private static boolean isVisible(
-      final GroupTagAssignmentRow row, final TagVisibilityPolicy policy, final Long viewerFirmId) {
-    if (viewerFirmId == null || row.ownerTenantId() == null) {
+      final GroupTagAssignmentRow row,
+      final TagVisibilityPolicy policy,
+      final Long viewerFirmId,
+      final Long taskTenantId) {
+    if (viewerFirmId == null || taskTenantId == null || row.ownerTenantId() == null) {
       return false;
     }
     final long settingFirmId =
-        row.settingFirmId() != null ? row.settingFirmId() : viewerFirmId.longValue();
-    return policy.isAssignmentVisible(row.ownerTenantId(), settingFirmId, viewerFirmId);
+        row.settingFirmId() != null ? row.settingFirmId() : taskTenantId.longValue();
+    return policy.isAssignmentVisible(
+        row.ownerTenantId(), settingFirmId, viewerFirmId, taskTenantId);
   }
 }

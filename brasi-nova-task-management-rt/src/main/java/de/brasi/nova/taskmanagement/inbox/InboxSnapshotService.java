@@ -543,15 +543,18 @@ public class InboxSnapshotService {
    * Blendet Verbund-Tag-Zuordnungen aus, die fuer den aktiven Mandanten unsichtbar sind (Intake
    * #153, Thema 4). Globale und deaktivierte Tags bleiben wie bisher sichtbar. Ohne Verbund-Zeilen
    * bleibt die Liste unveraendert; ohne Mandanten-Kontext werden alle Verbund-Zuordnungen
-   * ausgeblendet (fail-closed).
+   * ausgeblendet (fail-closed). Die Inbox listet Aufgaben des aktiven Mandanten: Betrachter und
+   * Mandant der Aufgabe sind beide der Kontext-Mandant (Thema 6 ohne neue Wirkung).
    */
   private List<TaskTagUuidRow> visibleTagRows(
       final List<TaskTagUuidRow> tagRows, final List<Long> taskIds) {
+    final Long contextTenantId = TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
     final Map<Long, Set<UUID>> hidden =
         GroupTagAssignmentVisibility.hiddenTagUuidsByTask(
             tagAssignmentQueryRepository.findGroupTagRowsByTaskIds(taskIds),
             tagVisibilityPolicy,
-            TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+            contextTenantId,
+            contextTenantId);
     if (hidden.isEmpty()) {
       return tagRows;
     }

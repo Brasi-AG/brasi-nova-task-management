@@ -61,9 +61,9 @@ import org.springframework.web.context.WebApplicationContext;
  * <ul>
  *   <li>Detail 200 mit {@code update}/{@code add-comment}, ohne {@code participants}/{@code
  *       assignees} und ohne {@code pin}/{@code flag}/{@code mute} (Entscheid 8a); Tags von D
- *       sichtbar, {@code source} fehlt (Entscheide 8b/8c)
- *   <li>Kommentare lesen 200, Titel patchen 204 (Verlauf in D), {@code tagIds} wird ignoriert (8b),
- *       Kommentar anlegen 201
+ *       sichtbar mit {@code removable=false} (Thema 6), {@code source} fehlt (Entscheid 8c)
+ *   <li>Kommentare lesen 200, Titel patchen 204 (Verlauf in D), {@code tagIds: []} laesst die
+ *       Zuordnungen des Dienstleisters unveraendert (Thema 6, loest 8b ab), Kommentar anlegen 201
  *   <li>Beteiligte aufnehmen 403, Marker 403, „gesehen“ 204 ohne {@code TASK_USER_STATE}-Zeile
  *   <li>Austritt mit Uebergabe an ein echtes D-Mitglied 204 (der Mitgliedscheck laeuft unter D)
  *   <li>beendete Beziehung: Detail 200 ohne Schreib-Links, Patch und Kommentar 404
@@ -280,6 +280,10 @@ class ForeignParticipantAccessIT {
     assertThat(tags.isArray()).as("tags. Body=" + root).isTrue();
     assertThat(tags.size()).isEqualTo(1);
     assertThat(tags.get(0).path("id").asText()).isEqualTo(tagRef.toString());
+    assertThat(tags.get(0).path("removable").isBoolean()).as("removable. Tag=" + tags).isTrue();
+    assertThat(tags.get(0).path("removable").asBoolean())
+        .as("Zuordnung von D fuer X nicht entfernbar (Thema 6)")
+        .isFalse();
     assertThat(root.path("source").isMissingNode() || root.path("source").isNull())
         .as("source im Fremdpfad ausgeblendet. Body=" + root)
         .isTrue();
@@ -291,7 +295,8 @@ class ForeignParticipantAccessIT {
   @Test
   @DisplayName(
       "fremder_teilnehmer_schreibt_unter_d: Kommentare 200, Patch Titel 204 mit Verlauf in D,"
-          + " Patch mit tagIds 204 und Tags unveraendert, Kommentar 201")
+          + " Patch mit tagIds=[] 204 und Zuordnungen des Dienstleisters unveraendert, Kommentar"
+          + " 201")
   void fremder_teilnehmer_schreibt_unter_d() throws Exception {
     final MockMvc mvc = buildMvc();
     final ObjectMapper om = new ObjectMapper();
@@ -316,13 +321,17 @@ class ForeignParticipantAccessIT {
         .allSatisfy(
             row -> assertThat(((Number) row.get("TENANT_ID")).longValue()).isEqualTo(TENANT_D_ID));
 
-    // Entscheid 8b: tagIds eines fremden Teilnehmers werden ignoriert, kein 403
+    // Thema 6 (loest Entscheid 8b ab): tagIds von X sind die Wunschmenge der Zuordnungen von X;
+    // die Zuordnungen des Dienstleisters bleiben bei [] unveraendert, kein 403
     patchTask(mvc, tokenX, taskId, om.writeValueAsString(Map.of("tagIds", List.of())))
         .andExpect(status().isNoContent());
     assertThat(activeTagAssignments(taskDbId)).isEqualTo(1);
     final JsonNode tagsForD = getDetail(mvc, tokenD(), taskId).path("tags");
     assertThat(tagsForD.size()).isEqualTo(1);
     assertThat(tagsForD.get(0).path("id").asText()).isEqualTo(tagRef.toString());
+    assertThat(tagsForD.get(0).path("removable").asBoolean())
+        .as("Zuordnung von D fuer D entfernbar. Tag=" + tagsForD.get(0))
+        .isTrue();
 
     mvc.perform(
             post("/api/v1/tasks/" + taskId + "/comments")
