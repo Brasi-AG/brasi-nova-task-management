@@ -922,6 +922,7 @@ class InboxSnapshotServiceTest {
             eq(1),
             eq("%abc%"),
             any(),
+            any(),
             eq(asOf),
             eq(lastActivity),
             eq(lastExternal),
