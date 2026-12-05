@@ -375,4 +375,35 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
           "SELECT * FROM [dbo].[TASK] WITH (UPDLOCK, ROWLOCK)"
               + " WHERE TENANT_ID = :tenantId AND ID = :taskId")
   List<Task> lockById(@Param("taskId") Long taskId);
+
+  // ---- Benachrichtigungen: Aufgaben-UUIDs mandantenuebergreifend (Intake #153) ------------
+
+  /**
+   * Liefert zu internen Aufgaben-IDs je die externe UUID, mandantenuebergreifend. Grundlage der
+   * Benachrichtigungsliste: die Benachrichtigungen eines fremden Teilnehmers X liegen im Mandanten
+   * X, zeigen aber auf Aufgaben des Dienstleisters D; im Kontext von X waere eine solche Aufgabe
+   * nicht sichtbar und ihre UUID fehlte.
+   *
+   * <p>Bewusst mandantenuebergreifend ({@link GlobalQuery}) und daher OHNE {@code :tenantId}; darf
+   * nur im System-Scope ({@code TenantContextHolder.runAsSystem(...)}) laufen. Die IDs stammen aus
+   * den eigenen Benachrichtigungen des Aufrufers; geliefert wird nur die UUID, kein weiteres
+   * Aufgabenfeld. Kein {@code ENTITY_STATUS}-Filter: Paritaet mit dem bisherigen {@code
+   * findAllById}.
+   *
+   * <p>{@code taskIds} darf NIE leer sein (MSSQL {@code IN ()} -> Syntaxfehler); der Aufrufer
+   * ({@code NotificationQueryService}) fragt bei leerer Menge nicht an.
+   *
+   * @param taskIds interne Aufgaben-IDs (nicht leer)
+   * @return je gefundener Aufgabe ein {@code (taskId, taskUuid)}-Paar
+   */
+  @NovaQuery(
+      value = "SELECT ID AS taskId, EXTERNALID AS taskUuid FROM TASK WHERE ID IN (:taskIds)",
+      mssql =
+          "SELECT ID AS taskId, EXTERNALID AS taskUuid FROM [dbo].[TASK]"
+              + " WHERE ID IN (:taskIds)")
+  @GlobalQuery(
+      reason =
+          "Benachrichtigungen von X koennen auf Aufgaben in D zeigen; die Ids stammen aus den"
+              + " eigenen Benachrichtigungen von X, liefert nur die UUID.")
+  List<TaskIdUuidRow> findUuidsByIds(@Param("taskIds") Collection<Long> taskIds);
 }
