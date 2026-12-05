@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -451,6 +452,90 @@ class AttachmentCommandServiceTest {
     assertThatThrownBy(() -> service.remove(TASK_UUID, ATT_UUID))
         .isInstanceOf(PermissionDeniedException.class);
     verify(attachmentRepo, never()).save(any(TaskAttachment.class));
+  }
+
+  private static final long OTHER_FIRM = 777L;
+  private static final UUID FOREIGN_READER =
+      UUID.fromString("f0000000-0000-4000-8000-000000000006");
+  private static final UUID FOREIGN_ARCHIVE_READER =
+      UUID.fromString("f0000000-0000-4000-8000-000000000007");
+
+  @Test
+  void i153_upload_bumps_foreign_readers_in_their_own_firm_and_not_in_task_tenant() {
+    when(foreignRecipientReader.readers(TASK_ID, TENANT))
+        .thenReturn(Map.of(OTHER_FIRM, List.of(FOREIGN_READER, FOREIGN_ARCHIVE_READER)));
+
+    service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    verify(generation)
+        .bumpSorted(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, FOREIGN_READER, FOREIGN_ARCHIVE_READER)));
+    verify(signal)
+        .invalidate(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, FOREIGN_READER, FOREIGN_ARCHIVE_READER)));
+    // Mandant der Aufgabe: nur die eigenen Leser, keine fremden.
+    assertThat(bumpedRefs()).containsExactlyInAnyOrder(READER_1, ARCHIVE_READER, ACTOR);
+    assertThat(signalledRefs()).containsExactlyInAnyOrder(READER_1, ARCHIVE_READER, ACTOR);
+    verify(generation, times(2)).bumpSorted(anyLong(), any());
+  }
+
+  @Test
+  void i153_remove_bumps_foreign_readers_in_their_own_firm() {
+    final TaskAttachment attachment = existing(ACTOR, null);
+    when(attachmentRepo.findActiveByTaskIdAndUuid(TASK_ID, ATT_UUID))
+        .thenReturn(List.of(attachment));
+    when(participantRepo.findByTaskIdAndParticipantRef(TASK_ID, ACTOR))
+        .thenReturn(List.of(participant(ACTOR, false)));
+    when(foreignRecipientReader.readers(TASK_ID, TENANT))
+        .thenReturn(Map.of(OTHER_FIRM, List.of(FOREIGN_READER)));
+
+    service.remove(TASK_UUID, ATT_UUID);
+
+    verify(generation)
+        .bumpSorted(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, FOREIGN_READER)));
+    verify(signal)
+        .invalidate(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, FOREIGN_READER)));
+    assertThat(bumpedRefs()).containsExactlyInAnyOrder(READER_1, ARCHIVE_READER, ACTOR);
+    verify(generation, times(2)).bumpSorted(anyLong(), any());
+  }
+
+  @Test
+  void i153_foreign_actor_upload_bumps_actor_and_foreign_readers_once_in_own_firm() {
+    givenForeignWrite();
+    // Fremde Zeilen in D: der Akteur und eine weitere Person derselben Firma X.
+    when(foreignRecipientReader.readers(TASK_ID, FOREIGN_TASK_TENANT))
+        .thenReturn(Map.of(TENANT, List.of(ACTOR, FOREIGN_READER)));
+
+    service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    // Firma X: genau ein Bump und ein Signal fuer Akteur und fremden Leser zusammen.
+    verify(generation, times(1))
+        .bumpSorted(
+            eq(TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR, FOREIGN_READER)));
+    verify(signal, times(1))
+        .invalidate(
+            eq(TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR, FOREIGN_READER)));
+    // Mandant D: nur die eigenen Leser, der fremde Akteur nicht.
+    verify(generation, times(1))
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, READER_1, ARCHIVE_READER)));
+    verify(generation, times(2)).bumpSorted(anyLong(), any());
+  }
+
+  /** Die Sammlung enthaelt genau die genannten Personen, ohne weitere. */
+  private static boolean isExactly(final Collection<?> actual, final UUID... expected) {
+    return actual.size() == expected.length && actual.containsAll(List.of(expected));
   }
 
   /** Die Aufgabe liegt in D; der Akteur aus X erreicht sie per WRITE (laufende Beziehung). */
