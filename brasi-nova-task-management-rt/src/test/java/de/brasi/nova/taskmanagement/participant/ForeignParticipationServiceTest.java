@@ -155,6 +155,63 @@ class ForeignParticipationServiceTest {
         .isEqualTo(ForeignParticipationStatus.NONE);
   }
 
+  @Test
+  @DisplayName("Zeilen in X (laufend) und Y (beendet): je Firma wird nur die eigene Zeile gewaehlt")
+  void firmVariantConsidersOnlyRowsOfThatFirm() {
+    when(participants.findForeignPersonRows(TASK_ID, USER))
+        .thenReturn(
+            List.of(row(PROVIDER_ID, SERVED_ID, null), row(PROVIDER_ID, SECOND_SERVED_ID, null)));
+    when(policy.currentReason(PROVIDER_ID, SERVED_ID))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(policy.currentReason(PROVIDER_ID, SECOND_SERVED_ID)).thenReturn(Optional.empty());
+
+    final ForeignParticipation x = service.check(TASK_ID, PROVIDER_ID, USER, SERVED_ID);
+    final ForeignParticipation y = service.check(TASK_ID, PROVIDER_ID, USER, SECOND_SERVED_ID);
+    final ForeignParticipation strongest = service.check(TASK_ID, PROVIDER_ID, USER);
+
+    assertThat(x.status()).isEqualTo(ForeignParticipationStatus.ACTIVE);
+    assertThat(x.firmTenantId()).isEqualTo(SERVED_ID);
+    assertThat(y.status()).isEqualTo(ForeignParticipationStatus.ENDED);
+    assertThat(y.firmTenantId()).isEqualTo(SECOND_SERVED_ID);
+    assertThat(strongest.firmTenantId())
+        .as("ohne Firma gewinnt die staerkste")
+        .isEqualTo(SERVED_ID);
+  }
+
+  @Test
+  @DisplayName("Firmenvariante: staerkere Zeile in Y verdraengt die Zeile in X nicht")
+  void firmVariantIsNotDisplacedByStrongerRowOfOtherFirm() {
+    when(participants.findForeignPersonRows(TASK_ID, USER))
+        .thenReturn(
+            List.of(
+                row(PROVIDER_ID, SERVED_ID, ExitKind.HANDOVER),
+                row(PROVIDER_ID, SECOND_SERVED_ID, null)));
+    when(policy.currentReason(anyLong(), anyLong()))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
+
+    final ForeignParticipation x = service.check(TASK_ID, PROVIDER_ID, USER, SERVED_ID);
+
+    assertThat(service.check(TASK_ID, PROVIDER_ID, USER).firmTenantId())
+        .as("ueber alle Firmen gewinnt Y (bearbeitbar)")
+        .isEqualTo(SECOND_SERVED_ID);
+    assertThat(x.firmTenantId()).isEqualTo(SERVED_ID);
+    assertThat(x.exited()).isTrue();
+  }
+
+  @Test
+  @DisplayName("Firmenvariante ohne Zeile der Firma: NONE")
+  void firmVariantWithoutRowOfFirmIsNone() {
+    when(participants.findForeignPersonRows(TASK_ID, USER))
+        .thenReturn(List.of(row(PROVIDER_ID, SECOND_SERVED_ID, null)));
+    when(policy.currentReason(anyLong(), anyLong()))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
+
+    final ForeignParticipation result = service.check(TASK_ID, PROVIDER_ID, USER, SERVED_ID);
+
+    assertThat(result.status()).isEqualTo(ForeignParticipationStatus.NONE);
+    assertThat(result.isForeign()).isFalse();
+  }
+
   private static TaskParticipant row(
       final long taskTenantId, final long participantTenantId, final ExitKind exitKind) {
     final TaskParticipant p = new TaskParticipant();

@@ -225,7 +225,7 @@ class TaskMembershipGuardTest {
   }
 
   private void givenParticipation(final ForeignParticipation participation) {
-    when(foreignParticipationService.check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR))
+    when(foreignParticipationService.check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR, TENANT_ID))
         .thenReturn(participation);
   }
 
@@ -311,7 +311,7 @@ class TaskMembershipGuardTest {
     givenTask(FOREIGN_TASK_TENANT_ID, EntityState.DEACTIVE);
 
     assertThat(guard.resolveForeign(TASK_UUID, TENANT_ID, ACTOR, Mode.READ)).isEmpty();
-    verify(foreignParticipationService, never()).check(anyLong(), anyLong(), any());
+    verify(foreignParticipationService, never()).check(anyLong(), anyLong(), any(), anyLong());
   }
 
   @Test
@@ -321,7 +321,7 @@ class TaskMembershipGuardTest {
     givenTask(TENANT_ID, EntityState.ACTIVE);
 
     assertThat(guard.resolveForeign(TASK_UUID, TENANT_ID, ACTOR, Mode.READ)).isEmpty();
-    verify(foreignParticipationService, never()).check(anyLong(), anyLong(), any());
+    verify(foreignParticipationService, never()).check(anyLong(), anyLong(), any(), anyLong());
   }
 
   @Test
@@ -331,7 +331,7 @@ class TaskMembershipGuardTest {
     when(taskRepository.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
 
     assertThat(guard.resolveForeign(TASK_UUID, TENANT_ID, ACTOR, Mode.READ)).isEmpty();
-    verify(foreignParticipationService, never()).check(anyLong(), anyLong(), any());
+    verify(foreignParticipationService, never()).check(anyLong(), anyLong(), any(), anyLong());
   }
 
   @Test
@@ -397,5 +397,52 @@ class TaskMembershipGuardTest {
     assertThat(guard.isForeignWriteMember(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR)).isFalse();
 
     verifyNoInteractions(foreignParticipationService);
+  }
+
+  @Test
+  @DisplayName(
+      "Zeilen in X und Y: Kontext X fragt die Beteiligung der Firma X ab und ist praesent, Kontext Y"
+          + " nur mit der Zeile der Firma Y")
+  void resolve_foreign_asks_only_the_context_firm() {
+    final TaskMembershipGuard guard = foreignGuard();
+    givenTask(FOREIGN_TASK_TENANT_ID, EntityState.ACTIVE);
+    // Ueber alle Firmen gewaehlt waere die staerkere Beteiligung in Y; die Firmenvariante liefert
+    // je Firma die eigene Zeile.
+    when(foreignParticipationService.check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR))
+        .thenReturn(active(OTHER_TENANT_ID, false));
+    givenParticipation(active(TENANT_ID, true));
+    when(foreignParticipationService.check(
+            TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR, OTHER_TENANT_ID))
+        .thenReturn(active(OTHER_TENANT_ID, false));
+
+    final Optional<ForeignTaskAccess> contextX =
+        guard.resolveForeign(TASK_UUID, TENANT_ID, ACTOR, Mode.READ);
+    assertThat(contextX).isPresent();
+    assertThat(contextX.get().ended()).isFalse();
+    assertThat(guard.resolveForeign(TASK_UUID, TENANT_ID, ACTOR, Mode.WRITE))
+        .as("in X ausgetreten: Bearbeiten nicht, trotz staerkerer Zeile in Y")
+        .isEmpty();
+    verify(foreignParticipationService, times(2))
+        .check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR, TENANT_ID);
+
+    TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, OTHER_TENANT_ID));
+    assertThat(guard.resolveForeign(TASK_UUID, OTHER_TENANT_ID, ACTOR, Mode.WRITE)).isPresent();
+    verify(foreignParticipationService)
+        .check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR, OTHER_TENANT_ID);
+    verify(foreignParticipationService, never()).check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR);
+  }
+
+  @Test
+  @DisplayName("isForeignWriteMember fragt die Beteiligung der Firma des Kontext-Mandanten ab")
+  void is_foreign_write_member_asks_only_the_context_firm() {
+    final TaskMembershipGuard guard = foreignGuard();
+    when(foreignParticipationService.check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR))
+        .thenReturn(active(OTHER_TENANT_ID, false));
+    givenParticipation(active(TENANT_ID, false));
+
+    final boolean member = guard.isForeignWriteMember(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR);
+
+    assertThat(member).isTrue();
+    verify(foreignParticipationService, never()).check(TASK_ID, FOREIGN_TASK_TENANT_ID, ACTOR);
   }
 }

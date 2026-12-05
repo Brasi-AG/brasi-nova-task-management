@@ -41,8 +41,10 @@ import org.springframework.stereotype.Component;
  * im Kontext-Mandanten X erhaelt Zugang zu einer Aufgabe im Mandanten D nur, wenn {@link
  * ForeignParticipationService#check} eine fremde Beteiligung meldet, deren Firma GLEICH dem
  * Kontext-Mandanten X ist (sonst koennte ein Nutzer aus Mandant Y mit der Beteiligung von X
- * zugreifen), und die Beteiligung fuer den Modus reicht ({@link Mode#READ}: aktiv oder beendet;
- * {@link Mode#WRITE}: aktiv und nicht ausgetreten). Die Aufgabe wird dafuer unter {@code
+ * zugreifen). Die Pruefung betrachtet nur Zeilen der Firma X ({@code check} mit Firma), damit eine
+ * staerkere Beteiligung derselben Person in einer anderen Firma die von X nicht verdraengt. Die
+ * Beteiligung muss fuer den Modus reichen ({@link Mode#READ}: aktiv oder beendet; {@link
+ * Mode#WRITE}: aktiv und nicht ausgetreten). Die Aufgabe wird dafuer unter {@code
  * runAsSystem} geladen; im Kontext-Mandanten gefundene oder deaktivierte Aufgaben liefern keinen
  * Fremdzugang. Ohne die Fremd-Abhaengigkeiten (alter Konstruktor, fehlende Beans) ist der Fremdpfad
  * abgeschaltet: {@link #resolveForeign} liefert leer, {@link #isForeignWriteMember} {@code false}.
@@ -194,7 +196,7 @@ public class TaskMembershipGuard {
       return Optional.empty();
     }
     final ForeignParticipation participation =
-        foreignParticipationService.check(task.getId(), taskTenantId, actorRef);
+        foreignParticipationService.check(task.getId(), taskTenantId, actorRef, contextTenantId);
     if (!grants(participation, contextTenantId, mode)) {
       return Optional.empty();
     }
@@ -225,7 +227,7 @@ public class TaskMembershipGuard {
       return false;
     }
     final ForeignParticipation participation =
-        foreignParticipationService.check(taskId, taskTenantId, actorRef);
+        foreignParticipationService.check(taskId, taskTenantId, actorRef, contextTenant.get());
     return grants(participation, contextTenant.get(), Mode.WRITE);
   }
 
