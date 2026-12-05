@@ -78,8 +78,10 @@ public class GroupTagController {
   @Operation(
       summary = "Verbund-Tags auflisten",
       description =
-          "Liefert die Verbund-Tags der obersten Mutter des aktiven Mandanten, auch deaktivierte"
-              + " (modelState), zur Pflege. Erfordert GROUP_TAG_ADMIN-Berechtigung.")
+          "Liefert die Verbund-Tags, deren Eigentuemer-Firma mit dem aktiven Mandanten eine"
+              + " oberste Mutter teilt, auch deaktivierte (modelState), zur Pflege. Das sind die"
+              + " Tags der aktuellen obersten Mutter und die frueherer Eigentuemer, solange sie im"
+              + " selben Verbund liegen. Erfordert GROUP_TAG_ADMIN-Berechtigung.")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",

@@ -119,7 +119,8 @@ public class TagController {
               + " Die Tag-Items liegen unter _embedded.tags; jedes Item traegt eine optionale"
               + " UI-Farbe (color als Hex) und einen optionalen severityCode (null bei"
               + " color-only/neutralem Tag) sowie - permission-gegatet (TAG_ADMIN) - additive"
-              + " Affordance-_links (update/deactivate/delete am Item, create am Collection-Level).")
+              + " Affordance-_links (create am Collection-Level; update/deactivate/delete am Item"
+              + " nur an globalen Tags, Verbund-Tags werden ueber /api/v1/group-tags gepflegt).")
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
