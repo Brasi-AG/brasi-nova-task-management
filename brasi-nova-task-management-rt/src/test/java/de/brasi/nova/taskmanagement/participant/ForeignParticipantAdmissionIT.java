@@ -363,7 +363,7 @@ class ForeignParticipantAdmissionIT {
     assertThat(((Number) rows.get(0).get("TENANT_ID")).longValue()).isEqualTo(TENANT_D_ID);
     assertThat(((Number) rows.get(0).get("PARTICIPANT_TENANT_ID")).longValue())
         .isEqualTo(TENANT_X_ID);
-    assertThat(((Number) rows.get(0).get("ASSIGNEE_FLAG")).intValue()).isEqualTo(1);
+    assertThat(rows.get(0).get("ASSIGNEE_FLAG")).isEqualTo(Boolean.TRUE);
     assertThat(rows.get(0).get("EXIT_KIND")).isNull();
   }
 
