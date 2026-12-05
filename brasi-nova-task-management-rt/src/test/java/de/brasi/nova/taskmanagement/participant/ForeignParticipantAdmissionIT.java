@@ -61,8 +61,8 @@ import org.springframework.web.context.WebApplicationContext;
  *   <li>{@link TaskParticipantQueryRepository#findForeignPersonRows} liefert diese Zeile unter
  *       {@code runAsSystem}
  *   <li>Nutzer einer nicht betreuten Firma Y -> 400, keine Zeile
- *   <li>zweiter Dienstleister E (ID ungleich 1) nimmt Nutzer seiner Firma Z auf -> 204, Nutzer
- *       von X -> 400
+ *   <li>zweiter Dienstleister E (ID ungleich 1) nimmt Nutzer seiner Firma Z auf -> 204, Nutzer von
+ *       X -> 400
  *   <li>D setzt einen Nutzer von X per {@code PUT /assignees} mit {@code assigneeFirms} -> 204,
  *       Zeile mit {@code ASSIGNEE_FLAG} = 1
  *   <li>Aufnahme ohne Firmenfeld (eigener Nutzer in D) -> unveraendert 204
