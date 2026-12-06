@@ -1,17 +1,18 @@
 package de.brasi.nova.taskmanagement.notification;
 
-import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.entity.TaskNotification;
 import de.brasi.nova.taskmanagement.notification.model.NotificationModel;
 import de.brasi.nova.taskmanagement.notification.model.NotificationPage;
 import de.brasi.nova.taskmanagement.paging.CursorCollectionModel;
 import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.repository.BaseTaskNotificationRepository;
-import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.NotificationQueryRepository;
+import de.brasi.nova.taskmanagement.repository.TaskIdUuidRow;
+import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
@@ -57,7 +58,7 @@ public class NotificationQueryService {
 
   private final NotificationQueryRepository queryRepository;
   private final BaseTaskNotificationRepository notificationRepository;
-  private final BaseTaskRepository taskRepository;
+  private final TaskKeysetQueryRepository taskRepository;
   private final DictionaryCodeResolver resolver;
   private final AuditTimeConverter auditTimeConverter;
 
@@ -65,7 +66,7 @@ public class NotificationQueryService {
   public NotificationQueryService(
       final NotificationQueryRepository queryRepository,
       final BaseTaskNotificationRepository notificationRepository,
-      final BaseTaskRepository taskRepository,
+      final TaskKeysetQueryRepository taskRepository,
       final DictionaryCodeResolver resolver,
       final AuditTimeConverter auditTimeConverter) {
     this.queryRepository = queryRepository;
@@ -245,9 +246,11 @@ public class NotificationQueryService {
   /**
    * Laedt alle Task-UUIDs fuer die gegebene Seite in EINEM Batch-Aufruf vor (F-P2b-Fix).
    *
-   * <p>Ermittelt die distinct nicht-null {@code taskId}s der Seite, laedt die {@link Task}-Entities
-   * per {@code findAllById} (batch) und baut eine ID-zu-UUID-Map auf. Null-safe: fehlt ein Task in
-   * der DB, fehlt sein Eintrag in der Map (toModel liefert null).
+   * <p>Ermittelt die distinct nicht-null {@code taskId}s der Seite, laedt ihre UUIDs per {@code
+   * findUuidsByIds} (batch, System-Scope, mandantenuebergreifend) und baut eine ID-zu-UUID-Map auf.
+   * Der System-Scope ist noetig, weil Benachrichtigungen fremder Teilnehmer auf Aufgaben eines
+   * anderen Mandanten (des Dienstleisters) zeigen. Null-safe: fehlt ein Task in der DB, fehlt sein
+   * Eintrag in der Map (toModel liefert null).
    *
    * @param page die Notification-Entities der aktuellen Seite
    * @return Map von interner Task-ID zu externer Task-UUID
@@ -263,10 +266,14 @@ public class NotificationQueryService {
       return Map.of();
     }
 
-    final List<Task> tasks = taskRepository.findAllById(taskIds);
-    final Map<Long, UUID> result = new HashMap<>(tasks.size() * 2);
-    for (final Task t : tasks) {
-      result.put(t.getId(), t.getUuid());
+    // System-Scope: Benachrichtigungen fremder Teilnehmer zeigen auf Aufgaben des Dienstleisters,
+    // im Mandanten des Empfaengers waeren sie nicht sichtbar. Die Ids stammen aus den eigenen
+    // Benachrichtigungen des Empfaengers; die Abfrage liefert nur die UUID.
+    final List<TaskIdUuidRow> rows =
+        TenantContextHolder.runAsSystem(() -> taskRepository.findUuidsByIds(taskIds));
+    final Map<Long, UUID> result = new HashMap<>(rows.size() * 2);
+    for (final TaskIdUuidRow row : rows) {
+      result.put(row.taskId(), row.taskUuid());
     }
     return result;
   }

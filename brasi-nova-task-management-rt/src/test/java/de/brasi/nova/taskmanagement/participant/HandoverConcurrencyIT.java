@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
@@ -843,7 +844,9 @@ class HandoverConcurrencyIT {
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -861,7 +864,9 @@ class HandoverConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     void armTargetInjector(final Runnable injector, final UUID targetRef) {
@@ -1037,6 +1042,33 @@ class HandoverConcurrencyIT {
       };
     }
 
+    /**
+     * Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die Inbox- und
+     * Benachrichtigungs-Dienste dieses ITs.
+     */
+    @Bean
+    PersonalScope personalScope(
+        final FirmReadRepository firmReadRepository,
+        final InboxGenerationService inboxGenerationService,
+        final de.brasi.nova.taskmanagement.inbox.InboxSignalService inboxSignalService,
+        final NotificationService notificationService) {
+      return new PersonalScope(
+          firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
+    }
+
+    /** Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen. */
+    @Bean
+    ForeignRecipientReader foreignRecipientReader(
+        final TaskParticipantQueryRepository participantQueryRepository,
+        final TaskUserStateQueryRepository userStateQueryRepository,
+        final PersonalScope personalScope) {
+      return new ForeignRecipientReader(
+          participantQueryRepository,
+          userStateQueryRepository,
+          new ForeignParticipantPolicy(List.of()),
+          personalScope);
+    }
+
     @Bean
     TestAssigneeService testAssigneeService(
         final BaseTaskRepository taskRepository,
@@ -1053,7 +1085,9 @@ class HandoverConcurrencyIT {
         final TaskHistoryService taskHistoryService,
         final de.brasi.nova.taskmanagement.security.TaskMembershipGuard membershipGuard,
         final io.keel.framework.api.security.PermissionEvaluator permissionEvaluator,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
           new ForeignParticipantPolicy(List.of());
@@ -1076,7 +1110,9 @@ class HandoverConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
   }
 }

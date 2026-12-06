@@ -657,7 +657,8 @@ class TaskDetailServiceTest {
     }
     verify(sourceRegistry, never()).href(any(), any(), any(), any());
     verify(membershipGuard, never()).requireReadMember(any(), any(), anyLong());
-    verify(userStateQueryRepository, never()).findByTaskIdsAndUserRef(any(), any());
+    // Teil 2: die persoenliche Zeile wird genau einmal gelesen (in X, nicht zusaetzlich unter D).
+    verify(userStateQueryRepository).findByTaskIdsAndUserRef(List.of(taskId), USER_REF);
   }
 
   @Test
@@ -690,10 +691,112 @@ class TaskDetailServiceTest {
         .hasMessage("Aufgabe nicht gefunden.");
     service.markReadForUser(taskUuid, TENANT_ID, USER_REF, userStateService);
 
-    verify(membershipGuard)
+    // Teil 2: auch markReadForUser fragt den fremden Zugang (READ) ab -> je Aufruf einmal.
+    verify(membershipGuard, org.mockito.Mockito.times(2))
         .resolveForeign(taskUuid, TENANT_ID, USER_REF, TaskMembershipGuard.Mode.READ);
     verify(historyRepository, never()).findByTaskIdOrderByCreatedAtDesc(anyLong());
+    verify(userStateQueryRepository, never()).findByTaskIdsAndUserRef(any(), any());
     org.mockito.Mockito.verifyNoInteractions(userStateService);
+  }
+
+  // ---- Intake #153 Thema 5 Teil 2: persoenliche Daten des fremden Teilnehmers in X ----------
+  // X = TENANT_ID (Kontext, Firma der Beteiligung), D = FOREIGN_TASK_TENANT_ID.
+
+  @Test
+  @DisplayName("#153 Teil 2 fremd ACTIVE: Marker und lastSeenAt aus der State-Zeile in X")
+  void i153_foreign_active_detail_reads_markers_and_seen_in_person_tenant() {
+    assertForeignDetailReadsPersonalStateInX(1534L, activeParticipation());
+  }
+
+  @Test
+  @DisplayName("#153 Teil 2 fremd ENDED: Marker und lastSeenAt aus X (Lesen erlaubt), kein exit")
+  void i153_foreign_ended_detail_reads_markers_and_seen_in_person_tenant() {
+    assertForeignDetailReadsPersonalStateInX(1535L, endedParticipation());
+  }
+
+  @Test
+  @DisplayName("#153 Teil 2 markReadForUser fremd ACTIVE: READ_AT in X")
+  void i153_mark_read_foreign_active_writes_in_person_tenant() {
+    assertForeignMarkReadWritesInX(1536L, activeParticipation());
+  }
+
+  @Test
+  @DisplayName("#153 Teil 2 markReadForUser fremd ENDED: READ_AT in X (Lesen erlaubt)")
+  void i153_mark_read_foreign_ended_writes_in_person_tenant() {
+    assertForeignMarkReadWritesInX(1537L, endedParticipation());
+  }
+
+  @Test
+  @DisplayName("#153 Teil 2 markReadForUser ohne eigenen und fremden Zugang: kein READ_AT")
+  void i153_mark_read_without_foreign_access_writes_nothing() {
+    final UUID taskUuid = UUID.randomUUID();
+    final de.brasi.nova.taskmanagement.participant.UserStateService userStateService =
+        mock(de.brasi.nova.taskmanagement.participant.UserStateService.class);
+
+    service.markReadForUser(taskUuid, TENANT_ID, USER_REF, userStateService);
+
+    verify(membershipGuard)
+        .resolveForeign(taskUuid, TENANT_ID, USER_REF, TaskMembershipGuard.Mode.READ);
+    org.mockito.Mockito.verifyNoInteractions(userStateService);
+  }
+
+  private void assertForeignDetailReadsPersonalStateInX(
+      final long taskId, final ForeignParticipation participation) {
+    final UUID taskUuid = UUID.randomUUID();
+    givenForeign(taskUuid, foreignTask(taskId, taskUuid), participation);
+    when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskId(taskId)).thenReturn(List.of());
+    final TaskUserState state = userState(taskId, USER_REF, true, true, true);
+    // Berlin im Winter: UTC+1.
+    state.setSeenAt(LocalDateTime.of(2026, 1, 11, 8, 0, 0));
+    final AtomicReference<Long> tenantDuringRead = new AtomicReference<>();
+    final AtomicReference<Boolean> scopeDuringRead = new AtomicReference<>();
+    when(userStateQueryRepository.findByTaskIdsAndUserRef(List.of(taskId), USER_REF))
+        .thenAnswer(
+            inv -> {
+              tenantDuringRead.set(currentTenant());
+              scopeDuringRead.set(ForeignTaskAccess.foreignScopeActive());
+              return List.of(state);
+            });
+
+    final TaskDetailModel detail = loadForeignDetail(taskUuid);
+
+    assertThat(detail.isPinned()).isTrue();
+    assertThat(detail.isFlagged()).isTrue();
+    assertThat(detail.isMuted()).isTrue();
+    assertThat(detail.lastSeenAt()).isEqualTo(java.time.Instant.parse("2026-01-11T07:00:00Z"));
+    assertThat(detail.exit()).isNull();
+    // Gelesen im Mandanten der Person (X), nicht im Rumpf unter D.
+    assertThat(tenantDuringRead.get()).isEqualTo(TENANT_ID);
+    assertThat(scopeDuringRead.get()).isFalse();
+    verify(userStateQueryRepository).findByTaskIdsAndUserRef(List.of(taskId), USER_REF);
+    verify(userStateQueryRepository, never()).save(any());
+  }
+
+  private void assertForeignMarkReadWritesInX(
+      final long taskId, final ForeignParticipation participation) {
+    final UUID taskUuid = UUID.randomUUID();
+    givenForeign(taskUuid, foreignTask(taskId, taskUuid), participation);
+    final de.brasi.nova.taskmanagement.participant.UserStateService userStateService =
+        mock(de.brasi.nova.taskmanagement.participant.UserStateService.class);
+    final AtomicReference<Long> tenantDuringWrite = new AtomicReference<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              tenantDuringWrite.set(currentTenant());
+              return null;
+            })
+        .when(userStateService)
+        .markRead(taskId, USER_REF);
+
+    TenantContextHolder.setTenant(new TenantInfo(TENANT_UUID, TENANT_ID));
+    try {
+      service.markReadForUser(taskUuid, TENANT_ID, USER_REF, userStateService);
+    } finally {
+      TenantContextHolder.clear();
+    }
+
+    verify(userStateService).markRead(taskId, USER_REF);
+    assertThat(tenantDuringWrite.get()).isEqualTo(TENANT_ID);
+    verify(membershipGuard, never()).requireReadMember(any(), any(), anyLong());
   }
 
   @Test

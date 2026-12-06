@@ -146,8 +146,12 @@ public record TaskPatchInput(
                             + " Aufgabe), aktive Benutzer des eigenen Mandanten, die noch kein"
                             + " Mitglied sind, werden mit der Berechtigung TASK_WRITE als"
                             + " Beteiligte hinzugefuegt und erhalten die MENTION, sonst still"
-                            + " verworfen. Die aufrufende Person erhaelt keine MENTION. Unbekannte,"
-                            + " inaktive und mandantenfremde UUIDs werden still verworfen.",
+                            + " verworfen. Fremde Teilnehmer der Aufgabe mit Schreibrecht (laufende,"
+                            + " nicht ausgetretene Beteiligung ueber ihre eigene Firma) erhalten die"
+                            + " MENTION in ihrer Firma, werden aber nie als Beteiligte aufgenommen."
+                            + " Die aufrufende Person erhaelt keine MENTION. Unbekannte und inaktive"
+                            + " UUIDs sowie mandantenfremde UUIDs ohne eine solche Beteiligung werden"
+                            + " still verworfen.",
                     nullable = true),
             schema =
                 @Schema(

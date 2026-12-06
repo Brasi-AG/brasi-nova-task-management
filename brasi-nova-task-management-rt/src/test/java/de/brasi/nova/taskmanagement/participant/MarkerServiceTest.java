@@ -66,10 +66,22 @@ class MarkerServiceTest {
   @Mock private UserAccessor userAccessor;
   @Mock private TaskMembershipGuard membershipGuard;
 
+  private PersonalScope personalScope;
   private MarkerService markerService;
 
   @BeforeEach
   void setUp() {
+    // Echter PersonalScope (Kontext == Mandant der Person -> Arbeit laeuft direkt), als Spy, damit
+    // der Fremdpfad den Aufruf im Mandanten X belegen kann.
+    personalScope =
+        org.mockito.Mockito.spy(
+            new PersonalScope(
+                org.mockito.Mockito.mock(
+                    de.brasi.nova.taskmanagement.refentity.FirmReadRepository.class),
+                inboxGenerationService,
+                inboxSignalService,
+                org.mockito.Mockito.mock(
+                    de.brasi.nova.taskmanagement.notification.NotificationService.class)));
     markerService =
         new MarkerService(
             taskRepository,
@@ -78,7 +90,8 @@ class MarkerServiceTest {
             inboxSignalService,
             inboxGenerationService,
             userAccessor,
-            membershipGuard);
+            membershipGuard,
+            personalScope);
 
     final TenantInfo tenant = new TenantInfo(TENANT_UUID, TENANT_ID);
     TenantContextHolder.setTenant(tenant);
@@ -508,40 +521,108 @@ class MarkerServiceTest {
   private static final UUID FOREIGN_TASK_TENANT_UUID =
       UUID.fromString("00000153-0005-4000-8000-0000000b4d01");
 
-  /** Aufgabe in D, fuer den Akteur aus dem Kontext-Mandanten per READ aufloesbar. */
-  private void givenForeignRead() {
+  /**
+   * Aufgabe in D, fuer den Akteur aus dem Kontext-Mandanten X im angegebenen Modus aufloesbar. Der
+   * echte Guard liefert fuer WRITE nur bei laufender Beteiligung einen Zugang (ENDED -> leer).
+   */
+  private void givenForeign(
+      final TaskMembershipGuard.Mode mode, final ForeignParticipationStatus status) {
     final Task task = new Task();
     task.setId(TASK_DB_ID);
     task.setUuid(TASK_EXTERNAL_ID);
     task.setTenantId(FOREIGN_TASK_TENANT_ID);
     task.setEntityState(io.keel.framework.api.model.EntityState.ACTIVE);
     when(taskRepository.findByUuid(TASK_EXTERNAL_ID.toString())).thenReturn(Optional.empty());
-    when(membershipGuard.resolveForeign(
-            TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.READ))
+    when(membershipGuard.resolveForeign(TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, mode))
         .thenReturn(
             Optional.of(
                 new de.brasi.nova.taskmanagement.security.ForeignTaskAccess(
                     task,
                     new TenantInfo(FOREIGN_TASK_TENANT_UUID, FOREIGN_TASK_TENANT_ID),
                     new ForeignParticipation(
-                        ForeignParticipationStatus.ACTIVE,
+                        status,
                         TENANT_ID,
-                        AdmissionReason.PROVIDER,
+                        status == ForeignParticipationStatus.ACTIVE
+                            ? AdmissionReason.PROVIDER
+                            : null,
                         false))));
   }
 
+  private static Long currentTenantId() {
+    return TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
+  }
+
   @Test
-  @DisplayName("8a pin/flag/mute fremd: 403, kein ensure, keine State-Schreibung")
-  void foreign_marker_403() {
-    givenForeignRead();
+  @DisplayName(
+      "Thema 5 Teil 2 pin/flag/mute fremd ACTIVE: State in X geschrieben, kein Guard in D, kein"
+          + " Bump bei vorhandenem State")
+  void foreign_active_marker_schreibt_state_in_x() {
+    givenForeign(TaskMembershipGuard.Mode.WRITE, ForeignParticipationStatus.ACTIVE);
+    final TaskUserState state = stateForUser(TASK_DB_ID, USER_A_REF, TENANT_ID);
+    when(userStateQueryRepository.findByTaskIdAndUserRef(TASK_DB_ID, USER_A_REF))
+        .thenReturn(List.of(state));
+    final List<Long> saveTenants = new java.util.ArrayList<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              saveTenants.add(currentTenantId());
+              return null;
+            })
+        .when(userStateQueryRepository)
+        .save(any());
+
+    markerService.setPinned(TASK_EXTERNAL_ID, true);
+    markerService.setFlagged(TASK_EXTERNAL_ID, true);
+    markerService.setMuted(TASK_EXTERNAL_ID, true);
+
+    assertThat(state.isPinned()).isTrue();
+    assertThat(state.isFlagged()).isTrue();
+    assertThat(state.isMuted()).isTrue();
+    assertThat(saveTenants).containsExactly(TENANT_ID, TENANT_ID, TENANT_ID);
+    verify(userStateService, org.mockito.Mockito.times(3))
+        .ensure(eq(TASK_DB_ID), eq(USER_A_REF), eq(TENANT_ID));
+    verify(personalScope, org.mockito.Mockito.times(3))
+        .inTenantOf(eq(TENANT_ID), any(java.util.function.Supplier.class));
+    verify(membershipGuard, never()).requireWriteMember(any(Long.class), any(), any(Long.class));
+    verify(membershipGuard, never())
+        .resolveForeign(TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.READ);
+    verify(inboxGenerationService, never()).bump(any(Long.class), any());
+    verify(inboxSignalService, never()).invalidate(any(Long.class), any());
+    assertThat(currentTenantId()).isEqualTo(TENANT_ID);
+  }
+
+  @Test
+  @DisplayName("Thema 5 Teil 2 pin fremd ACTIVE: neuer State in X -> Bump + Invalidate in X")
+  void foreign_active_marker_neuer_state_bumpt_in_x() {
+    givenForeign(TaskMembershipGuard.Mode.WRITE, ForeignParticipationStatus.ACTIVE);
+    final TaskUserState state = stateForUser(TASK_DB_ID, USER_A_REF, TENANT_ID);
+    when(userStateQueryRepository.findByTaskIdAndUserRef(TASK_DB_ID, USER_A_REF))
+        .thenReturn(List.of(state));
+    when(userStateService.ensure(TASK_DB_ID, USER_A_REF, TENANT_ID)).thenReturn(true);
+
+    markerService.setPinned(TASK_EXTERNAL_ID, true);
+
+    verify(inboxGenerationService).bump(TENANT_ID, USER_A_REF);
+    verify(inboxSignalService).invalidate(TENANT_ID, List.of(USER_A_REF));
+  }
+
+  @Test
+  @DisplayName(
+      "Thema 5 Teil 2 pin/flag/mute fremd ENDED: neutrale 404 wie Ausgetretene, kein ensure,"
+          + " keine State-Schreibung")
+  void foreign_ended_marker_404_wie_ausgetretene() {
+    // Lesen bleibt erlaubt (READ liefert den beendeten Zugang), Bearbeiten nicht (WRITE leer).
+    givenForeign(TaskMembershipGuard.Mode.READ, ForeignParticipationStatus.ENDED);
 
     assertThatThrownBy(() -> markerService.setPinned(TASK_EXTERNAL_ID, true))
-        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
+        .isInstanceOf(EntityNotFoundException.class)
+        .hasMessage("Aufgabe nicht gefunden.");
     assertThatThrownBy(() -> markerService.setFlagged(TASK_EXTERNAL_ID, true))
-        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
+        .isInstanceOf(EntityNotFoundException.class);
     assertThatThrownBy(() -> markerService.setMuted(TASK_EXTERNAL_ID, true))
-        .isInstanceOf(io.keel.framework.api.security.permission.PermissionDeniedException.class);
+        .isInstanceOf(EntityNotFoundException.class);
 
+    verify(membershipGuard, org.mockito.Mockito.times(3))
+        .resolveForeign(TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.WRITE);
     org.mockito.Mockito.verifyNoInteractions(
         userStateService, userStateQueryRepository, inboxGenerationService, inboxSignalService);
   }
@@ -554,20 +635,73 @@ class MarkerServiceTest {
     assertThatThrownBy(() -> markerService.setPinned(TASK_EXTERNAL_ID, true))
         .isInstanceOf(EntityNotFoundException.class);
     verify(membershipGuard)
-        .resolveForeign(TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.READ);
+        .resolveForeign(TASK_EXTERNAL_ID, TENANT_ID, USER_A_REF, TaskMembershipGuard.Mode.WRITE);
     org.mockito.Mockito.verifyNoInteractions(userStateService);
   }
 
-  @Test
-  @DisplayName("8a gesehen fremd: ohne Wirkung und ohne Fehler, kein userStateService-Aufruf")
-  void foreign_mark_seen_ohne_wirkung() {
-    givenForeignRead();
+  @org.junit.jupiter.params.ParameterizedTest(name = "Beteiligung={0}")
+  @org.junit.jupiter.params.provider.EnumSource(
+      value = ForeignParticipationStatus.class,
+      names = {"ACTIVE", "ENDED"})
+  @DisplayName(
+      "Thema 5 Teil 2 gesehen fremd (auch ENDED): SEEN_AT in X, Sperre der Aufgabe unter D,"
+          + " Sperrfolge State vor Aufgabe")
+  void foreign_mark_seen_setzt_seen_at_in_x(final ForeignParticipationStatus status) {
+    givenForeign(TaskMembershipGuard.Mode.READ, status);
+    final TaskUserState state = stateForUser(TASK_DB_ID, USER_A_REF, TENANT_ID);
+    final List<Long> stateLockTenants = new java.util.ArrayList<>();
+    when(userStateQueryRepository.lockByTaskIdAndUserRef(TASK_DB_ID, USER_A_REF))
+        .thenAnswer(
+            inv -> {
+              stateLockTenants.add(currentTenantId());
+              return List.of(state);
+            });
+    final List<Long> taskLockTenants = new java.util.ArrayList<>();
+    when(taskRepository.lockById(TASK_DB_ID))
+        .thenAnswer(
+            inv -> {
+              taskLockTenants.add(currentTenantId());
+              return List.of();
+            });
+    final List<Long> saveTenants = new java.util.ArrayList<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              saveTenants.add(currentTenantId());
+              return null;
+            })
+        .when(userStateQueryRepository)
+        .save(any());
 
     markerService.markSeen(TASK_EXTERNAL_ID);
 
-    org.mockito.Mockito.verifyNoInteractions(
-        userStateService, userStateQueryRepository, inboxGenerationService, inboxSignalService);
-    verify(taskRepository, never()).lockById(any());
+    assertThat(state.getSeenAt()).isNotNull();
+    assertThat(stateLockTenants).containsExactly(TENANT_ID);
+    assertThat(taskLockTenants).containsExactly(FOREIGN_TASK_TENANT_ID);
+    assertThat(saveTenants).containsExactly(TENANT_ID);
+    final org.mockito.InOrder order =
+        org.mockito.Mockito.inOrder(userStateService, userStateQueryRepository, taskRepository);
+    order.verify(userStateService).ensure(eq(TASK_DB_ID), eq(USER_A_REF), eq(TENANT_ID));
+    order.verify(userStateQueryRepository).lockByTaskIdAndUserRef(TASK_DB_ID, USER_A_REF);
+    order.verify(taskRepository).lockById(TASK_DB_ID);
+    order.verify(userStateQueryRepository).save(state);
+    verify(membershipGuard, never()).requireReadMember(any(Long.class), any(), any(Long.class));
+    verify(inboxGenerationService, never()).bump(any(Long.class), any());
+    assertThat(currentTenantId()).isEqualTo(TENANT_ID);
+  }
+
+  @Test
+  @DisplayName("Thema 5 Teil 2 gesehen fremd: neu angelegter State in X -> Bump + Invalidate in X")
+  void foreign_mark_seen_neuer_state_bumpt_in_x() {
+    givenForeign(TaskMembershipGuard.Mode.READ, ForeignParticipationStatus.ACTIVE);
+    final TaskUserState state = stateForUser(TASK_DB_ID, USER_A_REF, TENANT_ID);
+    when(userStateQueryRepository.lockByTaskIdAndUserRef(TASK_DB_ID, USER_A_REF))
+        .thenReturn(List.of(state));
+    when(userStateService.ensure(TASK_DB_ID, USER_A_REF, TENANT_ID)).thenReturn(true);
+
+    markerService.markSeen(TASK_EXTERNAL_ID);
+
+    verify(inboxGenerationService).bump(TENANT_ID, USER_A_REF);
+    verify(inboxSignalService).invalidate(TENANT_ID, List.of(USER_A_REF));
   }
 
   @Test

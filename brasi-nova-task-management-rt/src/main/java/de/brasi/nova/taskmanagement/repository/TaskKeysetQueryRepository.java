@@ -57,6 +57,12 @@ import org.springframework.data.repository.query.Param;
  * <p><b>Startup-Falle:</b> Kein Parameter darf {@code tenantId} heissen (KSF {@code
  * NovaQueryTenantValidator} bricht sonst den Context-Start ab). Alle Status-Ids sind bewusst anders
  * benannt.
+ *
+ * <p><b>Fremder Zweig (Intake #153, Thema 5 Teil 2):</b> Die Inbox- und Archivabfragen verbinden
+ * den eigenen Zweig per {@code UNION ALL} mit einem fremden Zweig (Bausteine in {@link
+ * TaskKeysetSql}). {@code foreignOwnerIds}/{@code endedOwnerIds} berechnet der Aufrufer ueber
+ * {@code inbox.ForeignInboxScope}. Beziehung zum Stand jetzt, nicht {@code asOf}; Ende zwischen
+ * Seiten verschiebt Treffer, wie {@code visibleTagOwnerIds}.
  */
 public interface TaskKeysetQueryRepository extends BaseTaskRepository {
 
@@ -68,6 +74,7 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * LAST_ACTIVITY_AT DESC, EXTERNALID DESC} mit {@code <= :asOf} Wasserzeichen.
    *
    * @param userRef UUID des Benutzers (aus {@code UserAccessor}, nie aus Clientdaten)
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
    * @param openStatusId aufgeloeste ID fuer "OPEN" (via {@link
    *     de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver})
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
@@ -76,53 +83,10 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * @param limit maximale Anzahl zurueckgegebener Tasks (fuer hasMore: limit+1 uebergeben)
    * @return Liste der Tasks, sortiert nach {@code LAST_ACTIVITY_AT DESC, EXTERNALID DESC}
    */
-  @NovaQuery(
-      value =
-          "SELECT TOP (:limit) t.* FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.TASK_STATUS_ID = :openStatusId"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_USER_STATE s"
-              + "   WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "   AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "   AND s.ENTITY_STATUS = 'ACTIVE'"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT p"
-              + "   WHERE p.TASK_ID = t.ID AND p.PARTICIPANT_REF = :userRef"
-              + "   AND p.PARTICIPANT_KIND = 'PERSON' AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND p.EXIT_KIND IS NULL"
-              + "   AND p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC",
-      mssql =
-          "SELECT TOP (:limit) t.* FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.TASK_STATUS_ID = :openStatusId"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "   WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "   AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "   AND s.ENTITY_STATUS = 'ACTIVE'"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "   WHERE p.TASK_ID = t.ID AND p.PARTICIPANT_REF = :userRef"
-              + "   AND p.PARTICIPANT_KIND = 'PERSON' AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND p.EXIT_KIND IS NULL"
-              + "   AND p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC")
+  @NovaQuery(value = TaskKeysetSql.Std.ACTIVE_PAGE, mssql = TaskKeysetSql.Ms.ACTIVE_PAGE)
   List<Task> findActivePage(
       UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
       Long openStatusId,
       LocalDateTime asOf,
       LocalDateTime lastActivityAt,
@@ -169,6 +133,7 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * LAST_ACTIVITY_AT DESC, EXTERNALID DESC} mit {@code <= :asOf} Wasserzeichen.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
    * @param doneId aufgeloeste ID fuer "DONE"
    * @param cancelledId aufgeloeste ID fuer "CANCELLED"
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
@@ -177,51 +142,10 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * @param limit maximale Anzahl
    * @return Liste der Tasks
    */
-  @NovaQuery(
-      value =
-          "SELECT TOP (:limit) t.* FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_USER_STATE s"
-              + "   WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "   AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "   AND s.ENTITY_STATUS = 'ACTIVE'"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT p"
-              + "   WHERE p.TASK_ID = t.ID AND p.PARTICIPANT_REF = :userRef"
-              + "   AND p.PARTICIPANT_KIND = 'PERSON' AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC",
-      mssql =
-          "SELECT TOP (:limit) t.* FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "   WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "   AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "   AND s.ENTITY_STATUS = 'ACTIVE'"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "   WHERE p.TASK_ID = t.ID AND p.PARTICIPANT_REF = :userRef"
-              + "   AND p.PARTICIPANT_KIND = 'PERSON' AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC")
+  @NovaQuery(value = TaskKeysetSql.Std.DONE_PAGE, mssql = TaskKeysetSql.Ms.DONE_PAGE)
   List<Task> findArchiveDonePage(
       UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
       Long doneId,
       Long cancelledId,
       LocalDateTime asOf,
@@ -240,73 +164,23 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * Keyset: {@code LAST_ACTIVITY_AT DESC, EXTERNALID DESC}.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
+   * @param endedOwnerIds Eigentuemer-Mandanten mit beendeter Beziehung (nur left/all)
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
    * @param lastActivityAt Keyset-Cursor
    * @param externalId Keyset-Cursor Tie-Break
    * @param limit maximale Anzahl
    * @return Liste der Tasks
    */
-  @NovaQuery(
-      value =
-          "SELECT TOP (:limit) t.* FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   EXISTS ("
-              + "     SELECT 1 FROM TASK_USER_STATE s"
-              + "     WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "     AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND s.UNSUBSCRIBED_AT IS NOT NULL AND s.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s.ENTITY_STATUS = 'ACTIVE'"
-              + "   )"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_PARTICIPANT p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   )"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC",
-      mssql =
-          "SELECT TOP (:limit) t.* FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "     WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "     AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND s.UNSUBSCRIBED_AT IS NOT NULL AND s.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s.ENTITY_STATUS = 'ACTIVE'"
-              + "   )"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   )"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC")
+  @NovaQuery(value = TaskKeysetSql.Std.LEFT_PAGE, mssql = TaskKeysetSql.Ms.LEFT_PAGE)
   List<Task> findArchiveLeftPage(
-      UUID userRef, LocalDateTime asOf, LocalDateTime lastActivityAt, UUID externalId, int limit);
+      UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
+      @Param("endedOwnerIds") Collection<Long> endedOwnerIds,
+      LocalDateTime asOf,
+      LocalDateTime lastActivityAt,
+      UUID externalId,
+      int limit);
 
   // ---- Archiv: Vereinigung erledigt ODER verlassen ("all") -------------------------------
 
@@ -321,6 +195,8 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * LAST_ACTIVITY_AT DESC, EXTERNALID DESC} mit {@code <= :asOf}.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
+   * @param endedOwnerIds Eigentuemer-Mandanten mit beendeter Beziehung (nur left/all)
    * @param doneId aufgeloeste ID fuer "DONE"
    * @param cancelledId aufgeloeste ID fuer "CANCELLED"
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
@@ -329,75 +205,11 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * @param limit maximale Anzahl
    * @return Liste der Tasks
    */
-  @NovaQuery(
-      value =
-          "SELECT TOP (:limit) t.* FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   (t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + "     AND EXISTS ("
-              + "       SELECT 1 FROM TASK_USER_STATE s"
-              + "       WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "       AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "       AND s.ENTITY_STATUS = 'ACTIVE'))"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_USER_STATE s2"
-              + "     WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
-              + "     AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s2.ENTITY_STATUS = 'ACTIVE')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_PARTICIPANT p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE')"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC",
-      mssql =
-          "SELECT TOP (:limit) t.* FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   (t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + "     AND EXISTS ("
-              + "       SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "       WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "       AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "       AND s.ENTITY_STATUS = 'ACTIVE'))"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_USER_STATE] s2"
-              + "     WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
-              + "     AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s2.ENTITY_STATUS = 'ACTIVE')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE')"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC")
+  @NovaQuery(value = TaskKeysetSql.Std.ALL_PAGE, mssql = TaskKeysetSql.Ms.ALL_PAGE)
   List<Task> findArchiveAllPage(
       UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
+      @Param("endedOwnerIds") Collection<Long> endedOwnerIds,
       Long doneId,
       Long cancelledId,
       LocalDateTime asOf,
@@ -441,6 +253,8 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * liefert danach 410.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
+   * @param endedOwnerIds Eigentuemer-Mandanten mit beendeter Beziehung (nur left/all)
    * @param doneId aufgeloeste ID fuer "DONE"
    * @param cancelledId aufgeloeste ID fuer "CANCELLED"
    * @param includeDone 1 = Zweig "erledigt" aktiv, sonst 0
@@ -448,126 +262,30 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * @param pattern LIKE-Muster (klein, escaped, mit {@code %} aussen)
    * @param visibleTagOwnerIds Eigentuemer ({@code TASK_TAG.TENANT_ID}), deren Tags fuer den aktiven
    *     Mandanten sichtbar sind; enthaelt immer {@code 0} (globale Tags), darf also nie leer sein
-   *     (MSSQL {@code IN ()})
+   *     (MSSQL {@code IN ()}); im fremden Zweig die sichtbaren Eigentuemer des Kontext-Mandanten
+   * @param taskTenantOwnerPairs nur fremder Zweig: Paare {@code "D:Eigentuemer"} je laufendem oder
+   *     beendetem Eigentuemer-Mandanten D mit den fuer D sichtbaren Verbund-Eigentuemern; greift
+   *     nur fuer Zuordnungen, die D gesetzt hat ({@code COALESCE(SETZENDE_FIRMA_ID, D) = D}).
+   *     Paritaet mit {@code TagVisibilityPolicy#isAssignmentVisible(owner, settingFirm, viewer,
+   *     taskTenant)}; leer Sentinel {@code '-1:-1'}
    * @param asOf Wasserzeichen (Snapshot-Zeitpunkt, inklusiv)
    * @param lastActivityAt Keyset-Cursor
    * @param externalId Keyset-Cursor Tie-Break
    * @param limit maximale Anzahl
    * @return Liste der Tasks, sortiert nach {@code LAST_ACTIVITY_AT DESC, EXTERNALID DESC}
    */
-  @NovaQuery(
-      value =
-          "SELECT TOP (:limit) t.* FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   (:includeDone = 1 AND t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + "     AND EXISTS ("
-              + "       SELECT 1 FROM TASK_USER_STATE s"
-              + "       WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "       AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "       AND s.ENTITY_STATUS = 'ACTIVE'))"
-              + "   OR (:includeLeft = 1 AND ("
-              + "     EXISTS ("
-              + "       SELECT 1 FROM TASK_USER_STATE s2"
-              + "       WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
-              + "       AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
-              + "       AND s2.ENTITY_STATUS = 'ACTIVE')"
-              + "     OR EXISTS ("
-              + "       SELECT 1 FROM TASK_PARTICIPANT p"
-              + "       WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "       AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "       AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "       AND p.ENTITY_STATUS = 'ACTIVE')))"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND ("
-              + "   LOWER(t.TITLE) LIKE :pattern ESCAPE '!'"
-              + "   OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_TAG_ASSIGNMENT a"
-              + "     JOIN TASK_TAG tag ON a.TAG_ID = tag.ID"
-              + "       AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
-              + "     WHERE a.TASK_ID = t.ID AND a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
-              + "     AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_PARTICIPANT sp"
-              + "     JOIN PROD_BENUTZER b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-              + "       AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
-              + "     WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
-              + "     AND sp.PARTICIPANT_TENANT_ID = :tenantId AND sp.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND sp.ENTITY_STATUS = 'ACTIVE' AND (sp.EXIT_KIND IS NULL OR sp.CREATOR_FLAG = 1)"
-              + "     AND LOWER(b.VOLLER_NAME) LIKE :pattern ESCAPE '!')"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC",
-      mssql =
-          "SELECT TOP (:limit) t.* FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   (:includeDone = 1 AND t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + "     AND EXISTS ("
-              + "       SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "       WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "       AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "       AND s.ENTITY_STATUS = 'ACTIVE'))"
-              + "   OR (:includeLeft = 1 AND ("
-              + "     EXISTS ("
-              + "       SELECT 1 FROM [dbo].[TASK_USER_STATE] s2"
-              + "       WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
-              + "       AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
-              + "       AND s2.ENTITY_STATUS = 'ACTIVE')"
-              + "     OR EXISTS ("
-              + "       SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "       WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "       AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "       AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "       AND p.ENTITY_STATUS = 'ACTIVE')))"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )"
-              + " AND ("
-              + "   LOWER(t.TITLE) LIKE :pattern ESCAPE '!'"
-              + "   OR LOWER(t.DESCRIPTION) LIKE :pattern ESCAPE '!'"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_TAG_ASSIGNMENT] a"
-              + "     JOIN [dbo].[TASK_TAG] tag ON a.TAG_ID = tag.ID"
-              + "       AND tag.TENANT_ID IN (:visibleTagOwnerIds)"
-              + "     WHERE a.TASK_ID = t.ID AND a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
-              + "     AND LOWER(tag.BEZEICHNUNG) LIKE :pattern ESCAPE '!')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_PARTICIPANT] sp"
-              + "     JOIN [dbo].[PROD_BENUTZER] b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-              + "       AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
-              + "     WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
-              + "     AND sp.PARTICIPANT_TENANT_ID = :tenantId AND sp.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND sp.ENTITY_STATUS = 'ACTIVE' AND (sp.EXIT_KIND IS NULL OR sp.CREATOR_FLAG = 1)"
-              + "     AND LOWER(b.VOLLER_NAME) LIKE :pattern ESCAPE '!')"
-              + " )"
-              + " AND (t.LAST_ACTIVITY_AT < :lastActivityAt"
-              + "   OR (t.LAST_ACTIVITY_AT = :lastActivityAt AND t.EXTERNALID < :externalId))"
-              + " ORDER BY t.LAST_ACTIVITY_AT DESC, t.EXTERNALID DESC")
+  @NovaQuery(value = TaskKeysetSql.Std.SEARCH_PAGE, mssql = TaskKeysetSql.Ms.SEARCH_PAGE)
   List<Task> findArchiveSearchPage(
       UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
+      @Param("endedOwnerIds") Collection<Long> endedOwnerIds,
       Long doneId,
       Long cancelledId,
       int includeDone,
       int includeLeft,
       String pattern,
       Collection<Long> visibleTagOwnerIds,
+      @Param("taskTenantOwnerPairs") Collection<String> taskTenantOwnerPairs,
       LocalDateTime asOf,
       LocalDateTime lastActivityAt,
       UUID externalId,
@@ -581,179 +299,57 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * (ohne Keyset/TOP/ORDER) -> Zaehler == volle Kardinalitaet der {@code all}-Seitenmenge.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
+   * @param endedOwnerIds Eigentuemer-Mandanten mit beendeter Beziehung (nur left/all)
    * @param doneId aufgeloeste ID fuer "DONE"
    * @param cancelledId aufgeloeste ID fuer "CANCELLED"
    * @param asOf Wasserzeichen (inklusiv)
    * @return Anzahl archivierter Aufgaben (erledigt ODER verlassen)
    */
-  @NovaQuery(
-      value =
-          "SELECT COUNT(*) FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   (t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + "     AND EXISTS ("
-              + "       SELECT 1 FROM TASK_USER_STATE s"
-              + "       WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "       AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "       AND s.ENTITY_STATUS = 'ACTIVE'))"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_USER_STATE s2"
-              + "     WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
-              + "     AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s2.ENTITY_STATUS = 'ACTIVE')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_PARTICIPANT p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE')"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )",
-      mssql =
-          "SELECT COUNT(*) FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   (t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + "     AND EXISTS ("
-              + "       SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "       WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "       AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "       AND s.ENTITY_STATUS = 'ACTIVE'))"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_USER_STATE] s2"
-              + "     WHERE s2.TASK_ID = t.ID AND s2.TENANT_ID = :tenantId AND s2.USER_TENANT_ID = :tenantId"
-              + "     AND s2.USER_REF = :userRef AND s2.ANGELEGT_AM <= :asOf AND s2.UNSUBSCRIBED_AT IS NOT NULL AND s2.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s2.ENTITY_STATUS = 'ACTIVE')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE')"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )")
-  long countArchiveAll(UUID userRef, Long doneId, Long cancelledId, LocalDateTime asOf);
+  @NovaQuery(value = TaskKeysetSql.Std.COUNT_ALL, mssql = TaskKeysetSql.Ms.COUNT_ALL)
+  long countArchiveAll(
+      UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
+      @Param("endedOwnerIds") Collection<Long> endedOwnerIds,
+      Long doneId,
+      Long cancelledId,
+      LocalDateTime asOf);
 
   /**
    * Zaehlt die erledigten Aufgaben (DONE/CANCELLED mit aktivem {@code TASK_USER_STATE}) fuer den
    * Benutzer bis zum Wasserzeichen. WHERE deckungsgleich mit {@link #findArchiveDonePage}.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
    * @param doneId aufgeloeste ID fuer "DONE"
    * @param cancelledId aufgeloeste ID fuer "CANCELLED"
    * @param asOf Wasserzeichen (inklusiv)
    * @return Anzahl erledigter Aufgaben
    */
-  @NovaQuery(
-      value =
-          "SELECT COUNT(*) FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_USER_STATE s"
-              + "   WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "   AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "   AND s.ENTITY_STATUS = 'ACTIVE')"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT p"
-              + "   WHERE p.TASK_ID = t.ID AND p.PARTICIPANT_REF = :userRef"
-              + "   AND p.PARTICIPANT_KIND = 'PERSON' AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )",
-      mssql =
-          "SELECT COUNT(*) FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.TASK_STATUS_ID IN (:doneId, :cancelledId)"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "   WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "   AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND (s.UNSUBSCRIBED_AT IS NULL OR s.UNSUBSCRIBED_AT > :asOf)"
-              + "   AND s.ENTITY_STATUS = 'ACTIVE')"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "   WHERE p.TASK_ID = t.ID AND p.PARTICIPANT_REF = :userRef"
-              + "   AND p.PARTICIPANT_KIND = 'PERSON' AND p.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND p.TENANT_ID = :tenantId AND p.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )")
-  long countArchiveDone(UUID userRef, Long doneId, Long cancelledId, LocalDateTime asOf);
+  @NovaQuery(value = TaskKeysetSql.Std.COUNT_DONE, mssql = TaskKeysetSql.Ms.COUNT_DONE)
+  long countArchiveDone(
+      UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
+      Long doneId,
+      Long cancelledId,
+      LocalDateTime asOf);
 
   /**
    * Zaehlt die verlassenen Aufgaben ({@code UNSUBSCRIBED_AT} ODER {@code EXIT_KIND}) fuer den
    * Benutzer bis zum Wasserzeichen. WHERE deckungsgleich mit {@link #findArchiveLeftPage}.
    *
    * @param userRef UUID des Benutzers
+   * @param foreignOwnerIds Eigentuemer-Mandanten mit laufender Beziehung (Sentinel {@code -1})
+   * @param endedOwnerIds Eigentuemer-Mandanten mit beendeter Beziehung (nur left/all)
    * @param asOf Wasserzeichen (inklusiv)
    * @return Anzahl verlassener Aufgaben
    */
-  @NovaQuery(
-      value =
-          "SELECT COUNT(*) FROM TASK t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   EXISTS ("
-              + "     SELECT 1 FROM TASK_USER_STATE s"
-              + "     WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "     AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND s.UNSUBSCRIBED_AT IS NOT NULL AND s.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s.ENTITY_STATUS = 'ACTIVE')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM TASK_PARTICIPANT p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE')"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM TASK_PARTICIPANT pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )",
-      mssql =
-          "SELECT COUNT(*) FROM [dbo].[TASK] t"
-              + " WHERE t.TENANT_ID = :tenantId"
-              + " AND t.ENTITY_STATUS = 'ACTIVE'"
-              + " AND t.LAST_ACTIVITY_AT <= :asOf"
-              + " AND ("
-              + "   EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_USER_STATE] s"
-              + "     WHERE s.TASK_ID = t.ID AND s.TENANT_ID = :tenantId AND s.USER_TENANT_ID = :tenantId"
-              + "     AND s.USER_REF = :userRef AND s.ANGELEGT_AM <= :asOf AND s.UNSUBSCRIBED_AT IS NOT NULL AND s.UNSUBSCRIBED_AT <= :asOf"
-              + "     AND s.ENTITY_STATUS = 'ACTIVE')"
-              + "   OR EXISTS ("
-              + "     SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-              + "     WHERE p.TASK_ID = t.ID AND p.TENANT_ID = :tenantId"
-              + "     AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
-              + "     AND p.PARTICIPANT_REF = :userRef AND p.EXIT_KIND IS NOT NULL AND p.ANGELEGT_AM <= :asOf AND (p.EXIT_AT IS NULL OR p.EXIT_AT <= :asOf)"
-              + "     AND p.ENTITY_STATUS = 'ACTIVE')"
-              + " )"
-              + " AND EXISTS ("
-              + "   SELECT 1 FROM [dbo].[TASK_PARTICIPANT] pm"
-              + "   WHERE pm.TASK_ID = t.ID AND pm.PARTICIPANT_REF = :userRef"
-              + "   AND pm.PARTICIPANT_KIND = 'PERSON' AND pm.ENTITY_STATUS = 'ACTIVE'"
-              + "   AND pm.TENANT_ID = :tenantId AND pm.PARTICIPANT_TENANT_ID = :tenantId"
-              + " )")
-  long countArchiveLeft(UUID userRef, LocalDateTime asOf);
+  @NovaQuery(value = TaskKeysetSql.Std.COUNT_LEFT, mssql = TaskKeysetSql.Ms.COUNT_LEFT)
+  long countArchiveLeft(
+      UUID userRef,
+      @Param("foreignOwnerIds") Collection<Long> foreignOwnerIds,
+      @Param("endedOwnerIds") Collection<Long> endedOwnerIds,
+      LocalDateTime asOf);
 
   // ---- Zeilensperre fuer Schreibpfade -----------------------------------------------------
 
@@ -779,4 +375,35 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
           "SELECT * FROM [dbo].[TASK] WITH (UPDLOCK, ROWLOCK)"
               + " WHERE TENANT_ID = :tenantId AND ID = :taskId")
   List<Task> lockById(@Param("taskId") Long taskId);
+
+  // ---- Benachrichtigungen: Aufgaben-UUIDs mandantenuebergreifend (Intake #153) ------------
+
+  /**
+   * Liefert zu internen Aufgaben-IDs je die externe UUID, mandantenuebergreifend. Grundlage der
+   * Benachrichtigungsliste: die Benachrichtigungen eines fremden Teilnehmers X liegen im Mandanten
+   * X, zeigen aber auf Aufgaben des Dienstleisters D; im Kontext von X waere eine solche Aufgabe
+   * nicht sichtbar und ihre UUID fehlte.
+   *
+   * <p>Bewusst mandantenuebergreifend ({@link GlobalQuery}) und daher OHNE {@code :tenantId}; darf
+   * nur im System-Scope ({@code TenantContextHolder.runAsSystem(...)}) laufen. Die IDs stammen aus
+   * den eigenen Benachrichtigungen des Aufrufers; geliefert wird nur die UUID, kein weiteres
+   * Aufgabenfeld. Kein {@code ENTITY_STATUS}-Filter: Paritaet mit dem bisherigen {@code
+   * findAllById}.
+   *
+   * <p>{@code taskIds} darf NIE leer sein (MSSQL {@code IN ()} -> Syntaxfehler); der Aufrufer
+   * ({@code NotificationQueryService}) fragt bei leerer Menge nicht an.
+   *
+   * @param taskIds interne Aufgaben-IDs (nicht leer)
+   * @return je gefundener Aufgabe ein {@code (taskId, taskUuid)}-Paar
+   */
+  @NovaQuery(
+      value = "SELECT ID AS taskId, EXTERNALID AS taskUuid FROM TASK WHERE ID IN (:taskIds)",
+      mssql =
+          "SELECT ID AS taskId, EXTERNALID AS taskUuid FROM [dbo].[TASK]"
+              + " WHERE ID IN (:taskIds)")
+  @GlobalQuery(
+      reason =
+          "Benachrichtigungen von X koennen auf Aufgaben in D zeigen; die Ids stammen aus den"
+              + " eigenen Benachrichtigungen von X, liefert nur die UUID.")
+  List<TaskIdUuidRow> findUuidsByIds(@Param("taskIds") Collection<Long> taskIds);
 }

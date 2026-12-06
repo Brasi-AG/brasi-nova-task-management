@@ -16,6 +16,7 @@ import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes
 import de.brasi.nova.taskmanagement.repository.TaskUserStateQueryRepository;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -34,6 +35,8 @@ class NotificationMuteFilterTest {
   private static final UUID MUTED = UUID.randomUUID();
   private static final UUID LOUD = UUID.randomUUID();
   private static final UUID NO_STATE = UUID.randomUUID();
+  private static final long FOREIGN_X = 7L;
+  private static final long FOREIGN_Y = 9L;
 
   private final TaskUserStateQueryRepository repository = mock(TaskUserStateQueryRepository.class);
   private final NotificationMuteFilter filter = new NotificationMuteFilter(repository);
@@ -145,6 +148,66 @@ class NotificationMuteFilterTest {
         .containsExactlyElementsOf(candidates.subList(1, candidates.size() - 1));
     verify(repository, times(1)).findMutedByTaskId(TASK_ID);
     verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        NotificationTypeCodes.COMMENT,
+        NotificationTypeCodes.DONE,
+        NotificationTypeCodes.CANCELLED,
+        NotificationTypeCodes.DUE
+      })
+  @DisplayName(
+      "fremd (Intake #153): stumme Person in X faellt heraus, Firma ohne Laute faellt ganz weg,"
+          + " keine eigene Lesung in D")
+  void fremd_stumm_wird_unterdrueckt(final String typeCode) {
+    final ForeignRecipients recipients =
+        new ForeignRecipients(
+            Map.of(FOREIGN_X, List.of(LOUD, MUTED), FOREIGN_Y, List.of(NO_STATE)),
+            Map.of(FOREIGN_X, Set.of(MUTED), FOREIGN_Y, Set.of(NO_STATE)));
+
+    final Map<Long, List<UUID>> result = filter.withoutMutedForeign(typeCode, recipients);
+
+    assertThat(result).containsOnlyKeys(FOREIGN_X);
+    assertThat(result.get(FOREIGN_X)).containsExactly(LOUD);
+    verifyNoMoreInteractions(repository);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        NotificationTypeCodes.MENTION,
+        NotificationTypeCodes.REPLY,
+        NotificationTypeCodes.ASSIGN,
+        NotificationTypeCodes.HANDOVER,
+        NotificationTypeCodes.PARTICIPANT,
+        NotificationTypeCodes.REMOVED,
+        "UNASSIGN"
+      })
+  @DisplayName("fremd (Intake #153): ausgenommene Typen erreichen auch stumme Personen in X")
+  void fremd_ausgenommener_typ_kommt_trotzdem(final String typeCode) {
+    final ForeignRecipients recipients =
+        new ForeignRecipients(
+            Map.of(FOREIGN_X, List.of(MUTED, LOUD)), Map.of(FOREIGN_X, Set.of(MUTED)));
+
+    final Map<Long, List<UUID>> result = filter.withoutMutedForeign(typeCode, recipients);
+
+    assertThat(result.get(FOREIGN_X)).containsExactly(MUTED, LOUD);
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test
+  @DisplayName("fremd (Intake #153): Firma ohne Mute-Eintrag bleibt vollstaendig, leer bleibt leer")
+  void fremd_ohne_mute_eintrag_unveraendert() {
+    final Map<Long, List<UUID>> result =
+        filter.withoutMutedForeign(
+            NotificationTypeCodes.COMMENT,
+            new ForeignRecipients(Map.of(FOREIGN_X, List.of(LOUD, NO_STATE)), Map.of()));
+
+    assertThat(result.get(FOREIGN_X)).containsExactly(LOUD, NO_STATE);
+    assertThat(filter.withoutMutedForeign(NotificationTypeCodes.COMMENT, ForeignRecipients.empty()))
+        .isEmpty();
   }
 
   private static TaskUserState mutedState(final UUID userRef) {

@@ -431,7 +431,8 @@ class CommentQueryServiceTest {
       UUID.fromString("00000059-0000-0059-0000-000000000591");
 
   @Test
-  @DisplayName("#153 fremd ACTIVE: Kommentare im Mandanten der Aufgabe, ohne persoenliche Zeile")
+  @DisplayName(
+      "#153 fremd ACTIVE: Kommentare im Mandanten der Aufgabe, persoenliche Zeile aus dem Kontext")
   void i153_foreign_active_reads_comments_under_task_tenant() {
     givenForeign(
         new ForeignParticipation(
@@ -453,7 +454,62 @@ class CommentQueryServiceTest {
     assertThat(scopeInside.get()).isTrue();
     assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT_ID);
     verify(membershipGuard, never()).requireReadMember(any(), any(), anyLong());
-    verify(userStateQueryRepository, never()).findByTaskIdAndUserRef(any(), any());
+    verify(userStateQueryRepository).findByTaskIdAndUserRef(TASK_DB_ID, AUTHOR);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 fremd: SEEN_AT aus der State-Zeile in X steuert isNew (fremd nach SEEN_AT neu, davor"
+          + " und eigene nie), gelesen im Mandanten des Anfragers, nichts geschrieben")
+  void i153_foreign_seen_at_from_own_tenant_controls_is_new() {
+    givenForeign(
+        new ForeignParticipation(
+            ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, false));
+    final TaskUserState state = new TaskUserState();
+    state.setSeenAt(T1);
+    final AtomicReference<Long> tenantAtStateRead = new AtomicReference<>();
+    final AtomicReference<Boolean> scopeAtStateRead = new AtomicReference<>();
+    when(userStateQueryRepository.findByTaskIdAndUserRef(TASK_DB_ID, AUTHOR))
+        .thenAnswer(
+            inv -> {
+              tenantAtStateRead.set(
+                  TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
+              scopeAtStateRead.set(ForeignTaskAccess.foreignScopeActive());
+              return List.of(state);
+            });
+    final TaskComment before = comment(1L, C1_UUID, null, "vorher", T1);
+    before.setAuthorRef(OTHER);
+    final TaskComment after = comment(2L, C2_UUID, null, "danach", T2);
+    after.setAuthorRef(OTHER);
+    final TaskComment own = comment(3L, C3_UUID, null, "eigen", T2);
+    when(commentQueryRepository.findActiveByTaskIdOrdered(TASK_DB_ID))
+        .thenReturn(List.of(before, after, own));
+
+    final List<CommentModel> result = service.getComments(TASK_UUID);
+
+    assertThat(result).extracting(CommentModel::isNew).containsExactly(false, true, false);
+    assertThat(tenantAtStateRead.get()).isEqualTo(TENANT_ID);
+    assertThat(scopeAtStateRead.get()).isNotEqualTo(Boolean.TRUE);
+    verify(userStateQueryRepository, never()).save(any());
+    assertThat(state.getSeenAt()).isEqualTo(T1);
+  }
+
+  @Test
+  @DisplayName("#153 fremd ohne State-Zeile in X: alle fremden Kommentare neu, eigene nie")
+  void i153_foreign_without_state_all_foreign_comments_new() {
+    givenForeign(
+        new ForeignParticipation(
+            ForeignParticipationStatus.ACTIVE, TENANT_ID, AdmissionReason.PROVIDER, false));
+    when(userStateQueryRepository.findByTaskIdAndUserRef(TASK_DB_ID, AUTHOR)).thenReturn(List.of());
+    final TaskComment other = comment(1L, C1_UUID, null, "fremd", T1);
+    other.setAuthorRef(OTHER);
+    final TaskComment own = comment(2L, C2_UUID, null, "eigen", T2);
+    when(commentQueryRepository.findActiveByTaskIdOrdered(TASK_DB_ID))
+        .thenReturn(List.of(other, own));
+
+    assertThat(service.getComments(TASK_UUID))
+        .extracting(CommentModel::isNew)
+        .containsExactly(true, false);
   }
 
   @Test

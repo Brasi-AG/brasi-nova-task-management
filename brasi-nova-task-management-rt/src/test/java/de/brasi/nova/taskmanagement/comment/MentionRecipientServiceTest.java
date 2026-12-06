@@ -66,7 +66,11 @@ class MentionRecipientServiceTest {
   void setUp() {
     service =
         new MentionRecipientService(
-            userReadRepository, membershipGuard, assigneeService, divisionMentionResolver);
+            userReadRepository,
+            membershipGuard,
+            assigneeService,
+            divisionMentionResolver,
+            foreignParticipationService);
     // Default: Akteur, Ausgenommener und Mitglied sind WRITE-Mitglieder, das Nicht-Mitglied nicht.
     when(membershipGuard.isWriteMember(eq(TASK_ID), any(), eq(TENANT_ID))).thenReturn(true);
     when(membershipGuard.isWriteMember(TASK_ID, NON_MEMBER_REF, TENANT_ID)).thenReturn(false);
@@ -250,5 +254,82 @@ class MentionRecipientServiceTest {
     u.setUuid(uuid);
     u.setLoginName("test");
     return u;
+  }
+
+  /** Fremde Beteiligung (Intake #153, Thema 5 Teil 2): standardmaessig keine. */
+  private final de.brasi.nova.taskmanagement.participant.ForeignParticipationService
+      foreignParticipationService =
+          org.mockito.Mockito.mock(
+              de.brasi.nova.taskmanagement.participant.ForeignParticipationService.class);
+
+  // ---- Intake #153, Thema 5 Teil 2: MENTION an fremde Schreibmitglieder ----
+
+  private MentionRecipientService serviceWithForeign() {
+    return new MentionRecipientService(
+        userReadRepository,
+        membershipGuard,
+        assigneeService,
+        divisionMentionResolver,
+        foreignParticipationService);
+  }
+
+  @Test
+  void foreignActiveWriteMemberGetsMentionInFirmXWithoutAdmission() {
+    final java.util.UUID foreignRef = java.util.UUID.randomUUID();
+    when(foreignParticipationService.check(42L, 7L, foreignRef))
+        .thenReturn(
+            new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+                9L,
+                de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+                false));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(
+                42L,
+                7L,
+                java.util.UUID.randomUUID(),
+                null,
+                java.util.List.of(foreignRef),
+                java.util.List.of());
+
+    assertThat(result.foreignTargets()).isEqualTo(java.util.Map.of(foreignRef, 9L));
+    assertThat(result.notifyTargets()).isEmpty();
+    assertThat(result.admitted()).isEmpty();
+    verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
+  }
+
+  @Test
+  void endedOrExitedForeignMemberGetsNoMention() {
+    final java.util.UUID endedRef = java.util.UUID.randomUUID();
+    final java.util.UUID exitedRef = java.util.UUID.randomUUID();
+    when(foreignParticipationService.check(42L, 7L, endedRef))
+        .thenReturn(
+            new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ENDED,
+                9L,
+                null,
+                false));
+    when(foreignParticipationService.check(42L, 7L, exitedRef))
+        .thenReturn(
+            new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+                9L,
+                de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+                true));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(
+                42L,
+                7L,
+                java.util.UUID.randomUUID(),
+                null,
+                java.util.List.of(endedRef, exitedRef),
+                java.util.List.of());
+
+    assertThat(result.foreignTargets()).isEmpty();
+    assertThat(result.notifyTargets()).isEmpty();
   }
 }

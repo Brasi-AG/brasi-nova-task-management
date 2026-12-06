@@ -3,6 +3,8 @@ package de.brasi.nova.taskmanagement.scheduler;
 import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.entity.TaskParticipant;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipients;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.refentity.Firm;
 import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
@@ -58,6 +60,7 @@ public class DueReminderWorker {
   private final IdMappingService idMappingService;
   private final AuditTimeConverter auditTimeConverter;
   private final NotificationMuteFilter muteFilter;
+  private final ForeignRecipientReader foreignRecipientReader;
 
   /**
    * Konstruktor-Injektion. Das Laufzeit-Flag kommt direkt per {@code @Value} ({@code
@@ -72,7 +75,8 @@ public class DueReminderWorker {
       final DictionaryCodeResolver resolver,
       final IdMappingService idMappingService,
       final AuditTimeConverter auditTimeConverter,
-      final NotificationMuteFilter muteFilter) {
+      final NotificationMuteFilter muteFilter,
+      final ForeignRecipientReader foreignRecipientReader) {
     this.enabled = enabled;
     this.taskQueryRepository = taskQueryRepository;
     this.participantRepository = participantRepository;
@@ -81,6 +85,7 @@ public class DueReminderWorker {
     this.idMappingService = idMappingService;
     this.auditTimeConverter = auditTimeConverter;
     this.muteFilter = muteFilter;
+    this.foreignRecipientReader = foreignRecipientReader;
   }
 
   /** Geplanter Einstieg; das Laufzeit-Flag {@code enabled} entscheidet, ob ein Lauf stattfindet. */
@@ -146,7 +151,44 @@ public class DueReminderWorker {
                   assignee.getParticipantRef());
             }
           }
+          emitForeign(task, today);
           return null;
         });
+  }
+
+  /**
+   * DUE an fremde Assignees (Intake #153, Thema 5 Teil 2): in ihrer Firma X, nur bei laufender
+   * Beziehung, ohne Austritt und ohne Abmeldung in X (beendete Beziehungen fallen in der Lesung
+   * heraus). Mute aus der State-Lesung in X: Signal ja, Benachrichtigung nein. Die Quittung bleibt
+   * im Mandanten der Aufgabe; ein UNIQUE-Konflikt gilt wie bei eigenen als erledigt.
+   */
+  private void emitForeign(final Task task, final LocalDate today) {
+    final ForeignRecipients foreign =
+        foreignRecipientReader.assigneeRecipients(task.getId(), task.getTenantId());
+    foreign
+        .recipientsByTenant()
+        .forEach(
+            (firm, refs) -> {
+              final Set<UUID> muted = foreign.mutedRefsByTenant().getOrDefault(firm, Set.of());
+              for (final UUID ref : refs) {
+                try {
+                  emitter.emitOnce(
+                      task.getTenantId(),
+                      task.getId(),
+                      ref,
+                      firm,
+                      today,
+                      task.getTitle(),
+                      muted.contains(ref));
+                } catch (BusinessRuleException alreadyEmitted) {
+                  log.debug(
+                      "DueReminderWorker: DUE fuer Aufgabe {} / fremden Empfaenger {} (Mandant {})"
+                          + " bereits erledigt (idempotent, UNIQUE-Konflikt).",
+                      task.getId(),
+                      ref,
+                      firm);
+                }
+              }
+            });
   }
 }

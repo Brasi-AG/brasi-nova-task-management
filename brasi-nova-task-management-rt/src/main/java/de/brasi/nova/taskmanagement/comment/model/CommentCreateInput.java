@@ -62,8 +62,13 @@ public record CommentCreateInput(
                             + " selbst ist aktiv), werden als Beteiligte hinzugefuegt und erhalten nur die"
                             + " MENTION, wenn die aufrufende Person Beteiligte hinzufuegen darf"
                             + " (Berechtigung TASK_WRITE wie bei POST /participants); sonst werden sie"
-                            + " still verworfen. Unbekannte, inaktive und mandantenfremde UUIDs werden"
-                            + " ebenfalls still verworfen (kein 400).",
+                            + " still verworfen. Ist eine erwaehnte Person kein aktiver Benutzer des"
+                            + " Mandanten der Aufgabe, aber fremder Teilnehmer mit Schreibrecht"
+                            + " (laufende, nicht ausgetretene Beteiligung ueber ihre eigene Firma),"
+                            + " erhaelt sie die MENTION in ihrer Firma und wird nie als Beteiligte"
+                            + " aufgenommen. Unbekannte und inaktive UUIDs sowie mandantenfremde"
+                            + " UUIDs ohne eine solche Beteiligung werden still verworfen (kein"
+                            + " 400).",
                     nullable = true),
             schema =
                 @Schema(
@@ -82,7 +87,9 @@ public record CommentCreateInput(
                             + " zum Zeitpunkt des Kommentars kennt (Momentaufnahme: spaetere"
                             + " Aenderungen der Abteilung wirken nicht nach). Die Personen werden mit"
                             + " mentions vereinigt und dedupliziert und dann wie mentions behandelt:"
-                            + " Personen ohne aktiven Benutzer im eigenen Mandanten fallen still weg,"
+                            + " Personen ohne aktiven Benutzer im eigenen Mandanten fallen still weg"
+                            + " (ausser fremden Teilnehmern mit Schreibrecht: sie erhalten die MENTION"
+                            + " in ihrer Firma und werden nie aufgenommen),"
                             + " die aufrufende Person und der Empfaenger einer REPLY erhalten keine"
                             + " MENTION, Mitglieder der Aufgabe erhalten eine MENTION, Nicht-Mitglieder"
                             + " werden mit der Berechtigung TASK_WRITE als Beteiligte hinzugefuegt"

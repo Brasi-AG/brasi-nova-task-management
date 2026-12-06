@@ -14,9 +14,11 @@ import de.brasi.nova.taskmanagement.entity.dictionary.code.TaskPriorityCodes;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.TaskStatusCodes;
 import de.brasi.nova.taskmanagement.entity.enums.ParticipantKind;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.participant.UserStateService;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
@@ -41,7 +43,9 @@ import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.security.user.UserAccessor;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -99,6 +103,8 @@ public class TaskCommandService {
   private final NotificationMuteFilter muteFilter;
   private final MentionRecipientService mentionRecipientService;
   private final TagVisibilityPolicy tagVisibilityPolicy;
+  private final PersonalScope personalScope;
+  private final ForeignRecipientReader foreignRecipientReader;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public TaskCommandService(
@@ -120,7 +126,9 @@ public class TaskCommandService {
       final TaskSourceRegistry sourceRegistry,
       final NotificationMuteFilter muteFilter,
       final MentionRecipientService mentionRecipientService,
-      final TagVisibilityPolicy tagVisibilityPolicy) {
+      final TagVisibilityPolicy tagVisibilityPolicy,
+      final PersonalScope personalScope,
+      final ForeignRecipientReader foreignRecipientReader) {
     this.taskRepository = taskRepository;
     this.participantRepository = participantRepository;
     this.participantQueryRepository = participantQueryRepository;
@@ -140,6 +148,8 @@ public class TaskCommandService {
     this.muteFilter = muteFilter;
     this.mentionRecipientService = mentionRecipientService;
     this.tagVisibilityPolicy = tagVisibilityPolicy;
+    this.personalScope = personalScope;
+    this.foreignRecipientReader = foreignRecipientReader;
   }
 
   /**
@@ -780,7 +790,7 @@ public class TaskCommandService {
                   actingFirmId,
                   actorRef,
                   input,
-                  true));
+                  actingFirmId));
       return;
     }
     final Task task = requireVisible(own.get(), tenantId);
@@ -789,17 +799,19 @@ public class TaskCommandService {
     // Mutation. Nur aktive, nicht ausgetretene PERSON-Mitglieder duerfen patchen; Non-/Ex-Member ->
     // neutrale 404 (keine History, kein Save, kein Bump/Invalidate).
     membershipGuard.requireWriteMember(task.getId(), actorRef, tenantId);
-    doPatch(taskExternalId, task, tenantId, tenantId, actorRef, input, false);
+    doPatch(taskExternalId, task, tenantId, tenantId, actorRef, input, null);
   }
 
   /**
    * Rumpf von {@link #patch} nach Laden und Mitgliedschaftspruefung.
    *
    * <p>Fremder Akteur ({@code foreign}, Intake #153 Thema 5): laeuft unter dem Mandanten der
-   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Fuer den fremden Akteur
-   * selbst gibt es keine persoenlichen Zeilen, keinen Generation-Bump und kein Signal; Leser und
-   * Teilnehmer aus D werden wie bisher bedient. Erwaehnte Nicht-Mitglieder werden nicht aufgenommen
-   * ({@code AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
+   * Aufgabe ({@code tenantId} = D), der Verlauf wird in D geschrieben. Teil 2: Generation-Bump und
+   * Signal des fremden Akteurs laufen in seiner Firma X ({@code PersonalScope#bumpAndSignal}), nie
+   * in D; der Patch schreibt keine UserState-Zeile fuer ihn. Leser und Teilnehmer aus D werden wie
+   * bisher in D bedient, fremde Leser in ihrer Firma X gebumpt, fremde Empfaenger von Status und
+   * Erwaehnung in X benachrichtigt. Erwaehnte Nicht-Mitglieder werden nicht aufgenommen ({@code
+   * AssigneeService#mayAddParticipants()} ist im Fremd-Kontext falsch).
    *
    * <p>Tags (Intake #153, Thema 6, loest Entscheid 8b ab): {@code tagIds} ist die Wunschmenge der
    * eigenen Zuordnungen der handelnden Firma ({@code actingFirmId}). Der fremde Teilnehmer setzt
@@ -816,7 +828,7 @@ public class TaskCommandService {
    *     Firma der Beteiligung (X)
    * @param actorRef handelnde Person
    * @param input Patch-Eingabe
-   * @param foreign ob der Akteur fremder Teilnehmer ist
+   * @param foreignActorFirm Firma X eines fremden Akteurs, {@code null} beim eigenen Akteur
    */
   private void doPatch(
       final UUID taskExternalId,
@@ -825,7 +837,8 @@ public class TaskCommandService {
       final long actingFirmId,
       final UUID actorRef,
       final TaskPatchInput input,
-      final boolean foreign) {
+      final Long foreignActorFirm) {
+    final boolean foreign = foreignActorFirm != null;
     final Long taskId = task.getId();
 
     // priorityCode (Intake #183): den Ziel-Code VOR jeder Mutation gegen das Dictionary aufloesen,
@@ -1205,6 +1218,14 @@ public class TaskCommandService {
               .map(TaskParticipant::getParticipantRef)
               .collect(Collectors.toSet());
       readerRefs.addAll(leftRefs);
+      // Fremde Leser je Firma X mit laufender Beziehung (Intake #153, Thema 5 Teil 2), ebenfalls
+      // vor dem TASK-save; Bump und Signal am Ende in EINER Map je Mandant (PersonalScope).
+      final Map<Long, Set<UUID>> readers = new TreeMap<>();
+      readers.put(tenantId, readerRefs);
+      foreignRecipientReader
+          .readers(taskId, tenantId)
+          .forEach(
+              (firm, refs) -> readers.computeIfAbsent(firm, f -> new HashSet<>()).addAll(refs));
       // Intake #151/#157: Empfaenger der Statusbenachrichtigung aus demselben Grund ebenfalls VOR
       // dem TASK-save lesen (Membership-Read vor TASK-X-Lock); der Emit erfolgt erst nach dem save.
       // Intake #158: inklusive gebuendelter Mute-Lesung (stumme Personen fallen heraus).
@@ -1215,6 +1236,13 @@ public class TaskCommandService {
           statusNotificationType != null
               ? findStatusChangeRecipients(taskId, statusNotificationType, actorRef, leftRefs)
               : List.of();
+      // Fremde Mitglieder ohne Austritt und ohne Abmeldung in X (Teil 2), Mute aus der State-Lesung
+      // in X; vor dem TASK-save gelesen, Emit nach den eigenen.
+      final Map<Long, List<UUID>> foreignStatusRecipients =
+          statusNotificationType != null
+              ? muteFilter.withoutMutedForeign(
+                  statusNotificationType, foreignRecipientReader.memberRecipients(taskId, tenantId))
+              : Map.of();
       // Intake #190: Erwaehnungen in der Beschreibung, Schreibphase. Die Reads (Abteilungen,
       // Benutzer, Mitgliedschaft) liefen schon vor der ersten Mutation; hier nimmt der Dienst die
       // erwaehnten Nicht-Mitglieder auf (Teilnehmer- und State-Writes, Mitgliedschaft vor Aufgabe)
@@ -1271,16 +1299,51 @@ public class TaskCommandService {
             mentionRecipients.notifyTargets().size(),
             mentionRecipients.admitted().size());
       }
-      // Fremder Akteur (Intake #153, Thema 5): kein Bump und kein Signal fuer ihn selbst, nur fuer
-      // Leser und Teilnehmer aus D.
+      // Fremde Benachrichtigungen (Intake #153, Thema 5 Teil 2) nach den eigenen, in der Firma X
+      // des Empfaengers, sortiert nach (Mandant, Person): Statusbenachrichtigung und MENTION wie
+      // bei eigenen Empfaengern (kein Selbst-Ping, keine Deduplizierung ueber die Typen).
+      final List<ForeignNotice> foreignNotices = new ArrayList<>();
+      final String foreignStatusType = statusNotificationType;
+      foreignStatusRecipients.forEach(
+          (firm, refs) ->
+              refs.stream()
+                  .filter(ref -> !ref.equals(actorRef))
+                  .forEach(
+                      ref ->
+                          foreignNotices.add(
+                              new ForeignNotice(
+                                  firm,
+                                  ref,
+                                  foreignStatusType,
+                                  statusNotificationText(foreignStatusType)))));
+      mentionRecipients
+          .foreignTargets()
+          .forEach(
+              (ref, firm) ->
+                  foreignNotices.add(
+                      new ForeignNotice(
+                          firm, ref, NotificationTypeCodes.MENTION, DESCRIPTION_MENTION_TEXT)));
+      foreignNotices.stream()
+          .sorted(
+              Comparator.comparingLong(ForeignNotice::tenantId).thenComparing(ForeignNotice::ref))
+          .forEach(
+              n ->
+                  personalScope.emit(
+                      n.tenantId(),
+                      n.ref(),
+                      taskId,
+                      n.typeCode(),
+                      NotificationSeverityCodes.INFO,
+                      n.text(),
+                      task.getTitle(),
+                      actorRef));
+      // Fremder Akteur (Teil 2): Bump und Signal in seiner Firma X statt im Mandanten der Aufgabe.
+      // Schluessel (Firma X, UUID); ein Leser in D mit gleicher UUID behaelt Bump und Signal.
       if (foreign) {
-        readerRefs.remove(actorRef);
+        PersonalScope.addActorReader(readers, tenantId, foreignActorFirm, actorRef);
       }
-      // Gleiche deduplizierte Menge fuer atomaren Generation-Bump und Signal nach Commit.
-      if (!readerRefs.isEmpty()) {
-        inboxGenerationService.bumpSorted(tenantId, readerRefs);
-        inboxSignalService.invalidate(tenantId, readerRefs);
-      }
+      // Genau ein Bump-Aufruf je Transaktion ueber alle Mandanten, Signal fuer dieselbe Menge.
+      personalScope.bumpAndSignal(readers);
     }
   }
 
@@ -1397,6 +1460,16 @@ public class TaskCommandService {
             .toList();
     return muteFilter.withoutMuted(taskId, typeCode, candidates);
   }
+
+  /**
+   * Geplante Benachrichtigung an eine fremde Person in ihrer Firma X (Intake #153, Thema 5 Teil 2).
+   *
+   * @param tenantId Mandant X der Person
+   * @param ref UUID der Person
+   * @param typeCode Typ-CODE
+   * @param text Anzeigetext
+   */
+  private record ForeignNotice(long tenantId, UUID ref, String typeCode, String text) {}
 
   /**
    * Loest den Verlaufs-Namen eines HINZUGEFUEGTEN Tags auf (Intake #134). Der Name wurde im

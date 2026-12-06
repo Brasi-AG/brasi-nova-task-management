@@ -10,22 +10,27 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import de.brasi.nova.taskmanagement.entity.Task;
 import de.brasi.nova.taskmanagement.entity.TaskNotification;
 import de.brasi.nova.taskmanagement.notification.model.NotificationPage;
 import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.repository.BaseTaskNotificationRepository;
-import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.NotificationQueryRepository;
+import de.brasi.nova.taskmanagement.repository.TaskIdUuidRow;
+import de.brasi.nova.taskmanagement.repository.TaskKeysetQueryRepository;
 import de.brasi.nova.taskmanagement.resolver.DictionaryCodeResolver;
 import de.brasi.nova.taskmanagement.time.AuditTimeConverter;
 import io.keel.framework.api.exception.EntityNotFoundException;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantContextState;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,7 +48,7 @@ class NotificationQueryServiceTest {
 
   private NotificationQueryRepository queryRepository;
   private BaseTaskNotificationRepository notificationRepository;
-  private BaseTaskRepository taskRepository;
+  private TaskKeysetQueryRepository taskRepository;
   private DictionaryCodeResolver resolver;
   private AuditTimeConverter auditTimeConverter;
   private NotificationQueryService service;
@@ -52,17 +57,14 @@ class NotificationQueryServiceTest {
   void setUp() {
     queryRepository = mock(NotificationQueryRepository.class);
     notificationRepository = mock(BaseTaskNotificationRepository.class);
-    taskRepository = mock(BaseTaskRepository.class);
+    taskRepository = mock(TaskKeysetQueryRepository.class);
     resolver = mock(DictionaryCodeResolver.class);
     // Echter AuditTimeConverter mit Default-Zone (Europe/Berlin) fuer Tests
     auditTimeConverter = new AuditTimeConverter("Europe/Berlin");
 
-    service = new NotificationQueryService(
-        queryRepository,
-        notificationRepository,
-        taskRepository,
-        resolver,
-        auditTimeConverter);
+    service =
+        new NotificationQueryService(
+            queryRepository, notificationRepository, taskRepository, resolver, auditTimeConverter);
 
     // Resolver-Stubs
     when(resolver.resolveNotificationTypeCode(any())).thenReturn("ASSIGN");
@@ -271,7 +273,8 @@ class NotificationQueryServiceTest {
   @Test
   @DisplayName("markRead_deaktivierte_benachrichtigung_wirft_EntityNotFoundException")
   void markRead_deaktivierte_benachrichtigung_wirft_EntityNotFoundException() {
-    // P2-Negativtest: deaktivierte Benachrichtigung muss neutrale 404 liefern (kein IS_READ-Update).
+    // P2-Negativtest: deaktivierte Benachrichtigung muss neutrale 404 liefern (kein
+    // IS_READ-Update).
     // findActiveByUuid gibt empty zurueck (ENTITY_STATUS-Filter), daher kein save.
     final UUID notifId = UUID.randomUUID();
     when(queryRepository.findActiveByUuid(notifId.toString())).thenReturn(Optional.empty());
@@ -288,18 +291,13 @@ class NotificationQueryServiceTest {
   @DisplayName("listFor_mehrere_notifications_mit_tasks_liefert_korrekte_externe_uuids")
   void listFor_mehrere_notifications_mit_tasks_liefert_korrekte_externe_uuids() {
     // Zwei unterschiedliche Tasks mit je eigener externer UUID
-    final Task task1 = new Task();
     final UUID task1Uuid = UUID.randomUUID();
-    task1.setId(1001L);
-    task1.setUuid(task1Uuid);
-
-    final Task task2 = new Task();
     final UUID task2Uuid = UUID.randomUUID();
-    task2.setId(1002L);
-    task2.setUuid(task2Uuid);
 
-    // Stub fuer Batch-findAllById (F-P2b: batch-Load aller Task-IDs der Seite)
-    when(taskRepository.findAllById(any())).thenReturn(List.of(task1, task2));
+    // Stub fuer Batch-findUuidsByIds (F-P2b: batch-Load aller Task-IDs der Seite)
+    when(taskRepository.findUuidsByIds(any()))
+        .thenReturn(
+            List.of(new TaskIdUuidRow(1001L, task1Uuid), new TaskIdUuidRow(1002L, task2Uuid)));
 
     // Seite mit 2 Notifications, jede auf anderen Task
     final List<TaskNotification> entities = new ArrayList<>();
@@ -318,10 +316,60 @@ class NotificationQueryServiceTest {
 
     assertThat(page.items()).hasSize(2);
     // Beide Task-UUIDs muessen korrekt aufgeloest werden
-    final var taskUuids = page.items().stream()
-        .map(de.brasi.nova.taskmanagement.notification.model.NotificationModel::taskId)
-        .collect(java.util.stream.Collectors.toList());
+    final var taskUuids =
+        page.items().stream()
+            .map(de.brasi.nova.taskmanagement.notification.model.NotificationModel::taskId)
+            .collect(java.util.stream.Collectors.toList());
     assertThat(taskUuids).containsExactlyInAnyOrder(task1Uuid, task2Uuid);
+  }
+
+  // ---- Intake #153: Benachrichtigung in X zeigt auf Aufgabe in D --------------------------
+
+  @Test
+  @DisplayName("listFor_benachrichtigung_auf_aufgabe_des_dienstleisters_liest_uuid_im_system_scope")
+  void listFor_benachrichtigung_auf_aufgabe_des_dienstleisters_liest_uuid_im_system_scope() {
+    // Die Benachrichtigung liegt im Mandanten X (TENANT_ID), die Aufgabe im Mandanten D: im
+    // Kontext von X ist sie nicht sichtbar, die UUID kommt nur ueber die globale Abfrage.
+    final long providerTaskId = 7001L;
+    final UUID providerTaskUuid = UUID.randomUUID();
+    final AtomicReference<TenantContextState> stateAtQuery = new AtomicReference<>();
+    when(taskRepository.findUuidsByIds(any()))
+        .thenAnswer(
+            invocation -> {
+              stateAtQuery.set(TenantContextHolder.getState());
+              return List.of(new TaskIdUuidRow(providerTaskId, providerTaskUuid));
+            });
+    final TaskNotification notification = buildNotification();
+    notification.setTaskId(providerTaskId);
+    when(queryRepository.findFirstPage(eq(USER_REF), eq(11))).thenReturn(List.of(notification));
+    final AtomicReference<TenantContextState> stateAfterCall = new AtomicReference<>();
+
+    final NotificationPage page =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> {
+              final NotificationPage result = service.listFor(USER_REF, TENANT_ID, "all", null, 10);
+              stateAfterCall.set(TenantContextHolder.getState());
+              return result;
+            });
+
+    assertThat(page.items()).hasSize(1);
+    assertThat(page.items().get(0).taskId()).isEqualTo(providerTaskUuid);
+    assertThat(stateAtQuery.get()).isInstanceOf(TenantContextState.SystemScoped.class);
+    // Der Mandant X ist nach dem Lesen wieder gesetzt.
+    assertThat(stateAfterCall.get()).isInstanceOf(TenantContextState.TenantScoped.class);
+    verify(taskRepository).findUuidsByIds(eq(Set.of(providerTaskId)));
+  }
+
+  @Test
+  @DisplayName("listFor_ohne_task_ids_fragt_keine_uuids_ab")
+  void listFor_ohne_task_ids_fragt_keine_uuids_ab() {
+    when(queryRepository.findFirstPage(eq(USER_REF), eq(11))).thenReturn(buildNotifications(2));
+
+    final NotificationPage page = service.listFor(USER_REF, TENANT_ID, "all", null, 10);
+
+    assertThat(page.items()).hasSize(2);
+    verify(taskRepository, never()).findUuidsByIds(any());
   }
 
   // ---- F-P1: base64-gueltiger Cursor mit nicht-parsebarem Inhalt -> 400 ----------
@@ -330,8 +378,9 @@ class NotificationQueryServiceTest {
   @DisplayName("listFor_cursor_mit_nicht_parsebbarem_timestamp_wirft_EntityValidationException")
   void listFor_cursor_mit_nicht_parsebbarem_timestamp_wirft_EntityValidationException() {
     // base64url-gueltiger Cursor, aber Token[0] ist kein LocalDateTime
-    final String badTs = de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
-        List.of("KEIN_DATUM", UUID.randomUUID().toString()));
+    final String badTs =
+        de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
+            List.of("KEIN_DATUM", UUID.randomUUID().toString()));
 
     assertThatThrownBy(() -> service.listFor(USER_REF, TENANT_ID, "all", badTs, 10))
         .isInstanceOf(EntityValidationException.class);
@@ -341,8 +390,9 @@ class NotificationQueryServiceTest {
   @DisplayName("listFor_cursor_mit_nicht_parsebarer_uuid_wirft_EntityValidationException")
   void listFor_cursor_mit_nicht_parsebarer_uuid_wirft_EntityValidationException() {
     // base64url-gueltiger Cursor, aber Token[1] ist keine UUID
-    final String badUuid = de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
-        List.of(LocalDateTime.now().toString(), "KEINE_UUID"));
+    final String badUuid =
+        de.brasi.nova.taskmanagement.paging.KeysetCursor.encode(
+            List.of(LocalDateTime.now().toString(), "KEINE_UUID"));
 
     assertThatThrownBy(() -> service.listFor(USER_REF, TENANT_ID, "all", badUuid, 10))
         .isInstanceOf(EntityValidationException.class);

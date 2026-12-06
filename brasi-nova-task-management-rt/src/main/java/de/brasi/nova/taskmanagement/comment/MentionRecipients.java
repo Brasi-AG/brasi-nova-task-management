@@ -1,7 +1,9 @@
 package de.brasi.nova.taskmanagement.comment;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -14,11 +16,23 @@ import java.util.UUID;
  * @param admitted Personen, die durch die Erwaehnung Beteiligte wurden (Teilmenge von {@code
  *     notifyTargets}); sie gehoeren zusaetzlich in Generation-Bump und Signal des Aufrufers
  */
-public record MentionRecipients(Set<UUID> notifyTargets, Set<UUID> admitted) {
+public record MentionRecipients(
+    Set<UUID> notifyTargets, Set<UUID> admitted, Map<UUID, Long> foreignTargets) {
 
   /** Kompakter Konstruktor: unveraenderliche Kopien, die Reihenfolge bleibt erhalten. */
   public MentionRecipients {
     notifyTargets = Collections.unmodifiableSet(new LinkedHashSet<>(notifyTargets));
     admitted = Collections.unmodifiableSet(new LinkedHashSet<>(admitted));
+    foreignTargets = Collections.unmodifiableMap(new LinkedHashMap<>(foreignTargets));
+  }
+
+  /**
+   * Ohne fremde Ziele.
+   *
+   * @param notifyTargets Ziele der MENTION im Mandanten der Aufgabe
+   * @param admitted per Erwaehnung Aufgenommene
+   */
+  public MentionRecipients(final Set<UUID> notifyTargets, final Set<UUID> admitted) {
+    this(notifyTargets, admitted, Map.of());
   }
 }

@@ -6,6 +6,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes;
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
@@ -1597,7 +1598,9 @@ class MembershipConcurrencyIT {
         final PermissionEvaluator permissionEvaluator,
         final ForeignParticipantPolicy foreignParticipantPolicy,
         final ForeignParticipationService foreignParticipationService,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       super(
           taskRepository,
           participantQueryRepository,
@@ -1615,7 +1618,9 @@ class MembershipConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
 
     @Override
@@ -1783,6 +1788,33 @@ class MembershipConcurrencyIT {
       };
     }
 
+    /**
+     * Intake #153, Thema 5 Teil 2: echter PersonalScope ueber die Inbox- und
+     * Benachrichtigungs-Dienste dieses ITs.
+     */
+    @Bean
+    PersonalScope personalScope(
+        final FirmReadRepository firmReadRepository,
+        final InboxGenerationService inboxGenerationService,
+        final de.brasi.nova.taskmanagement.inbox.InboxSignalService inboxSignalService,
+        final NotificationService notificationService) {
+      return new PersonalScope(
+          firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
+    }
+
+    /** Intake #153, Thema 5 Teil 2: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen. */
+    @Bean
+    ForeignRecipientReader foreignRecipientReader(
+        final TaskParticipantQueryRepository participantQueryRepository,
+        final TaskUserStateQueryRepository userStateQueryRepository,
+        final PersonalScope personalScope) {
+      return new ForeignRecipientReader(
+          participantQueryRepository,
+          userStateQueryRepository,
+          new ForeignParticipantPolicy(List.of()),
+          personalScope);
+    }
+
     @Bean
     TestAssigneeService testAssigneeService(
         final BaseTaskRepository taskRepository,
@@ -1799,7 +1831,9 @@ class MembershipConcurrencyIT {
         final TaskHistoryService taskHistoryService,
         final TaskMembershipGuard membershipGuard,
         final PermissionEvaluator permissionEvaluator,
-        final FirmReadRepository firmReadRepository) {
+        final FirmReadRepository firmReadRepository,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader) {
       // Intake #153, Thema 5: ohne Aufnahme-Regel; dieser IT kennt keine fremden Firmen.
       final ForeignParticipantPolicy foreignParticipantPolicy =
           new ForeignParticipantPolicy(List.of());
@@ -1822,7 +1856,9 @@ class MembershipConcurrencyIT {
           permissionEvaluator,
           foreignParticipantPolicy,
           foreignParticipationService,
-          firmReadRepository);
+          firmReadRepository,
+          personalScope,
+          foreignRecipientReader);
     }
   }
 }

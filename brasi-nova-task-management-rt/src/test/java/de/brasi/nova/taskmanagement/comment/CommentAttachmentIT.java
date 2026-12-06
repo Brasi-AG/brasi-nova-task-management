@@ -21,9 +21,12 @@ import de.brasi.nova.taskmanagement.attachment.AttachmentModelMapper;
 import de.brasi.nova.taskmanagement.attachment.AttachmentProperties;
 import de.brasi.nova.taskmanagement.attachment.AttachmentWriter;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
+import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.push.NoOpInboxSignalConfig;
 import de.brasi.nova.taskmanagement.push.NoOpNotificationPushConfig;
 import de.brasi.nova.taskmanagement.repository.BaseTaskCommentRepository;
@@ -1602,7 +1605,10 @@ class CommentAttachmentIT {
         final AttachmentWriter attachmentWriter,
         final AttachmentModelMapper attachmentModelMapper,
         final AttachmentProperties attachmentProperties,
-        final MentionRecipientService mentionRecipientService) {
+        final MentionRecipientService mentionRecipientService,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader,
+        final ForeignParticipationService foreignParticipationService) {
       super(
           taskRepository,
           commentRepository,
@@ -1618,7 +1624,10 @@ class CommentAttachmentIT {
           attachmentWriter,
           attachmentModelMapper,
           attachmentProperties,
-          mentionRecipientService);
+          mentionRecipientService,
+          personalScope,
+          foreignRecipientReader,
+          foreignParticipationService);
     }
 
     @Override
@@ -1724,7 +1733,10 @@ class CommentAttachmentIT {
         final AttachmentWriter attachmentWriter,
         final AttachmentModelMapper attachmentModelMapper,
         final AttachmentProperties attachmentProperties,
-        final MentionRecipientService mentionRecipientService) {
+        final MentionRecipientService mentionRecipientService,
+        final PersonalScope personalScope,
+        final ForeignRecipientReader foreignRecipientReader,
+        final ForeignParticipationService foreignParticipationService) {
       return new SeamFailingCommentService(
           taskRepository,
           commentRepository,
@@ -1740,7 +1752,10 @@ class CommentAttachmentIT {
           attachmentWriter,
           attachmentModelMapper,
           attachmentProperties,
-          mentionRecipientService);
+          mentionRecipientService,
+          personalScope,
+          foreignRecipientReader,
+          foreignParticipationService);
     }
   }
 }

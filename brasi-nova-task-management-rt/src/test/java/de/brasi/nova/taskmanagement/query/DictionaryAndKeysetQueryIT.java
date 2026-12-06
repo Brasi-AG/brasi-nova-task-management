@@ -44,11 +44,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /**
- * Repository-IT: beweist gegen echte MSSQL-Wegwerf-DB (Flyway V1), dass:
- * 1. {@code findByCode} je Dictionary die geseedete ID zurueckliefert (OPEN=101, DONE=102, usw.)
- * 2. {@link DictionaryCodeResolver} OPEN/DONE/CANCELLED korrekt aufloest
- * 3. {@link TaskKeysetQueryRepository#findActivePage} benutzer-scoped Tasks nach aufgeloester
- *    Status-Id filtert (seede Task + TASK_USER_STATE)
+ * Repository-IT: beweist gegen echte MSSQL-Wegwerf-DB (Flyway V1), dass: 1. {@code findByCode} je
+ * Dictionary die geseedete ID zurueckliefert (OPEN=101, DONE=102, usw.) 2. {@link
+ * DictionaryCodeResolver} OPEN/DONE/CANCELLED korrekt aufloest 3. {@link
+ * TaskKeysetQueryRepository#findActivePage} benutzer-scoped Tasks nach aufgeloester Status-Id
+ * filtert (seede Task + TASK_USER_STATE)
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
  */
@@ -82,7 +82,10 @@ class DictionaryAndKeysetQueryIT {
   /** Feste Task-ID fuer Inbox-Pruefung. */
   private static final long TASK_ID_ACTIVE = 10001L;
 
-  /** Task, den der Benutzer via TASK_PARTICIPANT.EXIT_KIND (HANDOVER) verlassen hat (kein UNSUBSCRIBED_AT). */
+  /**
+   * Task, den der Benutzer via TASK_PARTICIPANT.EXIT_KIND (HANDOVER) verlassen hat (kein
+   * UNSUBSCRIBED_AT).
+   */
   private static final long TASK_ID_LEFT_EXIT = 10002L;
 
   /** Task, den der Benutzer via TASK_USER_STATE.UNSUBSCRIBED_AT verlassen hat (kein EXIT_KIND). */
@@ -128,9 +131,12 @@ class DictionaryAndKeysetQueryIT {
             + " INSERT INTO [dbo].[PROD_FIRMA]"
             + " (ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, GUELTIG_VON)"
             + " VALUES (?, 'ACTIVE', NEWID(), 1, ?, CAST(GETDATE() AS DATE))",
-        TENANT_ID, TENANT_ID, TENANT_ID);
+        TENANT_ID,
+        TENANT_ID,
+        TENANT_ID);
 
-    // TASK mit TASK_STATUS_ID=101 (OPEN), PRIORITY_ID=202 (NORMAL), DIRECTION_ID=302 (CUSTOMER_INTERNAL)
+    // TASK mit TASK_STATUS_ID=101 (OPEN), PRIORITY_ID=202 (NORMAL), DIRECTION_ID=302
+    // (CUSTOMER_INTERNAL)
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK] WHERE ID = ?)"
             + " INSERT INTO [dbo].[TASK]"
@@ -139,10 +145,14 @@ class DictionaryAndKeysetQueryIT {
             + "  LAST_ACTIVITY_AT, COMMENT_COUNT)"
             + " VALUES (?, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  'Query-IT-Task', 101, 202, 302, ?, GETDATE(), 0)",
-        TASK_ID_ACTIVE, TASK_ID_ACTIVE, TENANT_ID, TENANT_ID);
+        TASK_ID_ACTIVE,
+        TASK_ID_ACTIVE,
+        TENANT_ID,
+        TENANT_ID);
 
     // TASK_USER_STATE: Benutzer USER_REF ist Teilnehmer von TASK_ID_ACTIVE (nicht abgemeldet)
-    // Parameter: IF NOT EXISTS (TASK_ID, USER_REF), VALUES: TENANT_ID, TASK_ID, USER_REF, USER_TENANT_ID
+    // Parameter: IF NOT EXISTS (TASK_ID, USER_REF), VALUES: TENANT_ID, TASK_ID, USER_REF,
+    // USER_TENANT_ID
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_USER_STATE] WHERE TASK_ID = ? AND USER_REF = ?)"
             + " INSERT INTO [dbo].[TASK_USER_STATE]"
@@ -150,10 +160,15 @@ class DictionaryAndKeysetQueryIT {
             + "  TASK_ID, USER_REF, USER_TENANT_ID, IS_PINNED, IS_FLAGGED, IS_MUTED)"
             + " VALUES (10001001, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, ?, 0, 0, 0)",
-        TASK_ID_ACTIVE, USER_REF,   // IF NOT EXISTS-Pruefung
-        TENANT_ID, TASK_ID_ACTIVE, USER_REF, TENANT_ID);  // VALUES: TENANT_ID, TASK_ID, USER_REF, USER_TENANT_ID
+        TASK_ID_ACTIVE,
+        USER_REF, // IF NOT EXISTS-Pruefung
+        TENANT_ID,
+        TASK_ID_ACTIVE,
+        USER_REF,
+        TENANT_ID); // VALUES: TENANT_ID, TASK_ID, USER_REF, USER_TENANT_ID
 
-    // Slice 6 (Membership-Konjunkt): fuer die aktive Inbox verlangt findActivePage jetzt zusaetzlich
+    // Slice 6 (Membership-Konjunkt): fuer die aktive Inbox verlangt findActivePage jetzt
+    // zusaetzlich
     // einen aktiven PERSON-Participant (WRITE-Member) - State und Participant koexistieren fuer
     // legitime Mitglieder stets. Ohne diese Zeile waere die State-Zeile ein Orphan-State und die
     // Task (korrekt) unsichtbar.
@@ -165,10 +180,15 @@ class DictionaryAndKeysetQueryIT {
             + "  CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT)"
             + " VALUES (10001002, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, 'PERSON', ?, 0, 1, 1, NULL, NULL)",
-        TASK_ID_ACTIVE, USER_REF,
-        TENANT_ID, TASK_ID_ACTIVE, USER_REF, TENANT_ID);
+        TASK_ID_ACTIVE,
+        USER_REF,
+        TENANT_ID,
+        TASK_ID_ACTIVE,
+        USER_REF,
+        TENANT_ID);
 
-    // --- Archiv-left-Szenario 1: Benutzer via TASK_PARTICIPANT.EXIT_KIND='HANDOVER' ausgetreten ---
+    // --- Archiv-left-Szenario 1: Benutzer via TASK_PARTICIPANT.EXIT_KIND='HANDOVER' ausgetreten
+    // ---
     // (KEIN TASK_USER_STATE.UNSUBSCRIBED_AT fuer diesen Task -> deckt die EXIT_KIND-Alternative ab)
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK] WHERE ID = ?)"
@@ -178,7 +198,10 @@ class DictionaryAndKeysetQueryIT {
             + "  LAST_ACTIVITY_AT, COMMENT_COUNT)"
             + " VALUES (?, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  'Left-Exit-Task', 102, 202, 302, ?, GETDATE(), 0)",
-        TASK_ID_LEFT_EXIT, TASK_ID_LEFT_EXIT, TENANT_ID, TENANT_ID);
+        TASK_ID_LEFT_EXIT,
+        TASK_ID_LEFT_EXIT,
+        TENANT_ID,
+        TENANT_ID);
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_PARTICIPANT] WHERE TASK_ID = ? AND PARTICIPANT_REF = ?)"
             + " INSERT INTO [dbo].[TASK_PARTICIPANT]"
@@ -187,8 +210,12 @@ class DictionaryAndKeysetQueryIT {
             + "  CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT)"
             + " VALUES (10002001, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, 'PERSON', ?, 0, 0, 1, 'HANDOVER', GETDATE())",
-        TASK_ID_LEFT_EXIT, USER_REF,
-        TENANT_ID, TASK_ID_LEFT_EXIT, USER_REF, TENANT_ID);
+        TASK_ID_LEFT_EXIT,
+        USER_REF,
+        TENANT_ID,
+        TASK_ID_LEFT_EXIT,
+        USER_REF,
+        TENANT_ID);
 
     // --- Archiv-left-Szenario 2: Benutzer via TASK_USER_STATE.UNSUBSCRIBED_AT abgemeldet ---
     jt.update(
@@ -199,7 +226,10 @@ class DictionaryAndKeysetQueryIT {
             + "  LAST_ACTIVITY_AT, COMMENT_COUNT)"
             + " VALUES (?, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  'Left-Unsub-Task', 102, 202, 302, ?, GETDATE(), 0)",
-        TASK_ID_LEFT_UNSUB, TASK_ID_LEFT_UNSUB, TENANT_ID, TENANT_ID);
+        TASK_ID_LEFT_UNSUB,
+        TASK_ID_LEFT_UNSUB,
+        TENANT_ID,
+        TENANT_ID);
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_USER_STATE] WHERE TASK_ID = ? AND USER_REF = ?)"
             + " INSERT INTO [dbo].[TASK_USER_STATE]"
@@ -207,8 +237,12 @@ class DictionaryAndKeysetQueryIT {
             + "  TASK_ID, USER_REF, USER_TENANT_ID, IS_PINNED, IS_FLAGGED, IS_MUTED, UNSUBSCRIBED_AT)"
             + " VALUES (10003001, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, ?, 0, 0, 0, GETDATE())",
-        TASK_ID_LEFT_UNSUB, USER_REF,
-        TENANT_ID, TASK_ID_LEFT_UNSUB, USER_REF, TENANT_ID);
+        TASK_ID_LEFT_UNSUB,
+        USER_REF,
+        TENANT_ID,
+        TASK_ID_LEFT_UNSUB,
+        USER_REF,
+        TENANT_ID);
 
     // Slice 6 (Membership-Konjunkt): die Archiv-Queries verlangen jetzt zusaetzlich einen
     // PERSON-Participant (READ-Member, EXIT_KIND egal). Der Benutzer hat sich hier nur via
@@ -223,18 +257,19 @@ class DictionaryAndKeysetQueryIT {
             + "  CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT)"
             + " VALUES (10003002, 'ACTIVE', 'dict-query-it', GETDATE(), NEWID(), 1, ?,"
             + "  ?, ?, 'PERSON', ?, 0, 1, 1, NULL, NULL)",
-        TASK_ID_LEFT_UNSUB, USER_REF,
-        TENANT_ID, TASK_ID_LEFT_UNSUB, USER_REF, TENANT_ID);
+        TASK_ID_LEFT_UNSUB,
+        USER_REF,
+        TENANT_ID,
+        TASK_ID_LEFT_UNSUB,
+        USER_REF,
+        TENANT_ID);
   }
 
-  @Autowired
-  private TaskStatusRepository taskStatusRepository;
+  @Autowired private TaskStatusRepository taskStatusRepository;
 
-  @Autowired
-  private DictionaryCodeResolver resolver;
+  @Autowired private DictionaryCodeResolver resolver;
 
-  @Autowired
-  private TaskKeysetQueryRepository taskKeysetQueryRepository;
+  @Autowired private TaskKeysetQueryRepository taskKeysetQueryRepository;
 
   @BeforeEach
   void setGlobalTenantContext() {
@@ -310,8 +345,9 @@ class DictionaryAndKeysetQueryIT {
     final LocalDateTime lastActivityAt = LocalDateTime.now().plusYears(10);
     final UUID externalId = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff");
 
-    final List<Task> page = taskKeysetQueryRepository.findActivePage(
-        USER_REF, openStatusId, asOf, lastActivityAt, externalId, 10);
+    final List<Task> page =
+        taskKeysetQueryRepository.findActivePage(
+            USER_REF, List.of(-1L), openStatusId, asOf, lastActivityAt, externalId, 10);
 
     assertThat(page)
         .as("Inbox-Query muss den geseedeten TASK finden (TASK_STATUS_ID=101, USER_REF gesetzt)")
@@ -330,8 +366,9 @@ class DictionaryAndKeysetQueryIT {
     final LocalDateTime lastActivityAt = LocalDateTime.now().plusYears(10);
     final UUID externalId = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff");
 
-    final List<Task> page = taskKeysetQueryRepository.findActivePage(
-        otherUser, openStatusId, asOf, lastActivityAt, externalId, 10);
+    final List<Task> page =
+        taskKeysetQueryRepository.findActivePage(
+            otherUser, List.of(-1L), openStatusId, asOf, lastActivityAt, externalId, 10);
 
     assertThat(page)
         .as("Inbox-Query darf fuer anderen Benutzer keine Tasks des geseedeten Users liefern")
@@ -347,11 +384,12 @@ class DictionaryAndKeysetQueryIT {
 
     final List<Task> page =
         taskKeysetQueryRepository.findArchiveLeftPage(
-            USER_REF, farFuture(), farFuture(), maxExternalId(), 50);
+            USER_REF, List.of(-1L), List.of(-1L), farFuture(), farFuture(), maxExternalId(), 50);
 
     assertThat(page)
-        .as("Left-Query muss den Task finden, den der User via TASK_PARTICIPANT.EXIT_KIND"
-            + " (HANDOVER) verlassen hat - auch OHNE TASK_USER_STATE.UNSUBSCRIBED_AT")
+        .as(
+            "Left-Query muss den Task finden, den der User via TASK_PARTICIPANT.EXIT_KIND"
+                + " (HANDOVER) verlassen hat - auch OHNE TASK_USER_STATE.UNSUBSCRIBED_AT")
         .anyMatch(t -> t.getId().equals(TASK_ID_LEFT_EXIT));
   }
 
@@ -362,10 +400,11 @@ class DictionaryAndKeysetQueryIT {
 
     final List<Task> page =
         taskKeysetQueryRepository.findArchiveLeftPage(
-            USER_REF, farFuture(), farFuture(), maxExternalId(), 50);
+            USER_REF, List.of(-1L), List.of(-1L), farFuture(), farFuture(), maxExternalId(), 50);
 
     assertThat(page)
-        .as("Left-Query muss den Task finden, von dem der User sich via UNSUBSCRIBED_AT abgemeldet hat")
+        .as(
+            "Left-Query muss den Task finden, von dem der User sich via UNSUBSCRIBED_AT abgemeldet hat")
         .anyMatch(t -> t.getId().equals(TASK_ID_LEFT_UNSUB));
   }
 
@@ -377,14 +416,14 @@ class DictionaryAndKeysetQueryIT {
 
     final List<Task> page =
         taskKeysetQueryRepository.findArchiveLeftPage(
-            otherUser, farFuture(), farFuture(), maxExternalId(), 50);
+            otherUser, List.of(-1L), List.of(-1L), farFuture(), farFuture(), maxExternalId(), 50);
 
     assertThat(page)
-        .as("Left-Query darf fuer einen fremden Benutzer weder den EXIT_KIND- noch den"
-            + " UNSUBSCRIBED_AT-Task des geseedeten Users liefern")
+        .as(
+            "Left-Query darf fuer einen fremden Benutzer weder den EXIT_KIND- noch den"
+                + " UNSUBSCRIBED_AT-Task des geseedeten Users liefern")
         .noneMatch(
-            t ->
-                t.getId().equals(TASK_ID_LEFT_EXIT) || t.getId().equals(TASK_ID_LEFT_UNSUB));
+            t -> t.getId().equals(TASK_ID_LEFT_EXIT) || t.getId().equals(TASK_ID_LEFT_UNSUB));
   }
 
   /** Keyset-Cursor-Obergrenze (alle vorhandenen Zeilen einschliessen). */
@@ -400,8 +439,8 @@ class DictionaryAndKeysetQueryIT {
   // ---- IT-Konfigurations-Context -----------------------------------------------------------
 
   /**
-   * Minimaler Spring-Kontext: DataSource + Flyway (Schema) + KSF-Persistence + DictionaryCodeResolver.
-   * Kein Web-Layer, keine Security, kein Gateway.
+   * Minimaler Spring-Kontext: DataSource + Flyway (Schema) + KSF-Persistence +
+   * DictionaryCodeResolver. Kein Web-Layer, keine Security, kein Gateway.
    */
   @SpringBootConfiguration
   @AutoConfigurationPackage(
@@ -437,15 +476,25 @@ class DictionaryAndKeysetQueryIT {
     /** DictionaryCodeResolver als Spring-Bean (benoetigt die Repository-Beans). */
     @Bean
     DictionaryCodeResolver dictionaryCodeResolver(
-        final de.brasi.nova.taskmanagement.repository.dictionary.TaskStatusRepository taskStatusRepo,
-        final de.brasi.nova.taskmanagement.repository.dictionary.TaskPriorityRepository taskPriorityRepo,
-        final de.brasi.nova.taskmanagement.repository.dictionary.TaskDirectionRepository taskDirectionRepo,
-        final de.brasi.nova.taskmanagement.repository.dictionary.NotificationTypeRepository notifTypeRepo,
-        final de.brasi.nova.taskmanagement.repository.dictionary.NotificationSeverityRepository notifSeverityRepo,
-        final de.brasi.nova.taskmanagement.repository.dictionary.TagSeverityRepository tagSeverityRepo) {
+        final de.brasi.nova.taskmanagement.repository.dictionary.TaskStatusRepository
+            taskStatusRepo,
+        final de.brasi.nova.taskmanagement.repository.dictionary.TaskPriorityRepository
+            taskPriorityRepo,
+        final de.brasi.nova.taskmanagement.repository.dictionary.TaskDirectionRepository
+            taskDirectionRepo,
+        final de.brasi.nova.taskmanagement.repository.dictionary.NotificationTypeRepository
+            notifTypeRepo,
+        final de.brasi.nova.taskmanagement.repository.dictionary.NotificationSeverityRepository
+            notifSeverityRepo,
+        final de.brasi.nova.taskmanagement.repository.dictionary.TagSeverityRepository
+            tagSeverityRepo) {
       return new DictionaryCodeResolver(
-          taskStatusRepo, taskPriorityRepo, taskDirectionRepo,
-          notifTypeRepo, notifSeverityRepo, tagSeverityRepo);
+          taskStatusRepo,
+          taskPriorityRepo,
+          taskDirectionRepo,
+          notifTypeRepo,
+          notifSeverityRepo,
+          tagSeverityRepo);
     }
   }
 }

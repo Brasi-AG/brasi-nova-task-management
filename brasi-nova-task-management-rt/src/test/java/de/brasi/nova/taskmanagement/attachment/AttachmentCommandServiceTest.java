@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -373,7 +374,7 @@ class AttachmentCommandServiceTest {
       UUID.fromString("00000059-0000-0059-0000-000000000591");
 
   @Test
-  void i153_foreign_active_upload_runs_under_task_tenant_without_actor_bump() {
+  void i153_foreign_active_upload_runs_under_task_tenant_with_actor_bump_in_own_firm() {
     givenForeignWrite();
     final java.util.concurrent.atomic.AtomicReference<Long> tenantAtHistory =
         new java.util.concurrent.atomic.AtomicReference<>();
@@ -400,6 +401,11 @@ class AttachmentCommandServiceTest {
         .invalidate(
             eq(FOREIGN_TASK_TENANT),
             org.mockito.ArgumentMatchers.argThat(c -> c.contains(READER_1) && !c.contains(ACTOR)));
+    // Teil 2: der fremde Akteur wird in seiner Firma X gebumpt und signalisiert, nie in D.
+    verify(generation)
+        .bumpSorted(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR)));
+    verify(signal)
+        .invalidate(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR)));
     assertThat(TenantContextHolder.getTenant().map(TenantInfo::id)).contains(TENANT);
   }
 
@@ -448,8 +454,122 @@ class AttachmentCommandServiceTest {
     verify(attachmentRepo, never()).save(any(TaskAttachment.class));
   }
 
-  /** Die Aufgabe liegt in D; der Akteur aus X erreicht sie per WRITE (laufende Beziehung). */
+  private static final long OTHER_FIRM = 777L;
+  private static final UUID FOREIGN_READER =
+      UUID.fromString("f0000000-0000-4000-8000-000000000006");
+  private static final UUID FOREIGN_ARCHIVE_READER =
+      UUID.fromString("f0000000-0000-4000-8000-000000000007");
+
+  @Test
+  void i153_upload_bumps_foreign_readers_in_their_own_firm_and_not_in_task_tenant() {
+    when(foreignRecipientReader.readers(TASK_ID, TENANT))
+        .thenReturn(Map.of(OTHER_FIRM, List.of(FOREIGN_READER, FOREIGN_ARCHIVE_READER)));
+
+    service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    verify(generation)
+        .bumpSorted(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, FOREIGN_READER, FOREIGN_ARCHIVE_READER)));
+    verify(signal)
+        .invalidate(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, FOREIGN_READER, FOREIGN_ARCHIVE_READER)));
+    // Mandant der Aufgabe: nur die eigenen Leser, keine fremden.
+    assertThat(bumpedRefs()).containsExactlyInAnyOrder(READER_1, ARCHIVE_READER, ACTOR);
+    assertThat(signalledRefs()).containsExactlyInAnyOrder(READER_1, ARCHIVE_READER, ACTOR);
+    verify(generation, times(2)).bumpSorted(anyLong(), any());
+  }
+
+  @Test
+  void i153_remove_bumps_foreign_readers_in_their_own_firm() {
+    final TaskAttachment attachment = existing(ACTOR, null);
+    when(attachmentRepo.findActiveByTaskIdAndUuid(TASK_ID, ATT_UUID))
+        .thenReturn(List.of(attachment));
+    when(participantRepo.findByTaskIdAndParticipantRef(TASK_ID, ACTOR))
+        .thenReturn(List.of(participant(ACTOR, false)));
+    when(foreignRecipientReader.readers(TASK_ID, TENANT))
+        .thenReturn(Map.of(OTHER_FIRM, List.of(FOREIGN_READER)));
+
+    service.remove(TASK_UUID, ATT_UUID);
+
+    verify(generation)
+        .bumpSorted(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, FOREIGN_READER)));
+    verify(signal)
+        .invalidate(
+            eq(OTHER_FIRM),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, FOREIGN_READER)));
+    assertThat(bumpedRefs()).containsExactlyInAnyOrder(READER_1, ARCHIVE_READER, ACTOR);
+    verify(generation, times(2)).bumpSorted(anyLong(), any());
+  }
+
+  @Test
+  void i153_foreign_actor_upload_bumps_actor_and_foreign_readers_once_in_own_firm() {
+    givenForeignWrite();
+    // Fremde Zeilen in D: der Akteur und eine weitere Person derselben Firma X.
+    when(foreignRecipientReader.readers(TASK_ID, FOREIGN_TASK_TENANT))
+        .thenReturn(Map.of(TENANT, List.of(ACTOR, FOREIGN_READER)));
+
+    service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    // Firma X: genau ein Bump und ein Signal fuer Akteur und fremden Leser zusammen.
+    verify(generation, times(1))
+        .bumpSorted(
+            eq(TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR, FOREIGN_READER)));
+    verify(signal, times(1))
+        .invalidate(
+            eq(TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR, FOREIGN_READER)));
+    // Mandant D: nur die eigenen Leser, der fremde Akteur nicht.
+    verify(generation, times(1))
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, READER_1, ARCHIVE_READER)));
+    verify(generation, times(2)).bumpSorted(anyLong(), any());
+  }
+
+  /** Die Sammlung enthaelt genau die genannten Personen, ohne weitere. */
+  private static boolean isExactly(final Collection<?> actual, final UUID... expected) {
+    return actual.size() == expected.length && actual.containsAll(List.of(expected));
+  }
+
+  @Test
+  void i153_foreign_actor_with_same_uuid_state_in_task_tenant_is_bumped_in_both_tenants() {
+    givenForeignWrite();
+    // Dieselbe UUID hat in D auch einen eigenen State: ein anderer Leser als der Akteur in X.
+    when(userStateRepo.findActiveUserRefsByTaskId(TASK_ID))
+        .thenReturn(List.of(state(READER_1), state(ACTOR)));
+
+    service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    // D/ACTOR bleibt in Bump und Signal, X/ACTOR kommt dazu.
+    verify(generation)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, READER_1, ARCHIVE_READER, ACTOR)));
+    verify(signal)
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, READER_1, ARCHIVE_READER, ACTOR)));
+    verify(generation)
+        .bumpSorted(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR)));
+    verify(signal)
+        .invalidate(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR)));
+  }
+
+  /**
+   * Die Aufgabe liegt in D; der Akteur aus X erreicht sie per WRITE (laufende Beziehung). In D hat
+   * die UUID des Akteurs standardmaessig keinen eigenen State (reiner Fremdakteur).
+   */
   private void givenForeignWrite() {
+    when(userStateRepo.findActiveUserRefsByTaskId(TASK_ID)).thenReturn(List.of(state(READER_1)));
     task.setTenantId(FOREIGN_TASK_TENANT);
     when(taskRepo.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
     when(guard.resolveForeign(TASK_UUID, TENANT, ACTOR, TaskMembershipGuard.Mode.WRITE))
@@ -587,7 +707,9 @@ class AttachmentCommandServiceTest {
         generation,
         signal,
         new AttachmentModelMapper(new AuditTimeConverter("Europe/Berlin"), "/task-management"),
-        properties());
+        properties(),
+        personalScopeForTest(),
+        foreignRecipientReader);
   }
 
   /** Test-Unterklasse: der Seam nach dem Schreiben der Dateien bricht ab. */
@@ -604,7 +726,9 @@ class AttachmentCommandServiceTest {
         generation,
         signal,
         new AttachmentModelMapper(new AuditTimeConverter("Europe/Berlin"), "/task-management"),
-        properties()) {
+        properties(),
+        personalScopeForTest(),
+        foreignRecipientReader) {
       @Override
       protected void onAfterAttachmentsStoredForTest(final Long taskId) {
         throw new IllegalStateException("Seam");
@@ -719,5 +843,47 @@ class AttachmentCommandServiceTest {
             DataSize.ofMegabytes(15)),
         new AttachmentProperties.Thumbnail(600, 0.85f, 50_000_000L),
         new AttachmentProperties.Cache(Duration.ofDays(1), Duration.ofDays(10)));
+  }
+
+  // ---- Intake #153, Thema 5 Teil 2: Verdrahtung fremder Empfaenger (B4b) ----
+
+  /** Fremde Empfaenger: standardmaessig keine (leere Lesungen, kein Mute). */
+  private final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader
+      foreignRecipientReader = emptyForeignRecipientReader();
+
+  private static de.brasi.nova.taskmanagement.notification.ForeignRecipientReader
+      emptyForeignRecipientReader() {
+    final de.brasi.nova.taskmanagement.notification.ForeignRecipientReader reader =
+        org.mockito.Mockito.mock(
+            de.brasi.nova.taskmanagement.notification.ForeignRecipientReader.class);
+    org.mockito.Mockito.lenient()
+        .when(
+            reader.memberRecipients(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
+    org.mockito.Mockito.lenient()
+        .when(
+            reader.assigneeRecipients(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(de.brasi.nova.taskmanagement.notification.ForeignRecipients.empty());
+    return reader;
+  }
+
+  /**
+   * Echter PersonalScope ueber den Test-Mocks (Bump, Signal, Emit verifizierbar); jede Firma
+   * bekannt.
+   */
+  private de.brasi.nova.taskmanagement.participant.PersonalScope personalScopeForTest() {
+    final de.brasi.nova.taskmanagement.refentity.FirmReadRepository firms =
+        org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.refentity.FirmReadRepository.class);
+    org.mockito.Mockito.lenient()
+        .when(firms.findUuidByTenantId(org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(java.util.Optional.of(java.util.UUID.randomUUID()));
+    return new de.brasi.nova.taskmanagement.participant.PersonalScope(
+        firms,
+        generation,
+        signal,
+        org.mockito.Mockito.mock(
+            de.brasi.nova.taskmanagement.notification.NotificationService.class));
   }
 }

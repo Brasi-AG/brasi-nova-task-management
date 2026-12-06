@@ -10,6 +10,7 @@ import de.brasi.nova.taskmanagement.entity.dictionary.code.NotificationTypeCodes
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.entity.enums.ParticipantKind;
 import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
+import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
@@ -149,6 +150,8 @@ public class AssigneeService {
   private final ForeignParticipantPolicy foreignParticipantPolicy;
   private final ForeignParticipationService foreignParticipationService;
   private final FirmReadRepository firmReadRepository;
+  private final PersonalScope personalScope;
+  private final ForeignRecipientReader foreignRecipientReader;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public AssigneeService(
@@ -168,7 +171,9 @@ public class AssigneeService {
       final PermissionEvaluator permissionEvaluator,
       final ForeignParticipantPolicy foreignParticipantPolicy,
       final ForeignParticipationService foreignParticipationService,
-      final FirmReadRepository firmReadRepository) {
+      final FirmReadRepository firmReadRepository,
+      final PersonalScope personalScope,
+      final ForeignRecipientReader foreignRecipientReader) {
     this.taskRepository = taskRepository;
     this.participantQueryRepository = participantQueryRepository;
     this.userStateQueryRepository = userStateQueryRepository;
@@ -186,6 +191,8 @@ public class AssigneeService {
     this.foreignParticipantPolicy = foreignParticipantPolicy;
     this.foreignParticipationService = foreignParticipationService;
     this.firmReadRepository = firmReadRepository;
+    this.personalScope = personalScope;
+    this.foreignRecipientReader = foreignRecipientReader;
   }
 
   /**
@@ -210,9 +217,11 @@ public class AssigneeService {
    *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
    *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
    *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder
-   *       abgewaehlt) bekommen Zeile und Verlauf, aber keinen UserState, keine Benachrichtigung
-   *       (ASSIGN/UNASSIGN), keinen Bump und kein Signal; das folgt mit dem Folgethema {@code
-   *       tm-foreign-participants-inbox}. Die Leser der Aufgabe werden weiter gebumpt.
+   *       abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung (Teil 2) liegen
+   *       UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal in ihrer Firma
+   *       X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine persoenliche
+   *       Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene und fremde)
+   *       werden in einem Aufruf gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -408,10 +417,11 @@ public class AssigneeService {
     // der Insert brach dann den V3-Unique-Key und der ganze PUT endete mit 409. TEAM-Zeile oder
     // fremdes Basis-TENANT_ID -> 409 ohne Mutation.
     final Map<UUID, Optional<TaskParticipant>> addRows = new HashMap<>();
-    final Map<UUID, List<TaskUserState>> statesByRef = new HashMap<>();
+    // State je Person und Firma (Intake #153, Thema 5 Teil 2): der State einer fremden Person
+    // liegt in ihrer Firma X und wird dort gelesen; Schluessel Firma+Person (Firmenwechsel).
+    final Map<Recipient, List<TaskUserState>> statesByRef = new HashMap<>();
     for (final UUID assigneeRef : toAdd) {
-      // Intake #153, Thema 5: fremde Assignees ueber den Unique-Key ihrer Firma, ohne UserState
-      // (keine Inbox in der fremden Firma, Folgethema tm-foreign-participants-inbox).
+      // Intake #153, Thema 5: fremde Assignees ueber den Unique-Key ihrer Firma.
       final Long foreignFirm = foreignAdd.firms().get(assigneeRef);
       addRows.put(
           assigneeRef,
@@ -422,17 +432,25 @@ public class AssigneeService {
               foreignFirm == null ? tenantId : foreignFirm,
               "Die Person kann nicht als Assignee gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten."));
-      if (foreignFirm == null) {
-        statesByRef.put(
-            assigneeRef, userStateQueryRepository.findByTaskIdAndUserRef(taskId, assigneeRef));
-      }
+      final long stateFirm = foreignFirm == null ? tenantId : foreignFirm;
+      statesByRef.put(
+          new Recipient(stateFirm, assigneeRef),
+          readStates(taskId, assigneeRef, tenantId, stateFirm));
     }
     // Abgewaehlte Zeilen: Teilnehmerzeile und (bei Nicht-Erstellern, die austreten) State.
-    // Abgewaehlte fremde Assignees (Intake #153, Thema 5): Zeile aus der Fremdliste, kein State.
+    // Abgewaehlte fremde Assignees (Intake #153, Thema 5): Zeile aus der Fremdliste; ihr State
+    // wird in ihrer Firma X gelesen, nur bei laufender Beziehung (Teil 2). Bei beendeter
+    // Beziehung bleibt es bei der Zeile: keine persoenliche Schreibung in X, keine
+    // Benachrichtigung, kein Bump (fail-closed).
     final List<AssigneeStep> removeSteps = new ArrayList<>();
     for (final AssigneeStep step : toRemove) {
       if (step.firm() != tenantId) {
         removeSteps.add(step);
+        if (relationActive(tenantId, step.firm())) {
+          statesByRef.put(
+              new Recipient(step.firm(), step.ref()),
+              readStates(taskId, step.ref(), tenantId, step.firm()));
+        }
         continue;
       }
       final List<TaskParticipant> existing =
@@ -443,24 +461,29 @@ public class AssigneeService {
       removeSteps.add(new AssigneeStep(step.ref(), step.firm(), false, existing.get(0)));
       if (!creatorRefs.contains(step.ref())) {
         statesByRef.put(
-            step.ref(), userStateQueryRepository.findByTaskIdAndUserRef(taskId, step.ref()));
+            new Recipient(tenantId, step.ref()),
+            userStateQueryRepository.findByTaskIdAndUserRef(taskId, step.ref()));
       }
     }
     // Leser fuer Bump und Signal (Intake #166): alle aktiven Leser und alle ausgetretenen
     // Archivleser, weil die Archivsuche Namen aktiver Teilnehmer trifft und sich mit jeder
     // Zuweisung oder Abwahl die Treffer jedes Lesers aendern koennen. Ein No-Op-PUT (keine neue,
     // keine abzuwaehlende Zeile) liest sie nicht.
-    final Set<UUID> readers =
-        toAdd.isEmpty() && removeSteps.isEmpty() ? Set.of() : collectTaskReaders(taskId);
+    // Fremde Leser je Firma X mit laufender Beziehung kommen dazu (Teil 2).
+    final Map<Long, Set<UUID>> readers =
+        toAdd.isEmpty() && removeSteps.isEmpty()
+            ? new TreeMap<>()
+            : collectReadersByTenant(taskId, tenantId);
 
     // Test-Seam (Intake #167): nach den Vorab-Reads, vor der ersten Mitgliedschafts-Schreibung.
     // Produktiv No-Op.
     onBeforeMembershipWritesForTest(taskId);
 
     final List<AssigneeStep> affectedSteps = new ArrayList<>();
-    // Intake #153, Thema 5: fremde Assignee-Zeilen (hinzukommend oder abgewaehlt, Firma != Mandant
-    // der Aufgabe) bekommen Zeile und Verlauf, aber keinen UserState, keine Benachrichtigung,
-    // keinen Bump und kein Signal.
+    // Intake #153, Thema 5 Teil 2: fremde Assignee-Zeilen (Firma X != Mandant der Aufgabe)
+    // bekommen wie eigene State, Benachrichtigung, Bump und Signal, alles in ihrer Firma X. Ihre
+    // Benachrichtigungen folgen nach den eigenen, sortiert nach (Mandant, Person).
+    final List<ForeignEmit> foreignEmits = new ArrayList<>();
 
     // Codex-Review Runde 2 (#167): ALLE Personen-Schreibungen (Hinzukommende, Abgewaehlte,
     // De-Assign des Erstellers) laufen in EINER nach UUID sortierten Folge. Vorher schrieb der PUT
@@ -515,7 +538,7 @@ public class AssigneeService {
         // UserState und keine ASSIGN-Benachrichtigung (Folgethema tm-foreign-participants-inbox).
         if (step.firm() == tenantId) {
           userStateService.reactivateAsAssignee(
-              taskId, assigneeRef, tenantId, statesByRef.get(assigneeRef));
+              taskId, assigneeRef, tenantId, statesByRef.get(new Recipient(tenantId, assigneeRef)));
 
           // ASSIGN-Notification emittieren
           notificationService.emit(
@@ -526,6 +549,22 @@ public class AssigneeService {
               "Du wurdest der Aufgabe zugewiesen.",
               task.getTitle(),
               actorRef);
+        } else {
+          // Fremder Assignee (Teil 2): State in seiner Firma X reaktivieren (hebt den Mute auf
+          // wie bei eigenen), ASSIGN in X nach den eigenen Benachrichtigungen.
+          final long firm = step.firm();
+          final List<TaskUserState> foreignStates =
+              statesByRef.get(new Recipient(firm, assigneeRef));
+          personalScope.inTenantOf(
+              firm,
+              () ->
+                  userStateService.reactivateAsAssignee(taskId, assigneeRef, firm, foreignStates));
+          foreignEmits.add(
+              new ForeignEmit(
+                  firm,
+                  assigneeRef,
+                  NotificationTypeCodes.ASSIGN,
+                  "Du wurdest der Aufgabe zugewiesen."));
         }
 
         affectedSteps.add(step);
@@ -569,11 +608,15 @@ public class AssigneeService {
           // im UserState; gemeinsamer Kern mit removeParticipant (Intake #145), State vorab
           // gelesen. Intake #164: ASSIGNEE_FLAG wird wie beim Entfernen zurueckgesetzt, derselbe
           // einzelne save wie bisher (keine zusaetzliche Schreibung, Sperrfolge unveraendert).
-          // Fremde Assignees (Intake #153, Thema 5): nur die Zeile, kein UserState.
+          // Fremde Assignees (Intake #153, Thema 5 Teil 2): State in ihrer Firma X abmelden, nur
+          // bei laufender Beziehung (dann vorab gelesen).
           p.setAssigneeFlag(false);
           saveUnsubscribedParticipant(p);
           if (step.firm() == tenantId) {
-            unsubscribeState(statesByRef.get(removedRef));
+            unsubscribeState(statesByRef.get(new Recipient(tenantId, removedRef)));
+          } else {
+            unsubscribeStateIn(
+                step.firm(), statesByRef.get(new Recipient(step.firm(), removedRef)));
           }
           log.info(
               "AssigneeService.updateAssignees: Assignee {} aus Aufgabe {} (id={}) abgewaehlt"
@@ -617,7 +660,16 @@ public class AssigneeService {
       // (onAfterMembershipWritesForTest) und vor dem TASK-save: jede Benachrichtigung vergibt eine
       // KSF-Sequenz (TaskNotification, optimistische Sperre); vor Sync 2 kollidierte in #180 die
       // Sequenz des Verlaufs bei verzahnten Aufrufen. Keine Lesung, der Titel liegt schon vor.
-      // Fremde Assignees bekommen kein UNASSIGN (Intake #153, Thema 5).
+      // Fremde Assignees bekommen UNASSIGN in ihrer Firma X, nur bei laufender Beziehung (Teil 2),
+      // gesammelt und nach den eigenen Benachrichtigungen erzeugt.
+      if (!assigned
+          && !ref.equals(actorRef)
+          && step.firm() != tenantId
+          && statesByRef.containsKey(new Recipient(step.firm(), ref))) {
+        foreignEmits.add(
+            new ForeignEmit(
+                step.firm(), ref, NotificationTypeCodes.UNASSIGN, UNASSIGN_NOTIFICATION_TEXT));
+      }
       if (!assigned && !ref.equals(actorRef) && step.firm() == tenantId) {
         notificationService.emit(
             ref,
@@ -629,6 +681,9 @@ public class AssigneeService {
             actorRef);
       }
     }
+
+    // Fremde Benachrichtigungen nach den eigenen, nach (Mandant, Person) sortiert (Teil 2).
+    emitForeign(foreignEmits, taskId, task.getTitle(), actorRef);
 
     // After-Commit: Invalidate NUR bei tatsaechlicher Aenderung (affectedRefs nicht leer).
     // Idempotente No-Op-PUTs (Ziel-Menge == aktueller Stand, inkl. Creator-Schutz-No-Ops) duerfen
@@ -658,22 +713,23 @@ public class AssigneeService {
       // (oben). Eine Lesung unter dem TASK-Lock wartete auf eine uncommittete State-Zeile, die
       // createComment beim Aufnehmen einer erwaehnten Person schreibt (Deadlock), eine Lesung nach
       // den eigenen Schreibungen auf die eines parallelen PUT, Austritts oder Hinzufuegens.
-      // Fremde Assignees haben keine Inbox im Mandanten der Aufgabe: kein Bump, kein Signal fuer
-      // sie; die Leser der Aufgabe werden weiter gebumpt (Intake #153, Thema 5).
-      final Set<UUID> readersAndChanged = new HashSet<>(readers);
-      affectedSteps.stream()
-          .filter(step -> step.firm() == tenantId)
-          .map(AssigneeStep::ref)
-          .forEach(readersAndChanged::add);
+      // Fremde Assignees (Teil 2) werden in ihrer Firma X gebumpt und signalisiert, abgewaehlte
+      // nur bei laufender Beziehung; Leser und geaenderte Personen in EINER Map je Mandant.
+      for (final AssigneeStep step : affectedSteps) {
+        if (step.firm() == tenantId
+            || step.add()
+            || statesByRef.containsKey(new Recipient(step.firm(), step.ref()))) {
+          addReader(readers, step.firm(), step.ref());
+        }
+      }
 
       taskRepository.save(task);
 
       // Codex #6: Generation-Bump ERST NACH dem TASK-save - einheitliche Save-dann-Bump-Ordnung
       // ueber alle Pfade. Ueber den zentralen Helfer in SORTIERTER Reihenfolge (keine
       // ueberkreuzte Generation-Lock-Order). Bump und Signal fuer dieselbe Menge (Intake #166).
-      inboxGenerationService.bumpSorted(tenantId, readersAndChanged);
-
-      inboxSignalService.invalidate(tenantId, readersAndChanged);
+      // Genau ein Aufruf je Transaktion (Lock-Reihenfolge ueber Mandanten, PersonalScope).
+      personalScope.bumpAndSignal(readers);
     }
   }
 
@@ -701,9 +757,10 @@ public class AssigneeService {
    *   <li>Fremder Pfad (Intake #153, Thema 5): hat die Person keine mandantengleiche Zeile, aber
    *       fremde PERSON-Zeilen (Nutzer einer betreuten Firma), entfernt {@link
    *       #removeForeignParticipant} diese Zeilen: Zuweisung weg, Austritt UNSUBSCRIBED,
-   *       Verlaufseintrag mit dem Namen aus ihrer Firma, aber ohne UserState, ohne
-   *       REMOVED-Benachrichtigung und ohne Bump oder Signal fuer die Person (keine Inbox in der
-   *       fremden Firma). Die folgenden Schritte gelten dann nicht.
+   *       Verlaufseintrag mit dem Namen aus ihrer Firma. Bei laufender Beziehung (Teil 2) wird ihr
+   *       UserState in ihrer Firma X abgemeldet und sie dort benachrichtigt und gebumpt; bei
+   *       beendeter Beziehung bleibt es bei Zeile und Verlauf (keine persoenliche Schreibung, kein
+   *       Bump). Die folgenden Schritte gelten dann nicht.
    *   <li>Restliche Reads, alle VOR der ersten Schreibung (Review #145 Runde 2): State-Zeile der
    *       entfernten Person, Namen-Snapshot fuer die Historie und die Leser fuer Bump und Signal
    *       ({@link #collectRemovalReaders}: die entfernte Person, alle aktiven Leser und alle
@@ -810,7 +867,7 @@ public class AssigneeService {
     // (b) Namen-Snapshot fuer die Historie (Benutzerstamm, keine Mitgliedschaftszeile).
     final Map<UUID, String> names = resolveNames(Set.of(participantRef), actorRef);
     // (c) Leser fuer Bump und Signal; die entfernte Person ist ausdruecklich in der Menge.
-    final Set<UUID> affected = collectRemovalReaders(taskId, participantRef);
+    final Map<Long, Set<UUID>> affected = collectRemovalReaders(taskId, tenantId, participantRef);
 
     // Test-Seam: Synchronisation der Nebenlaeufigkeits-ITs NACH allen Reads und VOR der ersten
     // Schreibung (zu diesem Zeitpunkt haelt die Transaktion keine Schreibsperren). Produktiv No-Op.
@@ -845,8 +902,7 @@ public class AssigneeService {
     // Rollback). Danach Bump und Signal fuer die oben gelesene Menge.
     taskRepository.save(task);
 
-    inboxGenerationService.bumpSorted(tenantId, affected);
-    inboxSignalService.invalidate(tenantId, affected);
+    personalScope.bumpAndSignal(affected);
 
     log.info(
         "AssigneeService.removeParticipant: Person {} aus Aufgabe {} (id={}) entfernt"
@@ -867,10 +923,11 @@ public class AssigneeService {
    * <p>Wirkung wie bei einer mandantengleichen Person: jede nicht ausgetretene fremde Zeile
    * verliert die Zuweisung ({@code ASSIGNEE_FLAG=false}) und tritt mit {@code
    * EXIT_KIND=UNSUBSCRIBED} aus ({@link #saveUnsubscribedParticipant}), dazu ein Verlaufseintrag
-   * mit dem Namen aus dem Benutzerstamm der Firma. Ohne UserState, ohne REMOVED-Benachrichtigung,
-   * ohne Bump und Signal fuer die Person (keine Inbox in der fremden Firma, Folgethema {@code
-   * tm-foreign-participants-inbox}); die Leser der Aufgabe werden weiter gebumpt. Sind alle Zeilen
-   * schon ausgetreten: idempotent ohne Aenderung. Alle Reads stehen vor der ersten Schreibung.
+   * mit dem Namen aus dem Benutzerstamm der Firma. Teil 2: je Firma X mit laufender Beziehung wird
+   * der State der Person in X abgemeldet, REMOVED in X erzeugt und die Person in X gebumpt und
+   * signalisiert; bei beendeter Beziehung nichts davon. Die Leser der Aufgabe (eigene und fremde)
+   * werden in einem Aufruf gebumpt. Sind alle Zeilen schon ausgetreten: idempotent ohne Aenderung.
+   * Alle Reads stehen vor der ersten Schreibung.
    *
    * @param task die Aufgabe (Eigentuemerseite, schon geprueft)
    * @param taskExternalId externe UUID der Aufgabe
@@ -905,13 +962,25 @@ public class AssigneeService {
 
     // Reads vor der ersten Schreibung (Review #145 Runde 2): Name aus der Firma, Leser der Aufgabe.
     final Map<UUID, String> names = resolveForeignRowNames(List.of(targets.get(0)));
-    final Set<UUID> readers = collectTaskReaders(taskId);
+    final Map<Long, Set<UUID>> readers = collectReadersByTenant(taskId, tenantId);
+    // Teil 2: State der Person je Firma X, nur bei laufender Beziehung (sonst fail-closed nichts).
+    final Map<Long, List<TaskUserState>> statesByFirm = new TreeMap<>();
+    for (final TaskParticipant target : targets) {
+      final long firm = target.getParticipantTenantId();
+      if (firm != tenantId && relationActive(tenantId, firm)) {
+        statesByFirm.put(firm, readStates(taskId, participantRef, tenantId, firm));
+      }
+    }
 
     onBeforeRemoveMutationForTest(taskId, participantRef);
 
     for (final TaskParticipant target : targets) {
       target.setAssigneeFlag(false);
       saveUnsubscribedParticipant(target);
+      final long firm = target.getParticipantTenantId();
+      if (statesByFirm.containsKey(firm)) {
+        unsubscribeStateIn(firm, statesByFirm.get(firm));
+      }
     }
     taskHistoryService.record(
         taskId,
@@ -920,10 +989,25 @@ public class AssigneeService {
         "hat einen Beteiligten entfernt",
         historyDetail(participantRef, names));
 
+    // REMOVED in jeder Firma X mit laufender Beziehung, Mandanten aufsteigend.
+    for (final long firm : statesByFirm.keySet()) {
+      personalScope.emit(
+          firm,
+          participantRef,
+          taskId,
+          NotificationTypeCodes.REMOVED,
+          NotificationSeverityCodes.INFO,
+          "Du wurdest aus der Aufgabe entfernt.",
+          task.getTitle(),
+          actorRef);
+    }
+
     taskRepository.save(task);
 
-    inboxGenerationService.bumpSorted(tenantId, readers);
-    inboxSignalService.invalidate(tenantId, readers);
+    for (final long firm : statesByFirm.keySet()) {
+      addReader(readers, firm, participantRef);
+    }
+    personalScope.bumpAndSignal(readers);
 
     log.info(
         "AssigneeService.removeParticipant: fremder Teilnehmer {} aus Aufgabe {} (id={}) entfernt"
@@ -978,13 +1062,15 @@ public class AssigneeService {
    * uebernimmt {@link InboxGenerationService#bumpSorted}.
    *
    * @param taskId interne Aufgaben-ID
+   * @param tenantId Mandant der Aufgabe
    * @param removedRef UUID der entfernten Person
-   * @return die zu bumpenden und zu signalisierenden Benutzer (nie leer, enthaelt {@code
-   *     removedRef})
+   * @return die zu bumpenden und zu signalisierenden Benutzer je Mandant (eigene und fremde Leser,
+   *     {@link #collectReadersByTenant}); enthaelt {@code removedRef} im Mandanten der Aufgabe
    */
-  private Set<UUID> collectRemovalReaders(final Long taskId, final UUID removedRef) {
-    final Set<UUID> readers = collectTaskReaders(taskId);
-    readers.add(removedRef);
+  private Map<Long, Set<UUID>> collectRemovalReaders(
+      final Long taskId, final long tenantId, final UUID removedRef) {
+    final Map<Long, Set<UUID>> readers = collectReadersByTenant(taskId, tenantId);
+    addReader(readers, tenantId, removedRef);
     return readers;
   }
 
@@ -1019,6 +1105,122 @@ public class AssigneeService {
         .map(TaskParticipant::getParticipantRef)
         .forEach(readers::add);
     return readers;
+  }
+
+  /**
+   * Leser je Mandant (Intake #153, Thema 5 Teil 2): die Leser des Mandanten der Aufgabe ({@link
+   * #collectTaskReaders}) und die fremden Leser je Firma X mit laufender Beziehung ({@link
+   * ForeignRecipientReader#readers}; beendete Beziehungen fallen dort heraus). Gleiche Regel wie
+   * {@link #collectTaskReaders}: Lesung vor der ersten Schreibung der Transaktion.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param tenantId Mandant D der Aufgabe
+   * @return veraenderliche Leser je Mandant, Mandanten aufsteigend (Eingabe fuer {@link
+   *     PersonalScope#bumpAndSignal})
+   */
+  private Map<Long, Set<UUID>> collectReadersByTenant(final Long taskId, final long tenantId) {
+    final Map<Long, Set<UUID>> readers = new TreeMap<>();
+    readers.put(tenantId, collectTaskReaders(taskId));
+    foreignRecipientReader
+        .readers(taskId, tenantId)
+        .forEach((firm, refs) -> readers.computeIfAbsent(firm, f -> new HashSet<>()).addAll(refs));
+    return readers;
+  }
+
+  /**
+   * Nimmt eine Person in die Leser-Map ihres Mandanten auf.
+   *
+   * @param readers Leser je Mandant
+   * @param tenantId Mandant der Person
+   * @param ref UUID der Person
+   */
+  private static void addReader(
+      final Map<Long, Set<UUID>> readers, final long tenantId, final UUID ref) {
+    readers.computeIfAbsent(tenantId, t -> new HashSet<>()).add(ref);
+  }
+
+  /**
+   * Liest den State einer Person in ihrem Mandanten (Intake #153, Thema 5 Teil 2): im Mandanten der
+   * Aufgabe direkt, in einer fremden Firma X unter {@link PersonalScope#inTenantOf}.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param ref UUID der Person
+   * @param tenantId Mandant D der Aufgabe
+   * @param firmTenantId Mandant der Person (D oder X)
+   * @return die State-Zeilen der Person (leer, wenn sie keinen State hat)
+   */
+  private List<TaskUserState> readStates(
+      final Long taskId, final UUID ref, final long tenantId, final long firmTenantId) {
+    if (firmTenantId == tenantId) {
+      return userStateQueryRepository.findByTaskIdAndUserRef(taskId, ref);
+    }
+    return personalScope.inTenantOf(
+        firmTenantId, () -> userStateQueryRepository.findByTaskIdAndUserRef(taskId, ref));
+  }
+
+  /**
+   * Austrittskern Teil 2 ({@link #unsubscribeState}) in der Firma X einer fremden Person (Intake
+   * #153, Thema 5 Teil 2). Ohne vorab gelesenen State (beendete Beziehung) geschieht nichts.
+   *
+   * @param firmTenantId Mandant X der Person
+   * @param states vorab in X gelesene State-Zeilen oder {@code null}
+   */
+  private void unsubscribeStateIn(final long firmTenantId, final List<TaskUserState> states) {
+    if (states == null || states.isEmpty()) {
+      return;
+    }
+    personalScope.inTenantOf(firmTenantId, () -> unsubscribeState(states));
+  }
+
+  /**
+   * Laeuft die Beziehung zwischen Aufgaben-Mandant und Firma jetzt (Intake #153, Thema 5 Teil 2)?
+   * Einzige Quelle ist {@link ForeignParticipantPolicy#currentReason} (Stand jetzt, nicht zum
+   * Zeitpunkt der Aufnahme). Beendet oder nie bestanden: keine persoenliche Schreibung in X, keine
+   * Benachrichtigung, kein Bump (fail-closed).
+   *
+   * @param tenantId Mandant D der Aufgabe
+   * @param firmTenantId Firma X der Person
+   * @return {@code true} bei laufender Beziehung
+   */
+  private boolean relationActive(final long tenantId, final long firmTenantId) {
+    return foreignParticipantPolicy.currentReason(tenantId, firmTenantId).isPresent();
+  }
+
+  /**
+   * Geplante Benachrichtigung an eine fremde Person (Intake #153, Thema 5 Teil 2).
+   *
+   * @param tenantId Mandant X der Person
+   * @param ref UUID der Person
+   * @param typeCode Typ-CODE
+   * @param text Anzeigetext
+   */
+  private record ForeignEmit(long tenantId, UUID ref, String typeCode, String text) {}
+
+  /**
+   * Erzeugt die gesammelten fremden Benachrichtigungen in der Firma des Empfaengers, sortiert nach
+   * (Mandant, Person): eine feste Mandantenfolge nach den eigenen Benachrichtigungen haelt die
+   * Sequenz-Vergabe frei von Zyklen D/X (Bauplan A4).
+   *
+   * @param emits gesammelte Benachrichtigungen
+   * @param taskId interne Aufgaben-ID
+   * @param preview Vorschau (Aufgabentitel)
+   * @param actorRef UUID des Akteurs
+   */
+  private void emitForeign(
+      final List<ForeignEmit> emits, final Long taskId, final String preview, final UUID actorRef) {
+    emits.stream()
+        .sorted(Comparator.comparingLong(ForeignEmit::tenantId).thenComparing(ForeignEmit::ref))
+        .forEach(
+            e ->
+                personalScope.emit(
+                    e.tenantId(),
+                    e.ref(),
+                    taskId,
+                    e.typeCode(),
+                    NotificationSeverityCodes.INFO,
+                    e.text(),
+                    preview,
+                    actorRef));
   }
 
   /**
@@ -1069,9 +1271,9 @@ public class AssigneeService {
    *       participantFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
    *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
    *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
-   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma; sie bekommt keinen UserState, keine
-   *       PARTICIPANT-Benachrichtigung und keinen Bump oder Signal (keine Inbox in der fremden
-   *       Firma, Folgethema {@code tm-foreign-participants-inbox}).
+   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Bei laufender Beziehung (Teil 2)
+   *       bekommt sie UserState, PARTICIPANT-Benachrichtigung, Generation-Bump und Signal in ihrer
+   *       Firma X, nie in D; bei beendeter Beziehung nur die Zeile.
    *   <li>Je Ref ({@link #admitParticipants}, gemeinsamer Kern mit dem Kommentar, Intake #156):
    *       Unique-Key-exakter Lookup (findet auch DEACTIVE-Zeilen): aktive Zeile -> SKIP
    *       (idempotent); ausgetretene oder inaktive (DEACTIVE) PERSON-Zeile -> als REINER Teilnehmer
@@ -1170,7 +1372,8 @@ public class AssigneeService {
     // X-gesperrten Zeilen eines parallelen Aufrufs fuer eine andere Person (Deadlock 1205). Ob das
     // Hinzufuegen etwas aendert, zeigt erst der Kern; die Lesung laeuft deshalb auch bei einem
     // spaeteren No-Op (eine Abfrage mehr, kein Bump, kein Signal).
-    final Set<UUID> readers = collectTaskReaders(taskId);
+    // Fremde Leser je Firma X mit laufender Beziehung kommen dazu (Teil 2).
+    final Map<Long, Set<UUID>> readers = collectReadersByTenant(taskId, tenantId);
 
     // Gemeinsamer Aufnahme-Kern (auch von CommentService#createComment genutzt, Intake #156): legt
     // die Teilnehmer- und State-Zeilen an bzw. reaktiviert sie und liefert die tatsaechlich
@@ -1211,10 +1414,21 @@ public class AssigneeService {
     // NotificationMuteFilter und damit keine zusaetzliche Lesung. Reihenfolge wie
     // removeParticipant: Mitgliedschafts-Writes, Benachrichtigung, TASK-save, Bump, Signal. Der
     // Push folgt erst nach Commit (NotificationService#emit).
-    // Fremde Teilnehmer bekommen keine Benachrichtigung (Intake #153, Thema 5; Folgethema
-    // tm-foreign-participants-inbox).
+    // Fremde Teilnehmer bekommen PARTICIPANT in ihrer Firma X, nach den eigenen (Intake #153,
+    // Thema 5 Teil 2).
+    final List<ForeignEmit> foreignEmits = new ArrayList<>();
     for (final UUID ref : affectedRefs) {
-      if (ref.equals(actorRef) || foreign.firms().containsKey(ref)) {
+      if (ref.equals(actorRef)) {
+        continue;
+      }
+      final Long foreignFirm = foreign.firms().get(ref);
+      if (foreignFirm != null) {
+        foreignEmits.add(
+            new ForeignEmit(
+                foreignFirm,
+                ref,
+                NotificationTypeCodes.PARTICIPANT,
+                "Du wurdest als Beteiligter zur Aufgabe hinzugefuegt."));
         continue;
       }
       notificationService.emit(
@@ -1226,6 +1440,7 @@ public class AssigneeService {
           task.getTitle(),
           actorRef);
     }
+    emitForeign(foreignEmits, taskId, task.getTitle(), actorRef);
 
     // Intake #167 (Stefan, 2026-11-18): bei echter Aenderung die Aufgabe versioniert speichern (nur
     // VERSION, LAST_ACTIVITY_AT bleibt). Zwei gleichzeitige Aufnahmen verschiedener Personen
@@ -1239,14 +1454,12 @@ public class AssigneeService {
     // (Codex #6: einheitliche Save-dann-Bump-Ordnung). Das ist eine bewusste fachliche
     // Entscheidung zu Intake #166, einheitlich mit Austritt, Aendern und Entfernen. Mehrlast: je
     // Aenderung ein Inbox-Neuladen fuer jeden Leser der Aufgabe, auch bei offenen Aufgaben.
-    // Fremde Teilnehmer haben keine Inbox im Mandanten der Aufgabe: kein Bump, kein Signal fuer
-    // sie; die Leser der Aufgabe werden weiter gebumpt (Intake #153, Thema 5).
-    final Set<UUID> readersAndChanged = new HashSet<>(readers);
-    affectedRefs.stream()
-        .filter(ref -> !foreign.firms().containsKey(ref))
-        .forEach(readersAndChanged::add);
-    inboxGenerationService.bumpSorted(tenantId, readersAndChanged);
-    inboxSignalService.invalidate(tenantId, readersAndChanged);
+    // Fremde Teilnehmer werden in ihrer Firma X gebumpt und signalisiert (Intake #153, Thema 5
+    // Teil 2); genau ein Aufruf je Transaktion.
+    for (final UUID ref : affectedRefs) {
+      addReader(readers, foreign.firms().getOrDefault(ref, tenantId), ref);
+    }
+    personalScope.bumpAndSignal(readers);
   }
 
   /**
@@ -1382,7 +1595,8 @@ public class AssigneeService {
     final Map<UUID, List<TaskUserState>> states = new HashMap<>();
     final List<UUID> candidates = new ArrayList<>();
     for (final UUID ref : sortedRefs) {
-      // Intake #153, Thema 5: fremde Teilnehmer ueber den Unique-Key ihrer Firma, ohne UserState.
+      // Intake #153, Thema 5: fremde Teilnehmer ueber den Unique-Key ihrer Firma; ihr State liegt
+      // in ihrer Firma X (Teil 2).
       final Long foreignFirm = foreign.firms().get(ref);
       final Optional<TaskParticipant> row =
           findPersonRowByUniqueKey(
@@ -1393,10 +1607,17 @@ public class AssigneeService {
               "Die Person kann nicht als Beteiligter gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten.");
       rows.put(ref, row);
-      if (row.isEmpty() || !isActiveRow(row.get())) {
-        if (foreignFirm == null) {
-          states.put(ref, userStateQueryRepository.findByTaskIdAndUserRef(taskId, ref));
-        }
+      final boolean admit = row.isEmpty() || !isActiveRow(row.get());
+      // Selbstheilung (Thema tm-foreign-participants-inbox): auch eine aktive fremde Zeile braucht
+      // ihren State in X; vor diesem Thema angelegte Zeilen haben ihn nicht. Er wird hier vorab
+      // gelesen (Reads vor der ersten Schreibung) und in addSingleParticipant bei Bedarf angelegt.
+      final boolean foreignActive =
+          !admit && foreignFirm != null && foreignFirm.longValue() != tenantId;
+      if (admit || foreignActive) {
+        states.put(
+            ref, readStates(taskId, ref, tenantId, foreignFirm == null ? tenantId : foreignFirm));
+      }
+      if (admit) {
         candidates.add(ref);
       }
     }
@@ -1473,14 +1694,29 @@ public class AssigneeService {
       final long firmTenantId,
       final Optional<TaskParticipant> existing,
       final List<TaskUserState> state) {
-    // Intake #153, Thema 5: fremder Teilnehmer (Firma != Mandant der Aufgabe) bekommt nur die
-    // Zeile, keinen UserState (keine Inbox in der fremden Firma, Folgethema
-    // tm-foreign-participants-inbox).
+    // Intake #153, Thema 5 Teil 2: der State eines fremden Teilnehmers (Firma X != Mandant der
+    // Aufgabe) liegt in X und wird dort geschrieben.
     final boolean foreign = firmTenantId != tenantId;
     if (existing.isPresent()) {
       final TaskParticipant p = existing.get();
       if (isActiveRow(p)) {
-        // (a) aktive Zeile (Creator / Assignee / Teilnehmer) -> idempotenter SKIP, keine Mutation.
+        // (a) aktive Zeile (Creator / Assignee / Teilnehmer) -> idempotenter SKIP, keine Mutation
+        // an der Zeile. Selbstheilung: fehlt einer aktiven fremden Zeile der State in X (vor dem
+        // Thema angelegt), wird er jetzt dort angelegt, sonst bliebe die Aufgabe in der Inbox
+        // unsichtbar. Keine Zeilenaenderung, daher kein Verlauf und kein Generation-Bump (false).
+        if (foreign && state != null && state.isEmpty()) {
+          personalScope.inTenantOf(
+              firmTenantId,
+              () -> {
+                userStateService.ensure(taskId, ref, firmTenantId, state);
+              });
+          log.debug(
+              "AssigneeService.addParticipants: fehlender State von {} fuer Task {} in Mandant {}"
+                  + " nachgezogen.",
+              ref,
+              taskId,
+              firmTenantId);
+        }
         return false;
       }
       // (b) ausgetretene ODER inaktive (DEACTIVE) PERSON-Zeile -> als REINEN Teilnehmer
@@ -1501,6 +1737,9 @@ public class AssigneeService {
       // vorhandener Mute dieser Aufgabe bleibt bestehen. Der State ist vorab gelesen (#167).
       if (!foreign) {
         userStateService.reactivate(taskId, ref, tenantId, state);
+      } else {
+        personalScope.inTenantOf(
+            firmTenantId, () -> userStateService.reactivate(taskId, ref, firmTenantId, state));
       }
       // Codex #6: Generation-Bump NICHT hier (sofort/ungeordnet), sondern gebuendelt + SORTIERT im
       // Aufrufer (addParticipants) ueber affectedRefs - konsistente Generation-Lock-Ordnung. Der
@@ -1517,6 +1756,12 @@ public class AssigneeService {
     }
     if (!foreign) {
       userStateService.ensure(taskId, ref, tenantId, state);
+    } else {
+      personalScope.inTenantOf(
+          firmTenantId,
+          () -> {
+            userStateService.ensure(taskId, ref, firmTenantId, state);
+          });
     }
     // Codex #6: Generation-Bump gebuendelt + SORTIERT im Aufrufer (addParticipants), nicht hier.
     log.debug(
@@ -1722,8 +1967,8 @@ public class AssigneeService {
    * PARTICIPANT_TENANT_ID} = Firma X und wird ueber {@link
    * TaskParticipantQueryRepository#findForeignByTaskIdAndParticipantRef} gelesen. Eine Uebergabe
    * geht nur an WRITE-Mitglieder aus D ({@link #mayAddParticipants()} ist im Fremd-Kontext falsch,
-   * sonst 403). Fuer den fremden Akteur gibt es keinen UserState, keine Selbstbestaetigung, keinen
-   * Generation-Bump und kein Signal; der Verlauf wird in D geschrieben.
+   * sonst 403). Teil 2: State, Selbstbestaetigung, Generation-Bump und Signal des fremden Akteurs
+   * liegen in seiner Firma X; der Verlauf wird in D geschrieben.
    *
    * @param taskExternalId externe UUID der Aufgabe (fuer Logs)
    * @param task geladene, sichtbare Aufgabe
@@ -1871,16 +2116,16 @@ public class AssigneeService {
     }
     // (b) State des Akteurs, wenn er austritt (Nicht-Creator ohne Verbleib).
     final boolean actorExits = !isCreator && !shouldStay;
-    // Fremder Akteur: kein UserState in D (Intake #153, Thema 5), also nichts zu lesen.
+    // Fremder Akteur: sein State liegt in seiner Firma X (Intake #153, Thema 5 Teil 2).
     final List<TaskUserState> actorStates =
-        actorExits && !foreign
-            ? userStateQueryRepository.findByTaskIdAndUserRef(taskId, actorRef)
+        actorExits
+            ? readStates(taskId, actorRef, tenantId, foreign ? foreignFirmTenantId : tenantId)
             : List.of();
     // (c) Leser fuer Bump und Signal: alle aktiven Leser und alle ausgetretenen Archivleser
     // (Intake #145/#166). Vor dem Austritt gelesen ist der Akteur noch aktiver Leser und wird
     // unten bei actorExits ohnehin aufgenommen; die Ziele ebenso. Die Menge ist dieselbe wie bei
     // einer Lesung nach den eigenen Schreibungen.
-    final Set<UUID> readerRefs = collectTaskReaders(taskId);
+    final Map<Long, Set<UUID>> readerRefs = collectReadersByTenant(taskId, tenantId);
     // (d) Namen-Snapshot fuer die Historie (Benutzerstamm), wie beim Entfernen vor der ersten
     // Schreibung.
     // Fremder Akteur: sein Name kommt aus dem Benutzerstamm der Firma X.
@@ -1970,19 +2215,33 @@ public class AssigneeService {
     task.setLastActivityAt(now);
     taskRepository.save(task);
 
-    // (10) Selbstbestaetigungs-Notify an den Akteur. Benachrichtigungen aus D gehen nur an
-    // Empfaenger aus D, also keine fuer einen fremden Akteur.
-    if (handover && !foreign) {
-      notificationService.emit(
-          actorRef,
-          taskId,
-          NotificationTypeCodes.HANDOVER,
-          NotificationSeverityCodes.INFO,
+    // (10) Selbstbestaetigungs-Notify an den Akteur; fuer einen fremden Akteur in seiner Firma X
+    // (Intake #153, Thema 5 Teil 2), nach den Benachrichtigungen an die Ziele aus D.
+    if (handover) {
+      final String confirmation =
           shouldStay
               ? "Du hast die Aufgabe uebergeben."
-              : "Du hast die Aufgabe uebergeben und verlassen.",
-          task.getTitle(),
-          actorRef);
+              : "Du hast die Aufgabe uebergeben und verlassen.";
+      if (foreign) {
+        personalScope.emit(
+            foreignFirmTenantId,
+            actorRef,
+            taskId,
+            NotificationTypeCodes.HANDOVER,
+            NotificationSeverityCodes.INFO,
+            confirmation,
+            task.getTitle(),
+            actorRef);
+      } else {
+        notificationService.emit(
+            actorRef,
+            taskId,
+            NotificationTypeCodes.HANDOVER,
+            NotificationSeverityCodes.INFO,
+            confirmation,
+            task.getTitle(),
+            actorRef);
+      }
     }
 
     // (11) Betroffene Menge bestimmen: Akteur (bei Austritt) + alle Handover-Ziele + ALLE nach dem
@@ -1990,17 +2249,14 @@ public class AssigneeService {
     // Generation-Bump (atomar in dieser Tx) UND dem after-commit Invalidate - dieselbe Menge, ein
     // einziger Bump je Benutzer (HashSet dedupliziert Ziele/Akteur, die sonst mehrfach gebumpt
     // wuerden).
-    final Set<UUID> affected = new HashSet<>();
+    final Map<Long, Set<UUID>> affected = readerRefs;
+    // Fremder Akteur (Intake #153, Thema 5 Teil 2): als (Firma X, UUID) gefuehrt, nicht als (D,
+    // UUID); ein Leser in D mit gleicher UUID behaelt Bump und Signal.
     if (actorExits) {
-      affected.add(actorRef);
+      PersonalScope.addActorReader(
+          affected, tenantId, foreign ? foreignFirmTenantId : null, actorRef);
     }
-    affected.addAll(notifyTargets);
-    affected.addAll(readerRefs);
-    // Fremder Akteur (Intake #153, Thema 5): kein Bump und kein Signal fuer ihn selbst, nur fuer
-    // Leser und Teilnehmer aus D.
-    if (foreign) {
-      affected.remove(actorRef);
-    }
+    notifyTargets.forEach(ref -> addReader(affected, tenantId, ref));
 
     // Finding 2 / Option B / Codex #6: Generation JEDES betroffenen aktiven Teilnehmers ATOMAR in
     // dieser Tx bumpen - nicht nur Akteur + Ziele. Der TASK-LAST_ACTIVITY_AT-Bump (oben, now())
@@ -2017,11 +2273,9 @@ public class AssigneeService {
     // werden und parallele Membership-Mutationen mit ueberlappenden Teilnehmern die
     // Generation-Zeilen
     // in gleicher Reihenfolge sperren (keine ueberkreuzte Lock-Order).
-    inboxGenerationService.bumpSorted(tenantId, affected);
-
-    // After-Commit: snapshot-invalidated Signal fuer dieselbe Menge. Signale strikt after-commit
-    // (ueber den InboxSignalService-Hook).
-    inboxSignalService.invalidate(tenantId, affected);
+    // Genau ein Aufruf je Transaktion ueber alle Mandanten (PersonalScope); das Signal folgt
+    // strikt after-commit fuer dieselbe Menge.
+    personalScope.bumpAndSignal(affected);
 
     log.info(
         "AssigneeService.exit: Akteur {} hat Aufgabe {} (id={}) {} (EXIT_KIND={}, shouldStay={},"
@@ -2083,7 +2337,12 @@ public class AssigneeService {
     if (actorExits && !actorStates.isEmpty()) {
       final TaskUserState state = actorStates.get(0);
       state.setUnsubscribedAt(now);
-      userStateQueryRepository.save(state);
+      if (foreignFirmTenantId == null) {
+        userStateQueryRepository.save(state);
+      } else {
+        // Fremder Akteur (Teil 2): Abmeldung in seiner Firma X.
+        personalScope.inTenantOf(foreignFirmTenantId, () -> userStateQueryRepository.save(state));
+      }
     }
   }
 
