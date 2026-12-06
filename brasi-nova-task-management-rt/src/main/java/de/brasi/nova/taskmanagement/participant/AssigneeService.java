@@ -34,7 +34,6 @@ import io.keel.framework.api.model.EntityState;
 import io.keel.framework.api.security.PermissionEvaluator;
 import io.keel.framework.api.security.permission.PermissionDeniedException;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
-import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.security.user.UserAccessor;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.time.LocalDateTime;
@@ -2827,7 +2826,7 @@ public class AssigneeService {
    * unter {@code runAsSystem} aufloesen (unbekannt: 400). Nennt das Feld den Mandanten der Aufgabe,
    * ist die Person mandantengleich. Sonst ist sie fremd; laesst {@link
    * ForeignParticipantPolicy#mayAdmit} die Firma zu, wird sie mit den anderen Personen dieser Firma
-   * unter dem Mandanten der Firma ({@code runWithTenant}) im Benutzerstamm gesucht ({@code
+   * unter dem Mandanten der Firma ({@link FirmTenantScope}) im Benutzerstamm gesucht ({@code
    * findActiveByUuids}), der Anzeigename kommt von dort. Nicht zugelassene oder nicht gefundene
    * Personen fehlen in {@link ForeignTargets#names()}; der Aufrufer meldet sie mit 400. Alle Reads
    * stehen vor der ersten Schreibung des Aufrufers.
@@ -2873,9 +2872,11 @@ public class AssigneeService {
     }
     final Map<UUID, String> names = new HashMap<>();
     for (final Map.Entry<Long, List<UUID>> entry : admittedRefs.entrySet()) {
-      final TenantInfo firm = new TenantInfo(firmUuids.get(entry.getKey()), entry.getKey());
       names.putAll(
-          TenantContextHolder.runWithTenant(firm, () -> resolveDisplayNames(entry.getValue())));
+          FirmTenantScope.call(
+              firmUuids.get(entry.getKey()),
+              entry.getKey(),
+              () -> resolveDisplayNames(entry.getValue())));
     }
     return new ForeignTargets(firms, names);
   }
@@ -2908,9 +2909,9 @@ public class AssigneeService {
       if (firmUuid.isEmpty()) {
         continue;
       }
-      final TenantInfo firm = new TenantInfo(firmUuid.get(), entry.getKey());
       names.putAll(
-          TenantContextHolder.runWithTenant(firm, () -> resolveDisplayNames(entry.getValue())));
+          FirmTenantScope.call(
+              firmUuid.get(), entry.getKey(), () -> resolveDisplayNames(entry.getValue())));
     }
     return names;
   }

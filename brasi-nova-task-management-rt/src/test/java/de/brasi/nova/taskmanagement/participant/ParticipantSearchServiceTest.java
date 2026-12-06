@@ -1,21 +1,30 @@
 package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantPage;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantSummary;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
+import io.keel.framework.api.validation.EntityValidationException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,13 +51,128 @@ class ParticipantSearchServiceTest {
 
   private static final long TENANT_ID = 550L;
 
+  /** UUID des eigenen Mandanten D. */
+  private static final UUID OWNER_UUID = UUID.fromString("00000000-0000-0000-0000-000000000550");
+
+  /** Eigener Mandant D (Request-Mandant). */
+  private static final TenantInfo OWNER = new TenantInfo(OWNER_UUID, TENANT_ID);
+
+  /** Interne ID der fremden Firma X. */
+  private static final long FOREIGN_ID = 551L;
+
+  /** UUID der fremden Firma X. */
+  private static final UUID FOREIGN_UUID = UUID.fromString("00000000-0000-0000-0000-000000000551");
+
+  /** Meldung bei unzulaessiger oder unbekannter Firma. */
+  private static final String NOT_ADMITTED = "Diese Firma kann nicht beteiligt werden.";
+
   @Mock private UserReadRepository userReadRepository;
+
+  @Mock private FirmReadRepository firmReadRepository;
+
+  @Mock private ForeignParticipantPolicy foreignParticipantPolicy;
 
   private ParticipantSearchService service;
 
   @BeforeEach
   void setUp() {
-    service = new ParticipantSearchService(userReadRepository);
+    service =
+        new ParticipantSearchService(
+            userReadRepository, firmReadRepository, foreignParticipantPolicy);
+  }
+
+  // ---- Firmenwahl (Intake #153, tm-foreign-participant-picker) --------------------------------
+
+  @Test
+  @DisplayName(
+      "eigene_firma_als_firmId_wie_ohne_firmId: kein Firmen-Lookup, Mandant D, firmId=D je Eintrag")
+  void eigene_firma_als_firmId_wie_ohne_firmId() {
+    final List<Long> tenantsAtRead = new ArrayList<>();
+    when(userReadRepository.findFirstPage(isNull(), eq(11)))
+        .thenAnswer(
+            inv -> {
+              tenantsAtRead.add(currentTenantId());
+              return buildUsers(2);
+            });
+
+    final ParticipantPage own =
+        TenantContextHolder.runWithTenant(
+            OWNER, () -> service.search(OWNER, OWNER_UUID, null, null, 10));
+    final ParticipantPage withoutFirm =
+        TenantContextHolder.runWithTenant(OWNER, () -> service.search(OWNER, null, null, null, 10));
+
+    assertThat(tenantsAtRead).containsExactly(TENANT_ID, TENANT_ID);
+    assertThat(own.items()).extracting(ParticipantSummary::firmId).containsOnly(OWNER_UUID);
+    assertThat(withoutFirm.items()).extracting(ParticipantSummary::firmId).containsOnly(OWNER_UUID);
+    verify(firmReadRepository, never()).findTenantIdByUuid(any());
+    verify(foreignParticipantPolicy, never()).mayAdmit(anyLong(), anyLong());
+  }
+
+  @Test
+  @DisplayName(
+      "zulaessige_fremde_firma_sucht_unter_ihrem_mandanten: Lesung unter X, firmId=X je Eintrag,"
+          + " danach wieder D")
+  void zulaessige_fremde_firma_sucht_unter_ihrem_mandanten() {
+    when(firmReadRepository.findTenantIdByUuid(FOREIGN_UUID)).thenReturn(Optional.of(FOREIGN_ID));
+    when(foreignParticipantPolicy.mayAdmit(TENANT_ID, FOREIGN_ID)).thenReturn(true);
+    final AtomicReference<Long> tenantAtRead = new AtomicReference<>();
+    when(userReadRepository.findFirstPage(eq("%anna%"), eq(11)))
+        .thenAnswer(
+            inv -> {
+              tenantAtRead.set(currentTenantId());
+              return buildUsers(2);
+            });
+
+    final AtomicReference<Long> tenantAfter = new AtomicReference<>();
+    final ParticipantPage page =
+        TenantContextHolder.runWithTenant(
+            OWNER,
+            () -> {
+              final ParticipantPage result = service.search(OWNER, FOREIGN_UUID, "anna", null, 10);
+              tenantAfter.set(currentTenantId());
+              return result;
+            });
+
+    assertThat(tenantAtRead.get()).isEqualTo(FOREIGN_ID);
+    assertThat(tenantAfter.get()).isEqualTo(TENANT_ID);
+    assertThat(page.items()).hasSize(2);
+    assertThat(page.items()).extracting(ParticipantSummary::firmId).containsOnly(FOREIGN_UUID);
+  }
+
+  @Test
+  @DisplayName("nicht_zulaessige_firma_wird_abgelehnt: mayAdmit=false -> 400, keine Benutzerlesung")
+  void nicht_zulaessige_firma_wird_abgelehnt() {
+    when(firmReadRepository.findTenantIdByUuid(FOREIGN_UUID)).thenReturn(Optional.of(FOREIGN_ID));
+    when(foreignParticipantPolicy.mayAdmit(TENANT_ID, FOREIGN_ID)).thenReturn(false);
+
+    assertThatThrownBy(
+            () ->
+                TenantContextHolder.runWithTenant(
+                    OWNER, () -> service.search(OWNER, FOREIGN_UUID, null, null, 10)))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(NOT_ADMITTED);
+    verify(userReadRepository, never()).findFirstPage(any(), anyInt());
+    verify(userReadRepository, never()).findPage(any(), any(), anyInt());
+  }
+
+  @Test
+  @DisplayName("unbekannte_firma_wird_abgelehnt: kein Stammsatz -> 400, keine Regelpruefung")
+  void unbekannte_firma_wird_abgelehnt() {
+    when(firmReadRepository.findTenantIdByUuid(FOREIGN_UUID)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                TenantContextHolder.runWithTenant(
+                    OWNER, () -> service.search(OWNER, FOREIGN_UUID, null, null, 10)))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(NOT_ADMITTED);
+    verify(foreignParticipantPolicy, never()).mayAdmit(anyLong(), anyLong());
+    verify(userReadRepository, never()).findFirstPage(any(), anyInt());
+  }
+
+  /** Interne ID des aktuell gesetzten Mandanten, {@code null} ohne Kontext. */
+  private static Long currentTenantId() {
+    return TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null);
   }
 
   // ---- hasMore + nextCursor -------------------------------------------------------------------
@@ -61,7 +185,7 @@ class ParticipantSearchServiceTest {
     final List<User> users = buildUsers(limit + 1);
     when(userReadRepository.findFirstPage(isNull(), eq(limit + 1))).thenReturn(users);
 
-    final ParticipantPage page = service.search(TENANT_ID, null, null, limit);
+    final ParticipantPage page = service.search(OWNER, null, null, null, limit);
 
     assertThat(page.hasMore()).isTrue();
     assertThat(page.items()).hasSize(limit);
@@ -75,7 +199,7 @@ class ParticipantSearchServiceTest {
     final List<User> users = buildUsers(limit);
     when(userReadRepository.findFirstPage(isNull(), eq(limit + 1))).thenReturn(users);
 
-    final ParticipantPage page = service.search(TENANT_ID, null, null, limit);
+    final ParticipantPage page = service.search(OWNER, null, null, null, limit);
 
     assertThat(page.hasMore()).isFalse();
     assertThat(page.nextCursor()).isNull();
@@ -89,7 +213,7 @@ class ParticipantSearchServiceTest {
   void limit_clamp_0_wird_zu_1() {
     when(userReadRepository.findFirstPage(isNull(), eq(2))).thenReturn(List.of());
 
-    service.search(TENANT_ID, null, null, 0);
+    service.search(OWNER, null, null, null, 0);
 
     verify(userReadRepository).findFirstPage(isNull(), eq(2)); // 1+1
   }
@@ -99,7 +223,7 @@ class ParticipantSearchServiceTest {
   void limit_clamp_200_wird_zu_100() {
     when(userReadRepository.findFirstPage(isNull(), eq(101))).thenReturn(List.of());
 
-    service.search(TENANT_ID, null, null, 200);
+    service.search(OWNER, null, null, null, 200);
 
     verify(userReadRepository).findFirstPage(isNull(), eq(101)); // 100+1
   }
@@ -111,7 +235,7 @@ class ParticipantSearchServiceTest {
   void q_blank_kein_like_filter() {
     when(userReadRepository.findFirstPage(isNull(), anyInt())).thenReturn(List.of());
 
-    service.search(TENANT_ID, "  ", null, 10);
+    service.search(OWNER, null, "  ", null, 10);
 
     verify(userReadRepository).findFirstPage(isNull(), eq(11));
   }
@@ -121,7 +245,7 @@ class ParticipantSearchServiceTest {
   void q_null_kein_like_filter() {
     when(userReadRepository.findFirstPage(isNull(), anyInt())).thenReturn(List.of());
 
-    service.search(TENANT_ID, null, null, 10);
+    service.search(OWNER, null, null, null, 10);
 
     verify(userReadRepository).findFirstPage(isNull(), eq(11));
   }
@@ -132,7 +256,7 @@ class ParticipantSearchServiceTest {
     final String q = "test";
     when(userReadRepository.findFirstPage(eq("%test%"), eq(11))).thenReturn(List.of());
 
-    service.search(TENANT_ID, q, null, 10);
+    service.search(OWNER, null, q, null, 10);
 
     verify(userReadRepository).findFirstPage(eq("%test%"), eq(11));
   }
@@ -143,7 +267,7 @@ class ParticipantSearchServiceTest {
     final String q = "50%";
     when(userReadRepository.findFirstPage(eq("%50[%]%"), eq(11))).thenReturn(List.of());
 
-    service.search(TENANT_ID, q, null, 10);
+    service.search(OWNER, null, q, null, 10);
 
     verify(userReadRepository).findFirstPage(eq("%50[%]%"), eq(11));
   }
@@ -154,7 +278,7 @@ class ParticipantSearchServiceTest {
     final String q = "a_b";
     when(userReadRepository.findFirstPage(eq("%a[_]b%"), eq(11))).thenReturn(List.of());
 
-    service.search(TENANT_ID, q, null, 10);
+    service.search(OWNER, null, q, null, 10);
 
     verify(userReadRepository).findFirstPage(eq("%a[_]b%"), eq(11));
   }
@@ -168,7 +292,7 @@ class ParticipantSearchServiceTest {
     final List<User> page1Users = buildUsers(limit + 1); // hasMore=true
     when(userReadRepository.findFirstPage(isNull(), eq(limit + 1))).thenReturn(page1Users);
 
-    final ParticipantPage page1 = service.search(TENANT_ID, null, null, limit);
+    final ParticipantPage page1 = service.search(OWNER, null, null, null, limit);
     assertThat(page1.hasMore()).isTrue();
     assertThat(page1.nextCursor()).isNotNull();
 
@@ -185,7 +309,7 @@ class ParticipantSearchServiceTest {
     when(userReadRepository.findPage(isNull(), eq(afterExternalId), eq(limit + 1)))
         .thenReturn(page2Users);
 
-    final ParticipantPage page2 = service.search(TENANT_ID, null, page1.nextCursor(), limit);
+    final ParticipantPage page2 = service.search(OWNER, null, null, page1.nextCursor(), limit);
     assertThat(page2.hasMore()).isFalse();
     assertThat(page2.items()).hasSize(1);
   }

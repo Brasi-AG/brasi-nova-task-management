@@ -17,6 +17,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -59,15 +60,24 @@ public class ParticipantSearchController {
    * @param q Suchbegriff (null/blank = kein Filter)
    * @param cursor opaker Keyset-Cursor (null = erste Seite)
    * @param limit Seitengroesse (default 50, geclampt [1, 100])
+   * @param firmId optionale UUID einer zulaessigen fremden Firma (Intake #153); null = eigener
+   *     Mandant
    * @return 200 OK mit {@link ParticipantPage}
    */
   @Operation(
       summary = "Teilnehmer-Kandidaten suchen",
       description =
           """
-          Liefert die AKTIVEN BENUTZER (mit Benutzerkonto) des EIGENEN MANDANTEN (Mandant aus dem \
-          JWT) als Kandidaten fuer Zuweisung (assignees), Beteiligte (participants), Uebergabe und \
-          Erwaehnungen (mentions). Mitarbeiter-Stammdaten ohne Benutzerkonto werden nicht geliefert.
+          Liefert die AKTIVEN BENUTZER (mit Benutzerkonto) als Kandidaten fuer Zuweisung \
+          (assignees), Beteiligte (participants), Uebergabe und Erwaehnungen (mentions). \
+          Mitarbeiter-Stammdaten ohne Benutzerkonto werden nicht geliefert.
+
+          Ohne firmId: die Benutzer des EIGENEN MANDANTEN (Mandant aus dem JWT). Mit firmId: die \
+          Benutzer einer zulaessigen fremden Firma aus GET /api/v1/tasks/participant-firms; nur \
+          diese Firmen sind erlaubt, sonst 400. Jeder Eintrag traegt die firmId seiner Firma. \
+          Benutzer einer fremden Firma werden beim Aufnehmen mit Firmenangabe uebergeben: \
+          participantFirms (POST /api/v1/tasks/{id}/participants) bzw. assigneeFirms, jeweils \
+          userRef auf firmId.
 
           Verbindlich: Fuer diese Schreibaufrufe ist die `userRef` aus dieser Antwort zu \
           verwenden. Unbekannte, inaktive oder mandantenfremde userRefs werden dort abgelehnt \
@@ -88,7 +98,9 @@ public class ParticipantSearchController {
   @ApiResponses({
     @ApiResponse(
         responseCode = "200",
-        description = "Seite mit Teilnehmer-Kandidaten (aktive Benutzer des eigenen Mandanten).",
+        description =
+            "Seite mit Teilnehmer-Kandidaten: aktive Benutzer des eigenen Mandanten, mit firmId"
+                + " die einer zulaessigen fremden Firma; jeder Eintrag mit firmId.",
         content =
             @Content(
                 mediaType = "application/json",
@@ -102,13 +114,16 @@ public class ParticipantSearchController {
                           {"items": [\
                           {"userRef": "550e8400-e29b-41d4-a716-446655440000",\
                            "loginName": "max.mustermann@example.com",\
-                           "fullName": "Max Mustermann"},\
+                           "fullName": "Max Mustermann",\
+                           "firmId": "9b1c7e2a-5d3f-4a8b-9c6d-7e8f9a0b1c2d"},\
                           {"userRef": "660e8400-e29b-41d4-a716-446655440001",\
                            "loginName": "erika.musterfrau@example.com",\
-                           "fullName": "Erika Musterfrau"},\
+                           "fullName": "Erika Musterfrau",\
+                           "firmId": "9b1c7e2a-5d3f-4a8b-9c6d-7e8f9a0b1c2d"},\
                           {"userRef": "770e8400-e29b-41d4-a716-446655440002",\
                            "loginName": "hans.beispiel@example.com",\
-                           "fullName": "Hans Beispiel"}],\
+                           "fullName": "Hans Beispiel",\
+                           "firmId": "9b1c7e2a-5d3f-4a8b-9c6d-7e8f9a0b1c2d"}],\
                           "nextCursor": null,\
                           "hasMore": false}"""),
                   @ExampleObject(
@@ -119,7 +134,8 @@ public class ParticipantSearchController {
                           {"items": [\
                           {"userRef": "660e8400-e29b-41d4-a716-446655440001",\
                            "loginName": "erika.musterfrau@example.com",\
-                           "fullName": "Erika Musterfrau"}],\
+                           "fullName": "Erika Musterfrau",\
+                           "firmId": "9b1c7e2a-5d3f-4a8b-9c6d-7e8f9a0b1c2d"}],\
                           "nextCursor": null,\
                           "hasMore": false}"""),
                   @ExampleObject(
@@ -130,32 +146,68 @@ public class ParticipantSearchController {
                           {"items": [\
                           {"userRef": "550e8400-e29b-41d4-a716-446655440000",\
                            "loginName": "max.mustermann@example.com",\
-                           "fullName": "Max Mustermann"},\
+                           "fullName": "Max Mustermann",\
+                           "firmId": "9b1c7e2a-5d3f-4a8b-9c6d-7e8f9a0b1c2d"},\
                           {"userRef": "660e8400-e29b-41d4-a716-446655440001",\
                            "loginName": "erika.musterfrau@example.com",\
-                           "fullName": "Erika Musterfrau"}],\
+                           "fullName": "Erika Musterfrau",\
+                           "firmId": "9b1c7e2a-5d3f-4a8b-9c6d-7e8f9a0b1c2d"}],\
                           "nextCursor": "NjYwZTg0MDAtZTI5Yi00MWQ0LWE3MTYtNDQ2NjU1NDQwMDAx",\
                           "hasMore": true}""")
                 })),
     @ApiResponse(
         responseCode = "400",
-        description = "Ungueltiger cursor oder nicht-numerisches limit.",
+        description =
+            "Ungueltiger cursor, nicht-numerisches limit, firmId ist syntaktisch keine UUID oder"
+                + " die Firma ist unbekannt bzw. nicht zulaessig (nicht in GET"
+                + " /api/v1/tasks/participant-firms).",
         content =
             @Content(
                 mediaType = "application/json",
-                examples =
-                    @ExampleObject(
-                        name = "ungueltiger-cursor",
-                        summary = "cursor ist nicht dekodierbar",
-                        value =
-                            """
-                            {"timestamp": "2026-11-10T14:13:16.4007581",\
-                             "status": 400,\
-                             "error": "Bad Request",\
-                             "message": "Ungueltiger cursor.",\
-                             "path": "/task-management/api/v1/tasks/participants",\
-                             "errorKey": "NOVA_VALIDATION_FAILED",\
-                             "traceId": null}"""))),
+                schema = @Schema(implementation = ApiError.class),
+                examples = {
+                  @ExampleObject(
+                      name = "ungueltiger-cursor",
+                      summary = "cursor ist nicht dekodierbar",
+                      value =
+                          """
+                          {"timestamp": "2026-11-10T14:13:16.4007581",\
+                           "status": 400,\
+                           "error": "Bad Request",\
+                           "message": "Ungueltiger cursor.",\
+                           "path": "/task-management/api/v1/tasks/participants",\
+                           "errorKey": "NOVA_VALIDATION_FAILED",\
+                           "traceId": null}"""),
+                  @ExampleObject(
+                      name = "firma-nicht-zulaessig",
+                      summary = "firmId nennt eine unzulaessige oder unbekannte Firma",
+                      value =
+                          """
+                          {"timestamp": "2026-12-06T10:00:00.123456",\
+                           "status": 400,\
+                           "error": "Bad Request",\
+                           "message": "Diese Firma kann nicht beteiligt werden.",\
+                           "path": "/api/v1/tasks/participants",\
+                           "errorKey": "NOVA_VALIDATION_FAILED",\
+                           "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",\
+                           "details": [\
+                           "io.keel.framework.api.validation.EntityValidationException: \
+                           Diese Firma kann nicht beteiligt werden."]}"""),
+                  @ExampleObject(
+                      name = "ungueltige-uuid",
+                      summary = "firmId ist syntaktisch keine UUID",
+                      value =
+                          """
+                          {"timestamp": "2026-12-06T10:00:00.123456",\
+                           "status": 400,\
+                           "error": "Bad Request",\
+                           "message": "Der URL-Parameter 'firmId' hat einen ungültigen Wert. \
+                           Ein Wert vom Typ 'UUID' wird erwartet.",\
+                           "path": "/api/v1/tasks/participants",\
+                           "errorKey": "NOVA_TYPE_MISMATCH",\
+                           "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",\
+                           "details": ["Wert: 'abc'"]}""")
+                })),
     @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
     @ApiResponse(
         responseCode = "403",
@@ -204,10 +256,24 @@ public class ParticipantSearchController {
                   "Seitengroesse. Default 50; Werte ausserhalb [1,100] werden geklemmt (0 -> 1,"
                       + " 500 -> 100).")
           @RequestParam(required = false, defaultValue = "50")
-          final int limit) {
+          final int limit,
+      @Parameter(
+              description =
+                  "Optional: UUID der Firma, deren aktive Benutzer gesucht werden. Ohne Angabe"
+                      + " (oder mit der UUID des eigenen Mandanten) gilt der eigene Mandant. Sonst"
+                      + " nur eine zulaessige fremde Firma aus GET"
+                      + " /api/v1/tasks/participant-firms (Feld firmId); jeder Eintrag traegt"
+                      + " dann diese firmId, die beim Aufnehmen als Firmenangabe"
+                      + " (participantFirms bzw. assigneeFirms) mitzugeben ist. Unbekannte oder"
+                      + " nicht zulaessige Firma -> 400; syntaktisch keine UUID -> 400. Beim"
+                      + " Blaettern mit cursor dieselbe firmId weitergeben.",
+              example = "3f6c2a1e-8b4d-4e2f-9a7c-1d2e3f4a5b6c")
+          @RequestParam(name = "firmId", required = false)
+          final UUID firmId) {
 
+    // Akteurdaten vor jedem Mandantenwechsel lesen
     final CurrentActor actor = CurrentActor.require(userAccessor);
-    final ParticipantPage page = searchService.search(actor.tenant().id(), q, cursor, limit);
+    final ParticipantPage page = searchService.search(actor.tenant(), firmId, q, cursor, limit);
     return ResponseEntity.ok(page);
   }
 
