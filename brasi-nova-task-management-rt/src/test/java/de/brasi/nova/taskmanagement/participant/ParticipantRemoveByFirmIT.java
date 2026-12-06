@@ -54,7 +54,9 @@ import org.springframework.web.context.WebApplicationContext;
  * Y. Belegt werden die zweite Firma per zweitem POST, die Grenze "zustaendig aus genau einer Firma"
  * und {@code DELETE /{id}/participants/{userId}} mit und ohne {@code firmId}. "Entfernt" heisst wie
  * im Code: Zeile bleibt {@code ENTITY_STATUS=ACTIVE}, {@code EXIT_KIND=UNSUBSCRIBED}, {@code
- * ASSIGNEE_FLAG=0}; aktiv beteiligt ist eine Zeile mit {@code EXIT_KIND IS NULL}.
+ * ASSIGNEE_FLAG=0}; aktiv beteiligt ist eine Zeile mit {@code EXIT_KIND IS NULL}. Mit {@code
+ * firmId} entstehen State-Abmeldung und REMOVED-Benachrichtigung von u nur in der gewaehlten Firma
+ * (Vorher/Nachher je Firma per JDBC).
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
  */
@@ -239,29 +241,49 @@ class ParticipantRemoveByFirmIT {
   }
 
   @Test
-  @DisplayName("DELETE mit firmId=X: nur die X-Zeile geht, D- und Y-Zeile bleiben")
+  @DisplayName("DELETE mit firmId=X: nur die X-Zeile geht, State und REMOVED nur in X")
   void delete_with_foreign_firm_removes_only_that_row() throws Exception {
     final MockMvc mvc = buildMvc();
     final UUID taskId = taskWithRows(mvc, "Remove-By-Firm-FirmId-X", true);
+    final Map<Long, Map<String, Object>> rowsBefore = rowsByFirm(taskId);
+    final Map<Long, FirmSnapshot> snapshotBefore = snapshotByFirm(taskId);
 
     perform(mvc, removeRequest(taskId, TENANT_X_UUID));
 
     assertThat(activeFirms(taskId)).containsExactly(TENANT_D_ID, TENANT_Y_ID);
-    final Map<String, Object> xRow = rowsByFirm(taskId).get(TENANT_X_ID);
+    final Map<Long, Map<String, Object>> rowsAfter = rowsByFirm(taskId);
+    final Map<String, Object> xRow = rowsAfter.get(TENANT_X_ID);
     assertThat(xRow.get("EXIT_KIND")).isEqualTo(EXITED);
     assertThat(xRow.get("ASSIGNEE_FLAG")).isEqualTo(Boolean.FALSE);
+    assertThat(rowsAfter.get(TENANT_D_ID))
+        .as("D-Zeile unberuehrt")
+        .isEqualTo(rowsBefore.get(TENANT_D_ID));
+    assertThat(rowsAfter.get(TENANT_Y_ID))
+        .as("Y-Zeile unberuehrt")
+        .isEqualTo(rowsBefore.get(TENANT_Y_ID));
+    assertOnlyFirmAffected(snapshotBefore, snapshotByFirm(taskId), TENANT_X_ID);
   }
 
   @Test
-  @DisplayName("DELETE mit firmId=D: nur die D-Zeile geht, fremde Zeilen bleiben")
+  @DisplayName("DELETE mit firmId=D: nur die D-Zeile geht, State und REMOVED nur in D")
   void delete_with_owner_firm_removes_only_own_row() throws Exception {
     final MockMvc mvc = buildMvc();
     final UUID taskId = taskWithRows(mvc, "Remove-By-Firm-FirmId-D", true);
+    final Map<Long, Map<String, Object>> rowsBefore = rowsByFirm(taskId);
+    final Map<Long, FirmSnapshot> snapshotBefore = snapshotByFirm(taskId);
 
     perform(mvc, removeRequest(taskId, TENANT_D_UUID));
 
     assertThat(activeFirms(taskId)).containsExactly(TENANT_X_ID, TENANT_Y_ID);
-    assertThat(rowsByFirm(taskId).get(TENANT_D_ID).get("EXIT_KIND")).isEqualTo(EXITED);
+    final Map<Long, Map<String, Object>> rowsAfter = rowsByFirm(taskId);
+    assertThat(rowsAfter.get(TENANT_D_ID).get("EXIT_KIND")).isEqualTo(EXITED);
+    assertThat(rowsAfter.get(TENANT_X_ID))
+        .as("X-Zeile unberuehrt")
+        .isEqualTo(rowsBefore.get(TENANT_X_ID));
+    assertThat(rowsAfter.get(TENANT_Y_ID))
+        .as("Y-Zeile unberuehrt")
+        .isEqualTo(rowsBefore.get(TENANT_Y_ID));
+    assertOnlyFirmAffected(snapshotBefore, snapshotByFirm(taskId), TENANT_D_ID);
   }
 
   @Test
@@ -374,6 +396,88 @@ class ParticipantRemoveByFirmIT {
         .filter(e -> e.getValue().get("EXIT_KIND") == null)
         .map(Map.Entry::getKey)
         .toList();
+  }
+
+  /** Persoenlicher Zustand von u an einer Aufgabe in einer Firma (Vorher/Nachher-Vergleich). */
+  private record FirmSnapshot(
+      int removedCount, Integer stateVersion, boolean unsubscribed, long generation) {}
+
+  /** Snapshot von u an der Aufgabe je Firma D, X und Y, Firmen aufsteigend. */
+  private Map<Long, FirmSnapshot> snapshotByFirm(final UUID taskId) {
+    final Long taskDbId =
+        jdbcTemplate.queryForObject(
+            "SELECT ID FROM [dbo].[TASK] WHERE EXTERNALID = ?", Long.class, taskId);
+    final Map<Long, FirmSnapshot> result = new TreeMap<>();
+    for (final long firm : List.of(TENANT_D_ID, TENANT_X_ID, TENANT_Y_ID)) {
+      result.put(firm, firmSnapshot(taskDbId, firm));
+    }
+    return result;
+  }
+
+  /**
+   * Liest die persoenlichen Zeilen von u in einer Firma: REMOVED-Benachrichtigungen der Aufgabe,
+   * State (Version und Abmeldung) und Inbox-Generation. Fehlt eine Zeile, bleibt der Wert leer
+   * ({@code null} bzw. 0).
+   */
+  private FirmSnapshot firmSnapshot(final long taskDbId, final long firm) {
+    final Integer removed =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM [dbo].[TASK_NOTIFICATION] n"
+                + " JOIN [dbo].[DIC_NOTIFICATION_TYPE] d ON n.TYPE_ID = d.ID"
+                + " WHERE n.RECIPIENT_REF = ? AND n.TENANT_ID = ? AND n.TASK_ID = ?"
+                + " AND d.CODE = 'REMOVED'",
+            Integer.class,
+            USER_U_REF,
+            firm,
+            taskDbId);
+    final List<Map<String, Object>> states =
+        jdbcTemplate.queryForList(
+            "SELECT VERSION, UNSUBSCRIBED_AT FROM [dbo].[TASK_USER_STATE]"
+                + " WHERE TASK_ID = ? AND USER_REF = ? AND TENANT_ID = ?",
+            taskDbId,
+            USER_U_REF,
+            firm);
+    final List<Long> generations =
+        jdbcTemplate.queryForList(
+            "SELECT GENERATION FROM [dbo].[TASK_INBOX_GENERATION]"
+                + " WHERE USER_REF = ? AND TENANT_ID = ?",
+            Long.class,
+            USER_U_REF,
+            firm);
+    return new FirmSnapshot(
+        removed,
+        states.isEmpty() ? null : ((Number) states.get(0).get("VERSION")).intValue(),
+        !states.isEmpty() && states.get(0).get("UNSUBSCRIBED_AT") != null,
+        generations.isEmpty() ? 0L : generations.get(0));
+  }
+
+  /**
+   * Belegt: das Entfernen wirkt in der gewaehlten Firma (State abgemeldet, genau eine neue
+   * REMOVED-Benachrichtigung, Generation gestiegen); in den uebrigen Firmen bleiben State und
+   * Benachrichtigungen unveraendert, eine fehlende Zeile bleibt fehlend. Die Generation der
+   * uebrigen Firmen bleibt ungeprueft: alle Leser der Aufgabe werden gebumpt (Intake #166), auch u
+   * in den anderen Firmen.
+   */
+  private static void assertOnlyFirmAffected(
+      final Map<Long, FirmSnapshot> before,
+      final Map<Long, FirmSnapshot> after,
+      final long chosenFirm) {
+    for (final Map.Entry<Long, FirmSnapshot> entry : before.entrySet()) {
+      final long firm = entry.getKey();
+      final FirmSnapshot b = entry.getValue();
+      final FirmSnapshot a = after.get(firm);
+      if (firm == chosenFirm) {
+        assertThat(b.stateVersion()).as("State von u in " + firm + " vorhanden").isNotNull();
+        assertThat(b.unsubscribed()).as("State vorher aktiv in " + firm).isFalse();
+        assertThat(a.unsubscribed()).as("State abgemeldet in " + firm).isTrue();
+        assertThat(a.removedCount()).as("REMOVED in " + firm).isEqualTo(b.removedCount() + 1);
+        assertThat(a.generation()).as("Generation in " + firm).isGreaterThan(b.generation());
+      } else {
+        assertThat(a.removedCount()).as("REMOVED in " + firm).isEqualTo(b.removedCount());
+        assertThat(a.stateVersion()).as("State-Version in " + firm).isEqualTo(b.stateVersion());
+        assertThat(a.unsubscribed()).as("Abmeldung in " + firm).isEqualTo(b.unsubscribed());
+      }
+    }
   }
 
   private static String actorToken() {
