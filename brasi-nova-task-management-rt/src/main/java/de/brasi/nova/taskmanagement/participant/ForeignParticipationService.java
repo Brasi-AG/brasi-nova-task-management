@@ -22,14 +22,15 @@ import org.springframework.stereotype.Service;
  * {@code NONE}; seine Firma ist dann der Mandant der Aufgabe.
  *
  * <p>Fremd ist eine aktive PERSON-Zeile der Aufgabe, deren {@code PARTICIPANT_TENANT_ID} vom
- * Mandanten der Aufgabe abweicht. Die Zeilen liegen im Mandanten des Dienstleisters, der Nutzer
- * arbeitet im Mandanten X; deshalb liest {@link
+ * Mandanten der Aufgabe abweicht. Die Zeilen liegen im Mandanten der Aufgabe (Dienstleister oder
+ * Konzernfirma), der Nutzer arbeitet im Mandanten X; deshalb liest {@link
  * TaskParticipantQueryRepository#findForeignPersonRows} unter {@code runAsSystem}, eingegrenzt auf
- * Aufgabe und Nutzer. Ob die Beziehung laeuft, entscheidet {@link
- * ForeignParticipantPolicy#currentReason} beim Lesen (ohne neues Ereignis wirksam). Bei mehreren
- * fremden Beteiligungen desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden und diese
- * vor einer beendeten; sonst die kleinste Firmen-ID. Wer im Kontext einer Firma handelt, ruft die
- * Variante mit {@code firmTenantId} auf: sie betrachtet nur die Zeilen dieser Firma.
+ * Aufgabe und Nutzer. Ob die Beziehung laeuft (laufende Beziehung: Dienstleister oder gemeinsame
+ * oberste Konzernmutter), entscheidet {@link ForeignParticipantPolicy#currentReason} beim Lesen
+ * (ohne neues Ereignis wirksam; Konzernaustritt ergibt ENDED). Bei mehreren fremden Beteiligungen
+ * desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden und diese vor einer beendeten;
+ * sonst die kleinste Firmen-ID. Wer im Kontext einer Firma handelt, ruft die Variante mit {@code
+ * firmTenantId} auf: sie betrachtet nur die Zeilen dieser Firma.
  */
 @Service
 public class ForeignParticipationService {

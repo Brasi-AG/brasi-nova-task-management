@@ -58,7 +58,8 @@ public record ParticipantAddInput(
                 "Optionale Firma je Benutzer: Benutzer-UUID -> Firmen-UUID (FIRMA.EXTERNALID)."
                     + " Nur fuer Benutzer aus participantIds; nicht genannte Benutzer gehoeren"
                     + " zum Mandanten der Aufgabe. Ein Benutzer einer fremden Firma wird nur"
-                    + " aufgenommen, wenn eine Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
+                    + " aufgenommen, wenn eine Aufnahme-Regel zulaesst (derzeit: Dienstleister"
+                    + " oder gemeinsamer Konzern).",
             example =
                 "{\"550e8400-e29b-41d4-a716-446655440000\":"
                     + "\"9b2d4f6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e\"}")

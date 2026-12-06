@@ -214,14 +214,15 @@ public class AssigneeService {
    *       Zeilen (auch fremde) unveraendert; hat sie keine, gilt der Mandant der Aufgabe.
    *   <li>Fremde Assignees (Intake #153, Thema 5): eine neu zuzuweisende Person mit Firmenfeld
    *       ({@code assigneeFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
-   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
-   *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
-   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder
-   *       abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung (Teil 2) liegen
-   *       UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal in ihrer Firma
-   *       X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine persoenliche
-   *       Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene und fremde)
-   *       werden in einem Aufruf gebumpt.
+   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder
+   *       gemeinsamer Konzern) zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor
+   *       jeder Mutation. Eine Person ist aus genau einer Firma zustaendig. Ihre Zeile liegt im
+   *       Mandanten der Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees
+   *       (hinzukommend oder abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung
+   *       (Teil 2) liegen UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal
+   *       in ihrer Firma X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine
+   *       persoenliche Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene
+   *       und fremde) werden in einem Aufruf gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -242,8 +243,8 @@ public class AssigneeService {
    *       der nur de-assignt wird), eine UNASSIGN-Benachrichtigung ({@link
    *       #UNASSIGN_NOTIFICATION_TEXT}, Schwere INFO, Vorschau der Aufgabentitel), nie an den
    *       Akteur selbst (Selbst-Abwahl bleibt still). UNASSIGN ist von der Stummschaltung
-   *       ausgenommen, daher keine Filter-Lesung. {@link #exit} und {@link #removeParticipant}
-   *       erzeugen kein UNASSIGN.
+   *       ausgenommen, daher keine Filter-Lesung. {@link #exit} und {@link #removeParticipant(UUID,
+   *       UUID, UUID)} erzeugen kein UNASSIGN.
    *   <li>Lock-Reihenfolge (Intake #167): alle Reads (Zeilen und States der neuen und der
    *       abgewaehlten Personen, deren Namen, Leser fuer Bump und Signal) stehen VOR der ersten
    *       Schreibung, danach die Schreibungen aller Personen (Hinzukommende und Abgewaehlte) in
@@ -797,6 +798,49 @@ public class AssigneeService {
    */
   @Transactional
   public void removeParticipant(final UUID taskExternalId, final UUID participantRef) {
+    removeParticipant(taskExternalId, participantRef, null);
+  }
+
+  /**
+   * Entfernt eine Person aus einer Aufgabe, optional nur ihre Zeile einer Firma ({@code firmId},
+   * Thema {@code tm-group-participants}). Ohne {@code firmId} genau wie {@link
+   * #removeParticipant(UUID, UUID)}: zuerst die Zeile im Mandanten der Aufgabe, nur ohne sie alle
+   * fremden Zeilen der Person.
+   *
+   * <p>Mit {@code firmId} gelten Guard, Selbst- und Rechtepruefung unveraendert; danach wird die
+   * Firmen-UUID auf die interne Firmen-ID abgebildet ({@link FirmReadRepository#findTenantIdByUuid}
+   * unter {@code runAsSystem}):
+   *
+   * <ul>
+   *   <li>Unbekannte Firma oder keine Zeile der Person aus dieser Firma: wie nicht beteiligt,
+   *       idempotent 204 ohne Aenderung.
+   *   <li>Firma ist der Mandant der Aufgabe: nur die eigene Zeile (Pfad wie ohne {@code firmId});
+   *       fehlt sie, kein Ausweich auf fremde Zeilen.
+   *   <li>Fremde Firma: nur deren Zeile ueber {@link #removeForeignParticipant}; Zeile des
+   *       Eigentuemers und Zeilen anderer Firmen bleiben. State und REMOVED der Person nur in
+   *       dieser Firma (bei laufender Beziehung). Gebumpt werden wie bei jeder
+   *       Mitgliedschaftsaenderung alle Leser der Aufgabe (Intake #166), also auch die Person in
+   *       ihren uebrigen Firmen und im Mandanten der Aufgabe.
+   * </ul>
+   *
+   * <p>So ist eine Person mit Zeilen mehrerer Firmen (im Konzern haeufig) je Firma entfernbar, auch
+   * wenn sie zusaetzlich eine Zeile im Mandanten der Aufgabe hat.
+   *
+   * @param taskExternalId externe UUID der Aufgabe
+   * @param participantRef UUID der zu entfernenden Person
+   * @param firmId externe UUID der Firma, deren Zeile entfernt wird; {@code null} = bisheriges
+   *     Verhalten
+   * @throws EntityNotFoundException Aufgabe unbekannt, fremd, deaktiviert oder Akteur kein aktives
+   *     WRITE-Mitglied (404, neutral)
+   * @throws EntityValidationException der Akteur will sich selbst entfernen (400)
+   * @throws PermissionDeniedException der Akteur ist weder Ersteller noch aktiver Assignee, oder er
+   *     ist nur fremder Teilnehmer der Aufgabe (403)
+   * @throws BusinessRuleException Ziel ist der Ersteller, nebenlaeufiger Versionskonflikt oder
+   *     Sequenzkonflikt beim Anlegen von Historieneintrag oder Benachrichtigung (409)
+   */
+  @Transactional
+  public void removeParticipant(
+      final UUID taskExternalId, final UUID participantRef, final UUID firmId) {
     final CurrentActor actor = CurrentActor.require(userAccessor);
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();
@@ -825,12 +869,55 @@ public class AssigneeService {
           "Ersteller oder aktiver Assignee der Aufgabe", REMOVE_ROLE_MESSAGE);
     }
 
+    // tm-group-participants: mit firmId nur die Zeile genau dieser Firma.
+    final Long firmTenantId;
+    if (firmId == null) {
+      firmTenantId = null;
+    } else {
+      final Optional<Long> resolved =
+          TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmId));
+      if (resolved.isEmpty()) {
+        log.debug(
+            "AssigneeService.removeParticipant: Firma {} ist unbekannt - Person {} bleibt an der"
+                + " Aufgabe {} idempotent ohne Aenderung.",
+            firmId,
+            participantRef,
+            taskExternalId);
+        return;
+      }
+      firmTenantId = resolved.get();
+    }
+    if (firmTenantId != null && firmTenantId != tenantId) {
+      // Fremde Firma: nur deren Zeile; die Zeile des Eigentuemers und andere Firmen bleiben.
+      final List<TaskParticipant> firmRows =
+          participantQueryRepository
+              .findForeignByTaskIdAndParticipantRef(taskId, participantRef)
+              .stream()
+              .filter(p -> Objects.equals(p.getParticipantTenantId(), firmTenantId))
+              .toList();
+      if (firmRows.isEmpty()) {
+        log.debug(
+            "AssigneeService.removeParticipant: Person {} ist aus Firma {} nicht an der Aufgabe {}"
+                + " beteiligt - idempotent ohne Aenderung.",
+            participantRef,
+            firmId,
+            taskExternalId);
+        return;
+      }
+      removeForeignParticipant(task, taskExternalId, participantRef, actorRef, tenantId, firmRows);
+      return;
+    }
+
     final List<TaskParticipant> rows =
         participantQueryRepository.findByTaskIdAndParticipantRef(taskId, participantRef);
     if (rows.isEmpty()) {
-      // Intake #153, Thema 5: ohne mandantengleiche Zeile ggf. fremder Teilnehmer.
+      // Intake #153, Thema 5: ohne mandantengleiche Zeile ggf. fremder Teilnehmer. Mit firmId des
+      // Eigentuemers gibt es keinen Ausweich auf fremde Zeilen.
       final List<TaskParticipant> foreignRows =
-          participantQueryRepository.findForeignByTaskIdAndParticipantRef(taskId, participantRef);
+          firmTenantId != null
+              ? List.of()
+              : participantQueryRepository.findForeignByTaskIdAndParticipantRef(
+                  taskId, participantRef);
       if (!foreignRows.isEmpty()) {
         removeForeignParticipant(
             task, taskExternalId, participantRef, actorRef, tenantId, foreignRows);
@@ -919,8 +1006,9 @@ public class AssigneeService {
 
   /**
    * Entfernt einen fremden Teilnehmer (Nutzer einer betreuten Firma, Intake #153, Thema 5) aus
-   * einer Aufgabe; Teil von {@link #removeParticipant}, wenn die Person keine mandantengleiche
-   * Zeile hat.
+   * einer Aufgabe; Teil von {@link #removeParticipant(UUID, UUID, UUID)}, ohne {@code firmId} mit
+   * allen fremden Zeilen, wenn die Person keine mandantengleiche Zeile hat, mit fremder {@code
+   * firmId} nur mit der Zeile dieser Firma (Thema {@code tm-group-participants}).
    *
    * <p>Wirkung wie bei einer mandantengleichen Person: jede nicht ausgetretene fremde Zeile
    * verliert die Zuweisung ({@code ASSIGNEE_FLAG=false}) und tritt mit {@code
@@ -1024,8 +1112,8 @@ public class AssigneeService {
 
   /**
    * Ermittelt die Leser, deren Inbox-Sicht durch das Entfernen einer Person ({@link
-   * #removeParticipant}) veraltet: genau sie bekommen den Generation-Bump und das Signal nach
-   * Commit.
+   * #removeParticipant(UUID, UUID, UUID)}) veraltet: genau sie bekommen den Generation-Bump und das
+   * Signal nach Commit.
    *
    * <p>Die Menge ist die Vereinigung aus
    *
@@ -1082,8 +1170,8 @@ public class AssigneeService {
    * TaskUserStateQueryRepository#findActiveUserRefsByTaskId}) und alle ausgetretenen Archivleser
    * ({@link TaskParticipantQueryRepository#findArchiveReadersByTaskId}). Begruendung je Teilmenge
    * bei {@link #collectRemovalReaders}. Genutzt von {@link #updateAssignees}, {@link
-   * #addParticipants}, {@link #exit} und {@link #removeParticipant}; die Aufrufer ergaenzen die
-   * geaenderten Personen selbst.
+   * #addParticipants}, {@link #exit} und {@link #removeParticipant(UUID, UUID, UUID)}; die Aufrufer
+   * ergaenzen die geaenderten Personen selbst.
    *
    * <p>Dass jede Mitgliedschaftsaenderung ALLE diese Leser bumpt und signalisiert, ist eine
    * bewusste fachliche Entscheidung zu Intake #166, einheitlich mit Austritt, Aendern und
@@ -1271,11 +1359,12 @@ public class AssigneeService {
    *       ({@code findActiveByUuids}) - sonst 400 VOR jeder Mutation.
    *   <li>Fremde Teilnehmer (Intake #153, Thema 5): eine Person mit Firmenfeld ({@code
    *       participantFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
-   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}) zulaesst, und aktiver Benutzer
-   *       dieser Firma sein, sonst 400 vor jeder Mutation. Ihre Zeile liegt im Mandanten der
-   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Bei laufender Beziehung (Teil 2)
-   *       bekommt sie UserState, PARTICIPANT-Benachrichtigung, Generation-Bump und Signal in ihrer
-   *       Firma X, nie in D; bei beendeter Beziehung nur die Zeile.
+   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder
+   *       gemeinsamer Konzern) zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor
+   *       jeder Mutation. Ihre Zeile liegt im Mandanten der Aufgabe mit {@code
+   *       PARTICIPANT_TENANT_ID} = Firma. Bei laufender Beziehung (Teil 2) bekommt sie UserState,
+   *       PARTICIPANT-Benachrichtigung, Generation-Bump und Signal in ihrer Firma X, nie in D; bei
+   *       beendeter Beziehung nur die Zeile.
    *   <li>Je Ref ({@link #admitParticipants}, gemeinsamer Kern mit dem Kommentar, Intake #156):
    *       Unique-Key-exakter Lookup (findet auch DEACTIVE-Zeilen): aktive Zeile -> SKIP
    *       (idempotent); ausgetretene oder inaktive (DEACTIVE) PERSON-Zeile -> als REINER Teilnehmer
@@ -2589,12 +2678,12 @@ public class AssigneeService {
   }
 
   /**
-   * Test-Seam (Default No-Op): Haken in {@link #removeParticipant} NACH allen Reads (Akteur, Ziel,
-   * State der entfernten Person, Namen, Leser fuer Bump und Signal) und VOR der ersten Schreibung.
-   * Die Transaktion haelt hier keine Schreibsperren. Ermoeglicht dem Nebenlaeufigkeits-IT (Review
-   * #145 Runde 2), zwei Entfernungen verschiedener Personen derselben Aufgabe an diesem Punkt zu
-   * synchronisieren und so zu belegen, dass nach der ersten Schreibung keine Lesung mehr auf die
-   * Zeilen der anderen wartet. Im Produktivbetrieb ein No-Op.
+   * Test-Seam (Default No-Op): Haken in {@link #removeParticipant(UUID, UUID, UUID)} NACH allen
+   * Reads (Akteur, Ziel, State der entfernten Person, Namen, Leser fuer Bump und Signal) und VOR
+   * der ersten Schreibung. Die Transaktion haelt hier keine Schreibsperren. Ermoeglicht dem
+   * Nebenlaeufigkeits-IT (Review #145 Runde 2), zwei Entfernungen verschiedener Personen derselben
+   * Aufgabe an diesem Punkt zu synchronisieren und so zu belegen, dass nach der ersten Schreibung
+   * keine Lesung mehr auf die Zeilen der anderen wartet. Im Produktivbetrieb ein No-Op.
    *
    * @param taskId interne Aufgaben-ID
    * @param participantRef UUID der zu entfernenden Person

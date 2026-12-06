@@ -4,8 +4,9 @@ package de.brasi.nova.taskmanagement.participant;
  * Austauschbare Aufnahme-Regel fuer fremde Teilnehmer (Intake #153, Thema 5).
  *
  * <p>{@link ForeignParticipantPolicy} fragt alle Regeln (Spring-Beans dieses Typs) der Reihe nach;
- * die erste, die zulaesst, liefert den Grund der Beteiligung. Eine neue Regel (etwa Verbund,
- * Folgethema {@code tm-group-participants}) ist eine weitere Bean mit eigenem {@link
+ * die erste, die zulaesst, liefert den Grund der Beteiligung. Heute: Dienstleister ({@link
+ * ProviderAdmissionRule}) und Konzern ({@link GroupAdmissionRule}, Thema {@code
+ * tm-group-participants}). Eine neue Regel ist eine weitere Bean mit eigenem {@link
  * AdmissionReason}; Policy und Aufrufer bleiben unveraendert. Regeln entscheiden nur ueber fremde
  * Firmen; mandantengleiche Aufnahmen prueft die Policy selbst und fragt keine Regel.
  */

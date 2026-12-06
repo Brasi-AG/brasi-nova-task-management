@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -46,12 +47,16 @@ public class AssigneeController {
 
   /**
    * Gemeinsamer OpenAPI-Hinweis: fremde Nutzer (aus einer betreuten Firma, Intake #153, Thema 5)
-   * erhalten bei Aufnahme, Zuweisung oder Entfernen keine Benachrichtigung.
+   * erhalten bei laufender Beziehung ASSIGN, UNASSIGN, PARTICIPANT und REMOVED in ihrer eigenen
+   * Firma; bei beendeter Beziehung und fuer die eigene Handlung entfaellt die Benachrichtigung.
    */
-  private static final String FOREIGN_NO_NOTIFICATION =
-      " Fremde Nutzer (Nutzer einer betreuten Firma) erhalten bei Aufnahme, Zuweisung oder"
-          + " Entfernen keine Benachrichtigung (bis zu einem Folgethema); Verlauf und"
-          + " Teilnehmerzeile entstehen trotzdem.";
+  private static final String FOREIGN_NOTIFICATION =
+      " Fremde Nutzer (Nutzer einer betreuten Firma) erhalten bei Zuweisung, Abwahl, Aufnahme und"
+          + " Entfernen die Benachrichtigung (ASSIGN, UNASSIGN, PARTICIPANT, REMOVED) in ihrer"
+          + " eigenen Firma (Inbox ihres Mandanten), solange die Beziehung zur Firma der Aufgabe"
+          + " laeuft (Dienstleister oder gemeinsamer Konzern). Ist die Beziehung beendet, entfaellt"
+          + " die Benachrichtigung; Verlauf und Teilnehmerzeile entstehen trotzdem. Ueber die"
+          + " eigene Handlung des Aufrufers gibt es nie eine Benachrichtigung.";
 
   /**
    * Gemeinsamer OpenAPI-Hinweis fuer den 403-Grund eines fremden Teilnehmers der Aufgabe (Intake
@@ -100,7 +105,7 @@ public class AssigneeController {
               + " Abgewaehlte Personen erhalten eine UNASSIGN-Benachrichtigung (auch ein"
               + " ausgelassener Ersteller), ausser der Akteur selbst. Sie ist von der"
               + " Stummschaltung ausgenommen."
-              + FOREIGN_NO_NOTIFICATION)
+              + FOREIGN_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(responseCode = "204", description = "Assignees erfolgreich aktualisiert."),
     @ApiResponse(
@@ -153,9 +158,9 @@ public class AssigneeController {
                 + " aktivem Benutzer) sind kein Konfliktgrund: sie werden reaktiviert."
                 + " (4) Sequenzkonflikt von Verlauf oder Benachrichtigung: jede neu zugewiesene und"
                 + " jede abgewaehlte Person schreibt einen Verlaufseintrag, jede abgewaehlte Person"
-                + " ausser dem Akteur und ausser fremden Nutzern (betreute Firma, keine"
-                + " Benachrichtigung) zusaetzlich eine UNASSIGN-Benachrichtigung; daher kann auch"
-                + " ein PUT, der nur eine Zuweisung entfernt, mit 409 scheitern."
+                + " ausser dem Akteur zusaetzlich eine UNASSIGN-Benachrichtigung (fremde Nutzer"
+                + " einer betreuten Firma nur bei laufender Beziehung, in ihrer eigenen Firma);"
+                + " daher kann auch ein PUT, der nur eine Zuweisung entfernt, mit 409 scheitern."
                 + LockConflictApiExamples.HISTORY_SEQUENCE_CONFLICT
                 + LockConflictApiExamples.DESCRIPTION_SUFFIX,
         content =
@@ -353,24 +358,25 @@ public class AssigneeController {
               + " ein No-Op. Zuvor ausgetretene Personen oder solche mit deaktivierter Teilnehmerzeile"
               + " (der Benutzer selbst ist aktiv) werden als reine Teilnehmer"
               + " reaktiviert."
-              + " Jede Person des Mandanten der Aufgabe, die dabei tatsaechlich neu hinzukommt oder"
-              + " reaktiviert wird, erhaelt eine Benachrichtigung vom Typ PARTICIPANT (gespeichert,"
-              + " abrufbar ueber"
+              + " Jede Person, die dabei tatsaechlich neu hinzukommt oder reaktiviert wird, erhaelt"
+              + " eine Benachrichtigung vom Typ PARTICIPANT (gespeichert, abrufbar ueber"
               + " GET /api/v1/notifications; zusaetzlich nach dem Commit nach bestem Bemuehen"
-              + " per WebSocket an offene Sitzungen mit Recht NOTIFICATION_READ); der aufrufende Benutzer selbst und bereits aktive Mitglieder"
+              + " per WebSocket an offene Sitzungen mit Recht NOTIFICATION_READ); der aufrufende"
+              + " Benutzer selbst und bereits aktive Mitglieder"
               + " erhalten keine, ein wiederholter Aufruf loest keine weitere aus. PARTICIPANT ist"
               + " direkt persoenlich und von der Stummschaltung ausgenommen: die Benachrichtigung"
               + " kommt auch bei einer stummgeschalteten Aufgabe an, das Hinzufuegen hebt die"
               + " Stummschaltung aber nicht auf (anders als eine neue Zuweisung). Alles oder"
               + " nichts: ist eine UUID kein aktiver Benutzer des Mandanten, wird niemand"
               + " hinzugefuegt und niemand benachrichtigt (400)."
-              + FOREIGN_NO_NOTIFICATION)
+              + FOREIGN_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(
         responseCode = "204",
         description =
-            "Teilnehmer erfolgreich hinzugefuegt (oder No-Op); neu hinzugekommene Personen des"
-                + " Mandanten der Aufgabe sind benachrichtigt, fremde Nutzer nicht."),
+            "Teilnehmer erfolgreich hinzugefuegt (oder No-Op); neu hinzugekommene Personen sind"
+                + " benachrichtigt (fremde Nutzer in ihrer eigenen Firma, nur bei laufender"
+                + " Beziehung)."),
     @ApiResponse(
         responseCode = "400",
         description =
@@ -500,11 +506,13 @@ public class AssigneeController {
    *
    * <p>Nur der Ersteller und aktive Assignees duerfen entfernen; die Person tritt mit UNSUBSCRIBED
    * aus, verliert eine Zuweisung, behaelt aber den Lesezugriff auf das Archiv-Detail und erhaelt
-   * eine REMOVED-Benachrichtigung. Den Ablauf und die Fehlerfaelle beschreibt {@link
-   * AssigneeService#removeParticipant}.
+   * eine REMOVED-Benachrichtigung. Mit {@code firmId} wird nur die Zeile dieser Firma entfernt
+   * (Thema {@code tm-group-participants}). Den Ablauf und die Fehlerfaelle beschreibt {@link
+   * AssigneeService#removeParticipant(UUID, UUID, UUID)}.
    *
    * @param id externe UUID der Aufgabe
    * @param userId UUID der zu entfernenden Person
+   * @param firmId optionale externe UUID der Firma, deren Zeile entfernt wird
    * @return 204 No Content
    */
   @Operation(
@@ -517,7 +525,7 @@ public class AssigneeController {
               + " 404. Die Person tritt mit der Austrittsart UNSUBSCRIBED aus, genau wie"
               + " beim Weglassen in PUT /api/v1/tasks/{id}/assignees; war sie Assignee, verliert sie"
               + " die Zuweisung. Sie behaelt den Lesezugriff auf das Archiv-Detail der Aufgabe und"
-              + " erhaelt, sofern sie zum Mandanten der Aufgabe gehoert, eine Benachrichtigung vom"
+              + " erhaelt eine Benachrichtigung vom"
               + " Typ REMOVED (gespeichert, abrufbar ueber GET"
               + " /api/v1/notifications; zusaetzlich nach dem Commit nach bestem Bemuehen per"
               + " WebSocket an offene Sitzungen mit Recht NOTIFICATION_READ). REMOVED ist direkt"
@@ -527,18 +535,20 @@ public class AssigneeController {
               + " Aenderung und ohne Benachrichtigung. Der Ersteller kann nicht entfernt werden"
               + " (409); sich selbst entfernt man nicht hier, sondern ueber POST"
               + " /api/v1/tasks/{id}/exit (400)."
-              + FOREIGN_NO_NOTIFICATION)
+              + FOREIGN_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(
         responseCode = "204",
         description =
-            "Person entfernt und (ausser fremden Nutzern) benachrichtigt, oder keine Aenderung,"
-                + " weil sie nicht (mehr) beteiligt ist."),
+            "Person entfernt und benachrichtigt (fremde Nutzer in ihrer eigenen Firma, nur bei"
+                + " laufender Beziehung), oder keine Aenderung, weil sie nicht (mehr) beteiligt"
+                + " ist."),
     @ApiResponse(
         responseCode = "400",
         description =
             "Der aufrufende Benutzer will sich selbst entfernen (stattdessen POST"
-                + " /api/v1/tasks/{id}/exit verwenden) oder eine Pfadangabe ist keine UUID.",
+                + " /api/v1/tasks/{id}/exit verwenden), eine Pfadangabe ist keine UUID oder der"
+                + " Query-Parameter firmId ist syntaktisch keine gueltige UUID.",
         content =
             @Content(
                 mediaType = "application/json",
@@ -622,8 +632,21 @@ public class AssigneeController {
                       + " Hinzufuegen).",
               required = true)
           @PathVariable
-          final UUID userId) {
-    assigneeService.removeParticipant(id, userId);
+          final UUID userId,
+      @Parameter(
+              description =
+                  "Optional: UUID der Firma, deren Teilnehmerzeile der Person entfernt wird"
+                      + " (Mandant der Aufgabe oder fremde Firma). Ohne Angabe gilt das bisherige"
+                      + " Verhalten: zuerst die Zeile des Mandanten der Aufgabe, nur ohne sie alle"
+                      + " fremden Zeilen der Person. Mit Angabe nur die Zeile dieser Firma;"
+                      + " Zeilen anderer Firmen bleiben. Ist die Person in dieser Firma nicht"
+                      + " beteiligt oder die Firma unbekannt, antwortet der Aufruf wie bei einer"
+                      + " nicht beteiligten Person. Ein syntaktisch ungueltiger Wert (keine UUID)"
+                      + " ergibt 400.",
+              required = false)
+          @RequestParam(name = "firmId", required = false)
+          final UUID firmId) {
+    assigneeService.removeParticipant(id, userId, firmId);
     return ResponseEntity.noContent().build();
   }
 }
