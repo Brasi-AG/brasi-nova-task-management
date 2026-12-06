@@ -3623,6 +3623,34 @@ class TaskCommandServiceTest {
   }
 
   @Test
+  @DisplayName(
+      "#153 fremd: hat dieselbe UUID in D einen eigenen State, behaelt (D, UUID) Bump und Signal;"
+          + " der Akteur wird zusaetzlich als (X, UUID) gebumpt")
+  void i153_foreign_actor_with_same_uuid_state_in_task_tenant_is_bumped_in_both_tenants() {
+    givenForeignWrite();
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(
+            List.of(mutedState(D_READER, FOREIGN_TASK_ID), mutedState(USER_REF, FOREIGN_TASK_ID)));
+
+    service.patch(FOREIGN_TASK_UUID, titlePatch("Neuer Titel"));
+
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(D_READER) && c.contains(USER_REF)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(D_READER) && c.contains(USER_REF)));
+    verify(inboxGenerationService)
+        .bumpSorted(eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+    verify(inboxSignalService)
+        .invalidate(eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(USER_REF)));
+  }
+
+  @Test
   @DisplayName("#153 fremd ohne WRITE-Zugang (z. B. ENDED): neutrale 404 ohne Schreibung")
   void i153_foreign_without_write_access_is_404() {
     when(taskRepository.findByUuid(FOREIGN_TASK_UUID.toString())).thenReturn(Optional.empty());

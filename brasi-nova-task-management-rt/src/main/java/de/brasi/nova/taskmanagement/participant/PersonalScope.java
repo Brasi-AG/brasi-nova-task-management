@@ -109,6 +109,28 @@ public class PersonalScope {
   }
 
   /**
+   * Nimmt den Akteur unter dem Schluessel seines eigenen Mandanten in die Leser-Map auf. Leser sind
+   * Personen je (Mandant, UUID): ein fremder Akteur aus Firma X steht als (X, UUID) in der Map,
+   * nicht als (D, UUID) im Mandanten D der Aufgabe. Hat dieselbe UUID in D einen eigenen State, ist
+   * das ein anderer Leser; er bleibt in der Map und behaelt Bump und Signal. Die Methode entfernt
+   * nie einen Leser, sie ergaenzt nur den Akteur an seinem eigenen Schluessel (Intake #153, Thema 5
+   * Teil 2).
+   *
+   * @param readers Leser je Mandant (veraenderlich), wird um den Akteur ergaenzt
+   * @param taskTenantId Mandant D der Aufgabe
+   * @param foreignActorFirm Firma X eines fremden Akteurs, {@code null} beim eigenen Akteur
+   * @param actorRef UUID des Akteurs
+   */
+  public static void addActorReader(
+      final Map<Long, java.util.Set<UUID>> readers,
+      final long taskTenantId,
+      final Long foreignActorFirm,
+      final UUID actorRef) {
+    final long actorTenantId = foreignActorFirm != null ? foreignActorFirm : taskTenantId;
+    readers.computeIfAbsent(actorTenantId, t -> new java.util.HashSet<>()).add(actorRef);
+  }
+
+  /**
    * Bumpt die Inbox-Generation aller Leser ueber alle Mandanten und reiht je Mandant das
    * Inbox-Signal fuer nach dem Commit ein. Ersetzt das Paar {@link
    * InboxGenerationService#bumpSorted} + {@link InboxSignalService#invalidate} der Schreibpfade,

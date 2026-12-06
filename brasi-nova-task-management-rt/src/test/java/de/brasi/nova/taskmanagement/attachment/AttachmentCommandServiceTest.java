@@ -538,8 +538,38 @@ class AttachmentCommandServiceTest {
     return actual.size() == expected.length && actual.containsAll(List.of(expected));
   }
 
-  /** Die Aufgabe liegt in D; der Akteur aus X erreicht sie per WRITE (laufende Beziehung). */
+  @Test
+  void i153_foreign_actor_with_same_uuid_state_in_task_tenant_is_bumped_in_both_tenants() {
+    givenForeignWrite();
+    // Dieselbe UUID hat in D auch einen eigenen State: ein anderer Leser als der Akteur in X.
+    when(userStateRepo.findActiveUserRefsByTaskId(TASK_ID))
+        .thenReturn(List.of(state(READER_1), state(ACTOR)));
+
+    service.storeTaskAttachments(TASK_UUID, List.of(prepared("a.pdf")));
+
+    // D/ACTOR bleibt in Bump und Signal, X/ACTOR kommt dazu.
+    verify(generation)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, READER_1, ARCHIVE_READER, ACTOR)));
+    verify(signal)
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> isExactly(c, READER_1, ARCHIVE_READER, ACTOR)));
+    verify(generation)
+        .bumpSorted(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR)));
+    verify(signal)
+        .invalidate(eq(TENANT), org.mockito.ArgumentMatchers.argThat(c -> isExactly(c, ACTOR)));
+  }
+
+  /**
+   * Die Aufgabe liegt in D; der Akteur aus X erreicht sie per WRITE (laufende Beziehung). In D hat
+   * die UUID des Akteurs standardmaessig keinen eigenen State (reiner Fremdakteur).
+   */
   private void givenForeignWrite() {
+    when(userStateRepo.findActiveUserRefsByTaskId(TASK_ID)).thenReturn(List.of(state(READER_1)));
     task.setTenantId(FOREIGN_TASK_TENANT);
     when(taskRepo.findByUuid(TASK_UUID.toString())).thenReturn(Optional.empty());
     when(guard.resolveForeign(TASK_UUID, TENANT, ACTOR, TaskMembershipGuard.Mode.WRITE))

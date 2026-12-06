@@ -6002,6 +6002,38 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
+      "Teil 2: Austritt fremd - hat dieselbe UUID in D einen eigenen State, behaelt (D, UUID) Bump"
+          + " und Signal; der Akteur wird zusaetzlich als (X, UUID) gebumpt")
+  void foreign_exit_actor_uuid_with_own_state_in_task_tenant_keeps_bump_there() {
+    final Long taskId = 1537L;
+    final UUID taskUuid = UUID.randomUUID();
+    givenForeignExit(taskId, taskUuid);
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(taskId))
+        .thenReturn(
+            List.of(userStateFor(taskId, PROVIDER_READER), userStateFor(taskId, ACTOR_REF)));
+    when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    when(participantQueryRepository.save(any(TaskParticipant.class)))
+        .thenAnswer(inv -> inv.getArgument(0));
+    final List<String> calls = recordPersonalCalls();
+
+    service.exit(taskUuid, new ExitInput(ExitKind.UNSUBSCRIBED));
+
+    assertThat(calls)
+        .contains(
+            at("bump", PROVIDER_READER, PROVIDER_ID),
+            at("bump", ACTOR_REF, PROVIDER_ID),
+            at("bump", ACTOR_REF, TENANT_ID));
+    assertThat(calls)
+        .anyMatch(
+            c ->
+                c.startsWith("signal:" + PROVIDER_ID + ":") && c.contains(ACTOR_REF.toString()));
+    assertThat(calls)
+        .anyMatch(
+            c -> c.startsWith("signal:" + TENANT_ID + ":") && c.contains(ACTOR_REF.toString()));
+  }
+
+  @Test
+  @DisplayName(
       "Teil 2: Uebergabe fremd -> Ziel-Benachrichtigung in D, danach Selbstbestaetigung HANDOVER in"
           + " der Firma X des Akteurs; State des Akteurs in X abgemeldet, Bump je Mandant")
   void foreign_handover_confirms_actor_in_own_firm() {

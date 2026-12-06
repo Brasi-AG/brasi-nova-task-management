@@ -2250,12 +2250,11 @@ public class AssigneeService {
     // einziger Bump je Benutzer (HashSet dedupliziert Ziele/Akteur, die sonst mehrfach gebumpt
     // wuerden).
     final Map<Long, Set<UUID>> affected = readerRefs;
-    // Fremder Akteur (Intake #153, Thema 5 Teil 2): nie im Mandanten D, sondern in seiner Firma X.
-    if (foreign) {
-      affected.getOrDefault(tenantId, new HashSet<>()).remove(actorRef);
-    }
+    // Fremder Akteur (Intake #153, Thema 5 Teil 2): als (Firma X, UUID) gefuehrt, nicht als (D,
+    // UUID); ein Leser in D mit gleicher UUID behaelt Bump und Signal.
     if (actorExits) {
-      addReader(affected, foreign ? foreignFirmTenantId : tenantId, actorRef);
+      PersonalScope.addActorReader(
+          affected, tenantId, foreign ? foreignFirmTenantId : null, actorRef);
     }
     notifyTargets.forEach(ref -> addReader(affected, tenantId, ref));
 

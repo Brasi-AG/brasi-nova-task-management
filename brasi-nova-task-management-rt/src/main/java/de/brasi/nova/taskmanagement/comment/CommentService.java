@@ -570,9 +570,9 @@ public class CommentService {
                     actorRef));
 
     // Fremder Akteur (Teil 2): Bump und Signal in seiner Firma X statt im Mandanten der Aufgabe.
+    // Schluessel (Firma X, UUID); ein Leser in D mit gleicher UUID behaelt Bump und Signal.
     if (foreignActorFirm != null) {
-      readerRefs.remove(actorRef);
-      readers.computeIfAbsent(foreignActorFirm, f -> new HashSet<>()).add(actorRef);
+      PersonalScope.addActorReader(readers, tenantId, foreignActorFirm, actorRef);
     }
     // TASK-save vor dem Bump; genau ein Aufruf je Transaktion ueber alle Mandanten, Signal fuer
     // dieselbe Menge (PersonalScope#bumpAndSignal).

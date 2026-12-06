@@ -2055,6 +2055,37 @@ class CommentServiceTest {
 
   @Test
   @DisplayName(
+      "#153 fremd: hat dieselbe UUID in D einen eigenen State, behaelt (D, UUID) Bump und Signal;"
+          + " der Akteur wird zusaetzlich als (X, UUID) gebumpt")
+  void i153_foreign_actor_with_same_uuid_state_in_task_tenant_is_bumped_in_both_tenants() {
+    givenForeignWrite();
+    stubSave();
+    when(userStateQueryRepository.findActiveUserRefsByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(userState(ACTOR_REF), userState(D_READER)));
+
+    service.createComment(
+        FOREIGN_TASK_UUID, new CommentCreateInput("Hallo.", null, List.of(), List.of()));
+
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(ACTOR_REF) && c.contains(D_READER)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(FOREIGN_TASK_TENANT_ID),
+            org.mockito.ArgumentMatchers.argThat(
+                c -> c.contains(ACTOR_REF) && c.contains(D_READER)));
+    verify(inboxGenerationService)
+        .bumpSorted(
+            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+    verify(inboxSignalService)
+        .invalidate(
+            eq(TENANT_ID), org.mockito.ArgumentMatchers.argThat(c -> c.contains(ACTOR_REF)));
+  }
+
+  @Test
+  @DisplayName(
       "#153 fremd ACTIVE: Kommentar unter D, Erwaehnung eines Nicht-Mitglieds verworfen,"
           + " Bump/Signal des Akteurs in seiner Firma X, nicht in D")
   void i153_foreign_active_comments_and_drops_non_member_mention() {
@@ -2066,7 +2097,7 @@ class CommentServiceTest {
         .thenAnswer(
             inv -> {
               tenantInside.set(TenantContextHolder.getTenant().map(TenantInfo::id).orElse(null));
-              return List.of(userState(ACTOR_REF), userState(D_READER));
+              return List.of(userState(D_READER));
             });
     when(userReadRepository.findActiveByUuids(any()))
         .thenReturn(List.of(userWith(ALICE_UUID), userWith(BOB_UUID)));

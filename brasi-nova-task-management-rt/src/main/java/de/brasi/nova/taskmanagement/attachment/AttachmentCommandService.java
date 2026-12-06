@@ -396,12 +396,8 @@ public class AttachmentCommandService {
       final Map<Long, Set<UUID>> readers,
       final UUID actorRef,
       final Long foreignActorFirm) {
-    if (foreignActorFirm != null) {
-      readers.getOrDefault(tenantId, new HashSet<>()).remove(actorRef);
-      readers.computeIfAbsent(foreignActorFirm, f -> new HashSet<>()).add(actorRef);
-    } else {
-      readers.computeIfAbsent(tenantId, t -> new HashSet<>()).add(actorRef);
-    }
+    // Akteur unter (eigener Mandant, UUID); ein Leser in D mit gleicher UUID bleibt in der Menge.
+    PersonalScope.addActorReader(readers, tenantId, foreignActorFirm, actorRef);
     personalScope.bumpAndSignal(readers);
   }
 
