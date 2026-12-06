@@ -81,6 +81,9 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
  *       (UNIQUE-Idempotenz).
  *   <li>{@code due_invalidiert_empfaenger_snapshot}: nach Commit wird {@code InboxSignalPort.send}
  *       fuer den Empfaenger aufgerufen (Snapshot-Invalidierung nach Commit).
+ *   <li>{@code same_user_foreign_in_two_firms_gets_due_in_each}: dieselbe UUID als fremde
+ *       Assignee in X und Y -> je eine Quittung (Empfaengermandant) und je ein DUE; der zweite
+ *       Lauf erzeugt nichts (Intake #153).
  * </ul>
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
@@ -133,6 +136,16 @@ class DueReminderWorkerIT {
   private static final UUID USER_INV_REF = UUID.randomUUID();
   private static final String USER_INV_LOGIN = "user-inv-due@brasi.de";
   private static final long USER_INV_DB_ID = 573L;
+
+  /** Fremde Firmen X und Y, beide von Mandant A betreut (Intake #153). */
+  private static final long TENANT_X_ID = 561L;
+
+  private static final UUID TENANT_X_UUID = UUID.randomUUID();
+  private static final long TENANT_Y_ID = 562L;
+  private static final UUID TENANT_Y_UUID = UUID.randomUUID();
+
+  /** Dieselbe Person (UUID) als fremde Assignee in X und in Y. */
+  private static final UUID USER_FOREIGN_REF = UUID.randomUUID();
 
   /** Deterministischer ID-Block fuer Tasks/Participants/UserStates. */
   private static final long ID_BASE = 5710L;
@@ -221,6 +234,11 @@ class DueReminderWorkerIT {
     seedBenutzerIfAbsent(jt, USER_CYCLE_DB_ID, USER_CYCLE_REF, USER_CYCLE_LOGIN, TENANT_A_ID);
     seedBenutzerIfAbsent(jt, USER_RACE_DB_ID, USER_RACE_REF, USER_RACE_LOGIN, TENANT_A_ID);
     seedBenutzerIfAbsent(jt, USER_INV_DB_ID, USER_INV_REF, USER_INV_LOGIN, TENANT_A_ID);
+    // Intake #153: fremde Firmen X und Y mit laufender Dienstleister-Beziehung zu A
+    seedFirmaIfAbsent(jt, TENANT_X_ID, TENANT_X_UUID);
+    seedFirmaIfAbsent(jt, TENANT_Y_ID, TENANT_Y_UUID);
+    seedProviderIfAbsent(jt, 5791L, TENANT_X_ID, TENANT_X_UUID, TENANT_A_UUID);
+    seedProviderIfAbsent(jt, 5792L, TENANT_Y_ID, TENANT_Y_UUID, TENANT_A_UUID);
   }
 
   // ---- IT 1: voller Worker-Zyklus (GlobalQuery + runAsSystem + runWithTenant + emit) ----------
@@ -327,7 +345,110 @@ class DueReminderWorkerIT {
         .anyMatch(r -> r.tenantId() == TENANT_A_ID && r.userRefs().contains(USER_INV_REF));
   }
 
+  // ---- IT 4: dieselbe Person fremd in X und Y -> je eine Quittung und DUE (Intake #153) -------
+
+  @Test
+  @DisplayName(
+      "same_user_foreign_in_two_firms_gets_due_in_each:"
+          + " gleiche UUID als fremder Assignee in X und Y -> zwei Quittungen (Empfaengermandant X"
+          + " und Y) und je ein DUE in X und Y; zweiter Lauf erzeugt nichts")
+  void same_user_foreign_in_two_firms_gets_due_in_each() {
+    final long taskRowId = ID_BASE + 30;
+    seedDueOpenTask(taskRowId, UUID.randomUUID(), "Fremd-faellig");
+    seedForeignAssignee(ID_BASE + 31, taskRowId, USER_FOREIGN_REF, TENANT_X_ID);
+    seedForeignAssignee(ID_BASE + 32, taskRowId, USER_FOREIGN_REF, TENANT_Y_ID);
+    final LocalDate today = LocalDate.now();
+
+    worker.runDueReminderCycle();
+
+    assertThat(receiptCountFor(taskRowId, USER_FOREIGN_REF, today, TENANT_X_ID)).isEqualTo(1);
+    assertThat(receiptCountFor(taskRowId, USER_FOREIGN_REF, today, TENANT_Y_ID)).isEqualTo(1);
+    assertThat(receiptCount(taskRowId, USER_FOREIGN_REF, today))
+        .as("genau zwei Quittungen, keine im Empfaengermandanten D")
+        .isEqualTo(2);
+    assertThat(dueNotificationCountIn(taskRowId, USER_FOREIGN_REF, TENANT_X_ID)).isEqualTo(1);
+    assertThat(dueNotificationCountIn(taskRowId, USER_FOREIGN_REF, TENANT_Y_ID)).isEqualTo(1);
+
+    // Zweiter Lauf am selben Tag: Unique-Konflikt je Empfaengermandant, nichts Neues
+    worker.runDueReminderCycle();
+
+    assertThat(receiptCount(taskRowId, USER_FOREIGN_REF, today)).isEqualTo(2);
+    assertThat(dueNotificationCount(taskRowId, USER_FOREIGN_REF))
+        .as("weiterhin genau ein DUE je Firma")
+        .isEqualTo(2);
+  }
+
   // ---- DB-Hilfen -----------------------------------------------------------------------------
+
+  private Integer receiptCountFor(
+      final long taskId,
+      final UUID recipientRef,
+      final LocalDate date,
+      final long recipientTenantId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM [dbo].[TASK_REMINDER_RECEIPT] "
+            + "WHERE TASK_ID = ? AND RECIPIENT_REF = ? AND OCCURRENCE_DATE = ? AND TENANT_ID = ?"
+            + " AND RECIPIENT_TENANT_ID = ?",
+        Integer.class,
+        taskId,
+        recipientRef,
+        java.sql.Date.valueOf(date),
+        TENANT_A_ID,
+        recipientTenantId);
+  }
+
+  private Integer dueNotificationCountIn(
+      final long taskId, final UUID recipientRef, final long tenantId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM [dbo].[TASK_NOTIFICATION] n "
+            + "JOIN [dbo].[DIC_NOTIFICATION_TYPE] t ON n.TYPE_ID = t.ID "
+            + "WHERE n.TASK_ID = ? AND n.RECIPIENT_REF = ? AND t.CODE = 'DUE' AND n.TENANT_ID = ?",
+        Integer.class,
+        taskId,
+        recipientRef,
+        tenantId);
+  }
+
+  /** Fremder Assignee: Zeile im Mandanten D der Aufgabe, Firma des Teilnehmers X oder Y. */
+  private void seedForeignAssignee(
+      final long id, final long taskId, final UUID participantRef, final long participantTenantId) {
+    jdbcTemplate.update(
+        "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_PARTICIPANT] WHERE ID = ?) "
+            + "INSERT INTO [dbo].[TASK_PARTICIPANT] "
+            + "(ID, ENTITY_STATUS, ANGELEGT_VON, ANGELEGT_AM, EXTERNALID, VERSION, TENANT_ID,"
+            + " TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND, PARTICIPANT_TENANT_ID,"
+            + " CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND) "
+            + "VALUES (?, 'ACTIVE', 'due-it', getdate(), ?, 1, ?, ?, ?, 'PERSON', ?, 0, 1, 1, NULL)",
+        id,
+        id,
+        UUID.randomUUID(),
+        TENANT_A_ID,
+        taskId,
+        participantRef,
+        participantTenantId);
+  }
+
+  /**
+   * Laufender Dienstleister-Zeitraum (D betreut die Firma, seit vorgestern, ohne Ende) in der
+   * Projektion {@code TASK_FIRMA_DIENSTLEISTER}; Aufbau wie {@code ForeignParticipantInboxIT}.
+   */
+  private static void seedProviderIfAbsent(
+      final JdbcTemplate jt,
+      final long id,
+      final long firmTenantId,
+      final UUID firmRef,
+      final UUID providerRef) {
+    jt.update(
+        "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_FIRMA_DIENSTLEISTER] WHERE ID = ?) "
+            + "INSERT INTO [dbo].[TASK_FIRMA_DIENSTLEISTER] "
+            + "(ID, TENANT_ID, FIRMA_REF, DIENSTLEISTER_REF, BEGINN, ENDE) "
+            + "VALUES (?, ?, ?, ?, DATEADD(day, -2, GETDATE()), NULL)",
+        id,
+        id,
+        firmTenantId,
+        firmRef,
+        providerRef);
+  }
 
   private Integer receiptCount(final long taskId, final UUID recipientRef, final LocalDate date) {
     return jdbcTemplate.queryForObject(
@@ -517,6 +638,8 @@ class DueReminderWorkerIT {
     NoOpNotificationPushConfig.class,
     DueReminderEmitter.class,
     DueReminderWorker.class,
+    // Intake #153: Dienstleister-Regel der Fremd-Policy (Paket firmrelation, nicht gescannt).
+    de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService.class,
     // Intake #190: CommentService haengt am DivisionMentionResolver (Paket division).
     de.brasi.nova.taskmanagement.division.DivisionMentionItWiring.class,
   })

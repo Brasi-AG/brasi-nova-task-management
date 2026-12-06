@@ -953,7 +953,90 @@ class FlywayMigrationIT {
         });
   }
 
+  // ---- 13. V20: Empfaengermandant RECIPIENT_TENANT_ID an TASK_REMINDER_RECEIPT (Intake #153) ---
+
+  @Test
+  @DisplayName(
+      "i153_v20_column_and_unique: V20 in der History, RECIPIENT_TENANT_ID bigint NOT NULL ohne"
+          + " FK, UQ_TASK_REMINDER_IDEMPOTENZ mit fuenf Spalten")
+  void i153_v20_column_and_unique() {
+    assertThat(historyVersions(jdbcTemplate)).as("V20 in flyway_schema_history").contains("20");
+    assertThat(column("TASK_REMINDER_RECEIPT", "RECIPIENT_TENANT_ID"))
+        .isEqualTo(col("bigint", null, false));
+    assertThat(uniqueColumns("TASK_REMINDER_RECEIPT", "UQ_TASK_REMINDER_IDEMPOTENZ"))
+        .containsExactly(
+            "TENANT_ID", "TASK_ID", "RECIPIENT_TENANT_ID", "RECIPIENT_REF", "OCCURRENCE_DATE");
+    assertThat(foreignKeys("TASK_REMINDER_RECEIPT"))
+        .as("kein FK auf RECIPIENT_TENANT_ID, nur der Mandanten-FK aus V1")
+        .containsExactly(fk("TENANT_ID", "PROD_FIRMA", "ID"));
+  }
+
+  @Test
+  @DisplayName(
+      "i153_v20_same_recipient_in_two_firms: gleiche UUID in zwei Empfaengermandanten ergibt zwei"
+          + " Quittungen, dieselbe Kombination ein zweites Mal scheitert am Unique")
+  void i153_v20_same_recipient_in_two_firms() {
+    final UUID ref = UUID.randomUUID();
+    insertReminderReceipt(jdbcTemplate, 9851L, 500L, 9850L, 561L, ref);
+    insertReminderReceipt(jdbcTemplate, 9852L, 500L, 9850L, 562L, ref);
+    assertThatThrownBy(() -> insertReminderReceipt(jdbcTemplate, 9853L, 500L, 9850L, 562L, ref))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("UQ_TASK_REMINDER_IDEMPOTENZ");
+  }
+
+  @Test
+  @DisplayName(
+      "i153_v20_backfill_uses_task_tenant: Altbestand vor V20 erhaelt RECIPIENT_TENANT_ID ="
+          + " TENANT_ID der Aufgabe")
+  void i153_v20_backfill_uses_task_tenant() {
+    withFreshDbMigratedTo(
+        "19",
+        jt -> {
+          jt.update(
+              "INSERT INTO [dbo].[PROD_FIRMA] "
+                  + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, NAME, GUELTIG_VON) "
+                  + "VALUES (?, 'ACTIVE', NEWID(), 1, ?, 'IT-FIRMA-153', '2025-01-01')",
+              LEGACY_TENANT,
+              LEGACY_TENANT);
+          jt.update(
+              "INSERT INTO [dbo].[TASK_REMINDER_RECEIPT]"
+                  + " (ID, TENANT_ID, TASK_ID, RECIPIENT_REF, OCCURRENCE_DATE)"
+                  + " VALUES (9861, ?, 9860, ?, CAST(GETDATE() AS DATE))",
+              LEGACY_TENANT,
+              UUID.randomUUID().toString());
+
+          migrateTo(jt, "20");
+
+          assertThat(historyVersions(jt)).as("V20 in flyway_schema_history").contains("20");
+          assertThat(
+                  jt.queryForObject(
+                      "SELECT RECIPIENT_TENANT_ID FROM [dbo].[TASK_REMINDER_RECEIPT]"
+                          + " WHERE ID = 9861",
+                      Long.class))
+              .isEqualTo(LEGACY_TENANT);
+        });
+  }
+
   // ---- Hilfsmethoden ---
+
+  /** Legt eine DUE-Quittung (nach V20) an; Basisspalten kommen aus den Defaults. */
+  private static void insertReminderReceipt(
+      final JdbcTemplate jt,
+      final long id,
+      final long tenantId,
+      final long taskId,
+      final long recipientTenantId,
+      final UUID recipientRef) {
+    jt.update(
+        "INSERT INTO [dbo].[TASK_REMINDER_RECEIPT]"
+            + " (ID, TENANT_ID, TASK_ID, RECIPIENT_TENANT_ID, RECIPIENT_REF, OCCURRENCE_DATE)"
+            + " VALUES (?, ?, ?, ?, ?, CAST(GETDATE() AS DATE))",
+        id,
+        tenantId,
+        taskId,
+        recipientTenantId,
+        recipientRef.toString());
+  }
 
   /** Spaltendefinition aus INFORMATION_SCHEMA.COLUMNS (Typ, Zeichenlaenge, Nullbarkeit). */
   private record ColumnSpec(String dataType, Integer maxLength, boolean nullable) {}
