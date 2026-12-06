@@ -96,8 +96,7 @@ class GroupAdmissionRuleTest {
     final CorporateGroupGraph graph = CorporateGroupGraph.of(edges);
     // Nur der Stichtag der Testuhr ist gestubbt: ein anderer Tag liefert false.
     when(readService.shareTopParent(any(UUID.class), any(UUID.class), eq(DAY)))
-        .thenAnswer(
-            inv -> graph.shareTopParent(inv.getArgument(0), inv.getArgument(1), DAY));
+        .thenAnswer(inv -> graph.shareTopParent(inv.getArgument(0), inv.getArgument(1), DAY));
 
     rule = new GroupAdmissionRule(readServiceProvider, firms, CLOCK);
   }

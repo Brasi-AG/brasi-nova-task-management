@@ -381,8 +381,7 @@ class ParticipantRemoveByFirmIT {
         String.format(
             "{\"userId\":\"%s\",\"username\":\"%s\",\"firstName\":\"IT\",\"lastName\":\"Test\","
                 + "\"is2faEnabled\":false,\"is2faVerified\":true}",
-            ACTOR_REF,
-            ACTOR_LOGIN);
+            ACTOR_REF, ACTOR_LOGIN);
     final Instant now = Instant.now();
     return Jwts.builder()
         .header()

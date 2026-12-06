@@ -49,8 +49,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * Integration-Test fuer Konzern-Teilnehmer (Intake #153, Thema {@code tm-group-participants})
- * gegen echtes MSSQL (Wegwerf-DB) ueber die REST-API.
+ * Integration-Test fuer Konzern-Teilnehmer (Intake #153, Thema {@code tm-group-participants}) gegen
+ * echtes MSSQL (Wegwerf-DB) ueber die REST-API.
  *
  * <p>Konzern: Mutter M mit den Toechtern D (Eigentuemer der Aufgaben), X, Y und W; P ohne Kante.
  * Zwei Konzernmuetter: A und B mit gemeinsamer Tochter C, A1 Tochter von A, B1 Tochter von B. Die
@@ -60,8 +60,8 @@ import org.springframework.web.context.WebApplicationContext;
  *   <li>D nimmt Nutzer der Schwester X als Teilnehmer und als Zustaendige auf (gleiche Regel)
  *   <li>Firma P ohne Konzernkante: 400 ohne Mutation
  *   <li>C ist fuer A1 und fuer B1 aufnehmbar, B1 fuer A1 nicht
- *   <li>X liest und kommentiert im eigenen Kontext, nimmt aber nicht auf (403); Y ohne
- *       Beteiligung sieht nichts (404)
+ *   <li>X liest und kommentiert im eigenen Kontext, nimmt aber nicht auf (403); Y ohne Beteiligung
+ *       sieht nichts (404)
  *   <li>ASSIGN, PARTICIPANT und MENTION landen im Mandanten X; eigene Handlung ohne Nachricht
  *   <li>Austritt von W: Detail lesbar ohne Schreib-Links, PATCH 404, nur Archiv, keine Nachricht
  *   <li>Tag von X an einer Aufgabe von D ist nur fuer X entfernbar
