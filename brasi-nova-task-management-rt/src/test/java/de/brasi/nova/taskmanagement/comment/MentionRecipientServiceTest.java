@@ -101,7 +101,7 @@ class MentionRecipientServiceTest {
             TASK_ID,
             TENANT_ID,
             ACTOR_REF,
-            EXCLUDED_REF,
+            Set.of(new Recipient(TENANT_ID, EXCLUDED_REF)),
             List.of(ACTOR_REF, EXCLUDED_REF, MEMBER_REF),
             List.of(DIVISION_REF));
 
@@ -131,7 +131,7 @@ class MentionRecipientServiceTest {
 
     final MentionRecipients result =
         service.collect(
-            TASK_ID, TENANT_ID, ACTOR_REF, null, List.of(MEMBER_REF), List.of(DIVISION_REF));
+            TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(MEMBER_REF), List.of(DIVISION_REF));
 
     assertThat(result.notifyTargets()).containsExactly(MEMBER_REF);
     assertThat(result.admitted()).isEmpty();
@@ -152,7 +152,7 @@ class MentionRecipientServiceTest {
             TASK_ID,
             TENANT_ID,
             ACTOR_REF,
-            null,
+            Set.of(),
             List.of(MEMBER_REF, MEMBER_REF),
             List.of(DIVISION_REF));
 
@@ -181,7 +181,7 @@ class MentionRecipientServiceTest {
                     TASK_ID,
                     TENANT_ID,
                     ACTOR_REF,
-                    null,
+                    Set.of(),
                     List.of(NON_MEMBER_REF),
                     List.of(DIVISION_REF)))
         .isInstanceOf(EntityValidationException.class)
@@ -197,7 +197,7 @@ class MentionRecipientServiceTest {
           + " Aufnahme, leeres Ergebnis")
   void i190_empty_input_reads_no_users() {
     final MentionRecipients result =
-        service.collect(TASK_ID, TENANT_ID, ACTOR_REF, null, List.of(), List.of());
+        service.collect(TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(), List.of());
 
     assertThat(result.notifyTargets()).isEmpty();
     assertThat(result.admitted()).isEmpty();
@@ -220,7 +220,8 @@ class MentionRecipientServiceTest {
         .thenReturn(List.of());
 
     final MentionRecipients result =
-        service.collect(TASK_ID, TENANT_ID, ACTOR_REF, null, List.of(NON_MEMBER_REF), List.of());
+        service.collect(
+            TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(NON_MEMBER_REF), List.of());
 
     assertThat(result.notifyTargets()).containsExactly(NON_MEMBER_REF);
     assertThat(result.admitted()).containsExactly(NON_MEMBER_REF);
@@ -238,7 +239,7 @@ class MentionRecipientServiceTest {
     when(assigneeService.addAsParticipants(eq(TASK_ID), eq(TENANT_ID), any()))
         .thenReturn(List.of(NON_MEMBER_REF));
 
-    service.collect(TASK_ID, TENANT_ID, ACTOR_REF, null, List.of(), List.of(DIVISION_REF));
+    service.collect(TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(), List.of(DIVISION_REF));
 
     final InOrder order =
         inOrder(divisionMentionResolver, userReadRepository, membershipGuard, assigneeService);
@@ -290,7 +291,7 @@ class MentionRecipientServiceTest {
                 42L,
                 7L,
                 java.util.UUID.randomUUID(),
-                null,
+                java.util.Set.of(),
                 java.util.List.of(foreignRef),
                 java.util.List.of());
 
@@ -325,9 +326,90 @@ class MentionRecipientServiceTest {
                 42L,
                 7L,
                 java.util.UUID.randomUUID(),
-                null,
+                java.util.Set.of(),
                 java.util.List.of(endedRef, exitedRef),
                 java.util.List.of());
+
+    assertThat(result.foreignTargets()).isEmpty();
+    assertThat(result.notifyTargets()).isEmpty();
+  }
+
+  // ---- Intake #153 B2: Ausschlussmenge je (Mandant, UUID), Selbstfilter nur ueber die UUID ----
+
+  /** Laufende fremde Schreibbeteiligung in Firma {@code firm}. */
+  private static de.brasi.nova.taskmanagement.participant.ForeignParticipation writableIn(
+      final long firm) {
+    return new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
+        de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
+        firm,
+        de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
+        false);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B2: ausgeschlossen ist nur derselbe Empfaenger (Mandant UND UUID); dieselbe UUID in"
+          + " einem anderen Mandanten bleibt eigenes MENTION-Ziel")
+  void i153_excluded_recipient_in_other_tenant_does_not_exclude_own_mention() {
+    when(userReadRepository.findActiveByUuids(any())).thenReturn(List.of(userWith(EXCLUDED_REF)));
+    when(membershipGuard.isWriteMember(TASK_ID, EXCLUDED_REF, TENANT_ID)).thenReturn(true);
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(
+                TASK_ID,
+                TENANT_ID,
+                ACTOR_REF,
+                Set.of(new Recipient(9L, EXCLUDED_REF)),
+                List.of(EXCLUDED_REF),
+                List.of());
+
+    assertThat(result.notifyTargets()).containsExactly(EXCLUDED_REF);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B2: fremdes MENTION-Ziel (X, u) faellt nur bei Ausschluss (X, u) weg, nicht bei"
+          + " (Y, u)")
+  void i153_foreign_mention_excluded_only_for_same_firm() {
+    final UUID foreignRef = UUID.randomUUID();
+    when(foreignParticipationService.check(TASK_ID, TENANT_ID, foreignRef))
+        .thenReturn(writableIn(9L));
+
+    final MentionRecipients sameFirm =
+        serviceWithForeign()
+            .collect(
+                TASK_ID,
+                TENANT_ID,
+                ACTOR_REF,
+                Set.of(new Recipient(9L, foreignRef)),
+                List.of(foreignRef),
+                List.of());
+    final MentionRecipients otherFirm =
+        serviceWithForeign()
+            .collect(
+                TASK_ID,
+                TENANT_ID,
+                ACTOR_REF,
+                Set.of(new Recipient(8L, foreignRef)),
+                List.of(foreignRef),
+                List.of());
+
+    assertThat(sameFirm.foreignTargets()).isEmpty();
+    assertThat(otherFirm.foreignTargets()).isEqualTo(java.util.Map.of(foreignRef, 9L));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B2 Entscheid Punkt 24: der Akteur bekommt keine MENTION, auch nicht als fremdes"
+          + " Mitglied einer anderen Firma (Vergleich nur ueber die UUID)")
+  void i153_actor_never_mentioned_even_as_foreign_member_of_other_firm() {
+    when(foreignParticipationService.check(TASK_ID, TENANT_ID, ACTOR_REF))
+        .thenReturn(writableIn(9L));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(ACTOR_REF), List.of());
 
     assertThat(result.foreignTargets()).isEmpty();
     assertThat(result.notifyTargets()).isEmpty();

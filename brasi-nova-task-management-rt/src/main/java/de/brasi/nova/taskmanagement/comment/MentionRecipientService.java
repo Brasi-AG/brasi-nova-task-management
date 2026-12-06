@@ -4,6 +4,7 @@ import de.brasi.nova.taskmanagement.division.DivisionMentionResolver;
 import de.brasi.nova.taskmanagement.participant.AssigneeService;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
@@ -91,8 +92,8 @@ public class MentionRecipientService {
    * @param taskId interne Aufgaben-ID
    * @param tenantId interner Mandanten-Schluessel
    * @param actorRef handelnde Person (wird nie Ziel)
-   * @param excludedRecipient Person, die keine MENTION bekommt (REPLY-Empfaenger), oder {@code
-   *     null}
+   * @param excluded Empfaenger, die keine MENTION bekommen (REPLY-Empfaenger), je (Mandant, UUID):
+   *     ausgeschlossen ist nur derselbe Mandant UND dieselbe UUID; leer, nie {@code null}
    * @param personRefs erwaehnte Personen (Duplikate erlaubt, nie {@code null})
    * @param divisionRefs erwaehnte Abteilungen (Duplikate erlaubt, nie {@code null})
    * @return Ziele der MENTION und die per Erwaehnung Aufgenommenen
@@ -104,10 +105,10 @@ public class MentionRecipientService {
       final Long taskId,
       final long tenantId,
       final UUID actorRef,
-      final UUID excludedRecipient,
+      final Set<Recipient> excluded,
       final List<UUID> personRefs,
       final List<UUID> divisionRefs) {
-    return admit(resolve(taskId, tenantId, actorRef, excludedRecipient, personRefs, divisionRefs));
+    return admit(resolve(taskId, tenantId, actorRef, excluded, personRefs, divisionRefs));
   }
 
   /**
@@ -123,8 +124,8 @@ public class MentionRecipientService {
    * @param taskId interne Aufgaben-ID
    * @param tenantId interner Mandanten-Schluessel
    * @param actorRef handelnde Person (wird nie Ziel)
-   * @param excludedRecipient Person, die keine MENTION bekommt (REPLY-Empfaenger), oder {@code
-   *     null}
+   * @param excluded Empfaenger, die keine MENTION bekommen (REPLY-Empfaenger), je (Mandant, UUID):
+   *     ausgeschlossen ist nur derselbe Mandant UND dieselbe UUID; leer, nie {@code null}
    * @param personRefs erwaehnte Personen (Duplikate erlaubt, nie {@code null})
    * @param divisionRefs erwaehnte Abteilungen (Duplikate erlaubt, nie {@code null})
    * @return die aufgeteilten Erwaehnten, nur fuer {@link #admit} bestimmt
@@ -136,7 +137,7 @@ public class MentionRecipientService {
       final Long taskId,
       final long tenantId,
       final UUID actorRef,
-      final UUID excludedRecipient,
+      final Set<Recipient> excluded,
       final List<UUID> personRefs,
       final List<UUID> divisionRefs) {
     // Abteilungen VOR der Deduplizierung mit den Personen vereinigen (Intake #190); ab hier laufen
@@ -156,7 +157,9 @@ public class MentionRecipientService {
     final Set<UUID> members = new LinkedHashSet<>();
     final Set<UUID> nonMembers = new LinkedHashSet<>();
     for (final UUID mentionRef : mentionRefs) {
-      if (mentionRef.equals(actorRef) || mentionRef.equals(excludedRecipient)) {
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24). Die Ausschlussmenge dagegen zaehlt je (Mandant, UUID).
+      if (mentionRef.equals(actorRef) || excluded.contains(new Recipient(tenantId, mentionRef))) {
         continue;
       }
       // MENTION geht nur an WRITE-Mitglieder; Ausgetretene und Nicht-Teilnehmer sind Kandidaten
@@ -173,12 +176,17 @@ public class MentionRecipientService {
     // Aufgenommen werden Fremde per Erwaehnung nie.
     final Map<UUID, Long> foreignMembers = new LinkedHashMap<>();
     for (final UUID ref : dedupedMentions) {
-      if (ref.equals(actorRef) || ref.equals(excludedRecipient) || mentionRefs.contains(ref)) {
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24).
+      if (ref.equals(actorRef) || mentionRefs.contains(ref)) {
         continue;
       }
       final ForeignParticipation participation =
           foreignParticipationService.check(taskId, tenantId, ref);
-      if (participation != null && participation.mayWrite()) {
+      // Ausschluss je (Firma X, UUID): erst nach der Firmenermittlung pruefbar.
+      if (participation != null
+          && participation.mayWrite()
+          && !excluded.contains(new Recipient(participation.firmTenantId(), ref))) {
         foreignMembers.put(ref, participation.firmTenantId());
       }
     }

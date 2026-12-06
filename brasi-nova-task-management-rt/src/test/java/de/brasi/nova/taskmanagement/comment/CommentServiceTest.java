@@ -2235,6 +2235,28 @@ class CommentServiceTest {
 
   @Test
   @DisplayName(
+      "#153 B2 Entscheid Punkt 24: fremder Akteur (X, u) schreibt Top-Level -> weder (D, u)"
+          + " noch (Y, u) bekommen COMMENT (eigene Handlung, Vergleich nur ueber die UUID)")
+  void i153_foreign_actor_comment_notifies_same_uuid_in_no_tenant() {
+    givenForeignWrite();
+    stubSave();
+    when(participantQueryRepository.findActiveAssigneesByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(assigneeWith(ACTOR_REF)));
+    when(foreignRecipientReader.assigneeRecipients(FOREIGN_TASK_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(
+            foreignRecipients(
+                java.util.Map.of(TENANT_ID, List.of(ACTOR_REF), FIRM_Y, List.of(ACTOR_REF)),
+                java.util.Map.of()));
+
+    service.createComment(
+        FOREIGN_TASK_UUID, new CommentCreateInput("Hallo.", null, List.of(), List.of()));
+
+    verify(commentRepository).save(any());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
       "#153 COMMENT: dieselbe Person ist fremder Assignee in zwei Firmen -> je Firma eine"
           + " Benachrichtigung, Bump und Signal in beiden")
   void i153_comment_same_person_foreign_assignee_in_two_firms_is_notified_in_both() {

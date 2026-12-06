@@ -1307,6 +1307,8 @@ public class TaskCommandService {
       foreignStatusRecipients.forEach(
           (firm, refs) ->
               refs.stream()
+                  // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen
+                  // hinweg (Entscheid #153 Punkt 24).
                   .filter(ref -> !ref.equals(actorRef))
                   .forEach(
                       ref ->
@@ -1367,7 +1369,7 @@ public class TaskCommandService {
       return null;
     }
     return mentionRecipientService.resolve(
-        taskId, tenantId, actorRef, null, input.mentions(), input.divisionMentions());
+        taskId, tenantId, actorRef, Set.of(), input.mentions(), input.divisionMentions());
   }
 
   /**
@@ -1454,6 +1456,8 @@ public class TaskCommandService {
         participantQueryRepository.findActiveByTaskIds(List.of(taskId)).stream()
             .filter(participant -> participant.getExitKind() == null)
             .map(TaskParticipant::getParticipantRef)
+            // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg
+            // (Entscheid #153 Punkt 24).
             .filter(ref -> !ref.equals(actorRef))
             .filter(ref -> !leftRefs.contains(ref))
             .distinct()

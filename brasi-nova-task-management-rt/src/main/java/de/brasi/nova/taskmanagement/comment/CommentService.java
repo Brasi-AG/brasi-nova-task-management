@@ -22,6 +22,7 @@ import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.PersonalScope;
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import de.brasi.nova.taskmanagement.repository.BaseTaskCommentRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
@@ -346,12 +347,19 @@ public class CommentService {
     // uebrigen Lesern (readerRefs). Die Aufgenommenen bekommen NUR die MENTION unten, keine
     // PARTICIPANT-Benachrichtigung; ein Mute bleibt (MENTION ist ohnehin davon ausgenommen).
     final UUID finalReplyRecipient = replyRecipient;
+    // REPLY-Vorrang je (Mandant, UUID): der REPLY-Empfaenger in D oder in seiner Firma X.
+    final Set<Recipient> replyExcluded =
+        replyRecipient == null
+            ? Set.of()
+            : Set.of(
+                new Recipient(
+                    foreignReplyFirm != null ? foreignReplyFirm : tenantId, replyRecipient));
     final MentionRecipientService.Candidates mentionCandidates =
         mentionRecipientService.resolve(
             taskId,
             tenantId,
             actorRef,
-            finalReplyRecipient,
+            replyExcluded,
             input.mentions(),
             input.divisionMentions());
 
@@ -492,6 +500,8 @@ public class CommentService {
     // Assignee-Menge
     // wird nicht benachrichtigt.
     for (final UUID assigneeRef : assigneeRefs) {
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24).
       if (actorRef.equals(assigneeRef)) {
         continue;
       }
@@ -521,9 +531,9 @@ public class CommentService {
     // Benachrichtigung; die Zusammenfassung laeuft deshalb ueber (Mandant, UUID), nicht nur ueber
     // die UUID.
     final List<ForeignNotice> foreignNotices = new ArrayList<>();
-    final Set<ForeignTarget> foreignNotified = new HashSet<>();
+    final Set<Recipient> foreignNotified = new HashSet<>();
     if (replyRecipient != null && foreignReplyFirm != null) {
-      foreignNotified.add(new ForeignTarget(foreignReplyFirm, replyRecipient));
+      foreignNotified.add(new Recipient(foreignReplyFirm, replyRecipient));
       foreignNotices.add(
           new ForeignNotice(
               foreignReplyFirm,
@@ -533,7 +543,7 @@ public class CommentService {
     }
     foreignMentionTargets.forEach(
         (ref, firm) -> {
-          if (foreignNotified.add(new ForeignTarget(firm, ref))) {
+          if (foreignNotified.add(new Recipient(firm, ref))) {
             foreignNotices.add(
                 new ForeignNotice(
                     firm,
@@ -545,8 +555,10 @@ public class CommentService {
     foreignAssignees.forEach(
         (firm, refs) ->
             refs.stream()
+                // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg
+                // (Entscheid #153 Punkt 24).
                 .filter(ref -> !ref.equals(actorRef))
-                .filter(ref -> foreignNotified.add(new ForeignTarget(firm, ref)))
+                .filter(ref -> foreignNotified.add(new Recipient(firm, ref)))
                 .forEach(
                     ref ->
                         foreignNotices.add(
@@ -603,15 +615,6 @@ public class CommentService {
    * @param text Anzeigetext
    */
   private record ForeignNotice(long tenantId, UUID ref, String typeCode, String text) {}
-
-  /**
-   * Schluessel der Zusammenfassung fremder Empfaenger: dieselbe Person kann in mehreren Firmen
-   * fremde Beteiligte sein, daher zaehlt (Mandant, UUID) und nicht die UUID allein.
-   *
-   * @param tenantId Mandant X der Person
-   * @param ref UUID der Person
-   */
-  private record ForeignTarget(long tenantId, UUID ref) {}
 
   /**
    * Speichert die Anhaenge eines neuen Kommentars (Intake #152 B2). Laeuft in der Transaktion von

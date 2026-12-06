@@ -2285,6 +2285,27 @@ class TaskCommandServiceTest {
   }
 
   @Test
+  @DisplayName(
+      "#153 B2 Entscheid Punkt 24: DONE durch fremden Akteur (X, u) -> weder (D, u) noch (Y, u)"
+          + " werden benachrichtigt (eigene Handlung, Vergleich nur ueber die UUID)")
+  void i153_done_by_foreign_actor_notifies_same_uuid_in_no_tenant() {
+    final Task task = givenForeignWrite();
+    task.setTitle("Jahresabschluss");
+    task.setTaskStatusId(STATUS_ID_OPEN);
+    when(participantQueryRepository.findActiveByTaskIds(any()))
+        .thenReturn(List.of(participantRow(USER_REF, false, true, true, null)));
+    when(foreignRecipientReader.memberRecipients(FOREIGN_TASK_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(
+            new ForeignRecipients(
+                Map.of(TENANT_ID, List.of(USER_REF), 889L, List.of(USER_REF)), Map.of()));
+
+    service.patch(FOREIGN_TASK_UUID, statusPatch(TaskStatusCodes.DONE));
+
+    assertThat(task.getTaskStatusId()).isEqualTo(STATUS_ID_DONE);
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
   @DisplayName("#153 PATCH ohne Statuswechsel (nur Titel) liest keine fremden Mitglieder")
   void i153_patch_without_status_change_does_not_read_foreign_members() {
     final Long taskId = 5306L;
