@@ -5260,7 +5260,49 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
-      "i153_firmenwechsel_per_assignee_firms: Zeile in Y, Ziel ist Firma X -> die Zeile in Y wird"
+      "#153 Entscheid Punkt 24 (Regression): Akteur (D, u) waehlt die eigene fremde Zuweisung"
+          + " (X, u) ab -> kein UNASSIGN, auch nicht in X (Vergleich nur ueber die UUID)")
+  void i153_actor_in_task_tenant_unassigning_own_foreign_row_gets_no_unassign() {
+    when(userAccessor.requireCurrentUser())
+        .thenReturn(new AuthUser(FOREIGN_REF, "foreign@brasi.de"));
+    final Long taskId = 15321L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    givenRelationActive(FIRM_X_ID);
+    final List<String> calls = recordPersonalCalls();
+    final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
+    when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
+        .thenReturn(List.of(rowX));
+
+    service.updateAssignees(task.getUuid(), new AssigneeUpdateInput(Set.of()));
+
+    assertThat(rowX.isAssigneeFlag()).isFalse();
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    assertThat(calls).noneMatch(c -> c.startsWith("emit:"));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 Entscheid Punkt 24 (Regression): Akteur (D, u) nimmt sich selbst als fremden"
+          + " Teilnehmer (X, u) auf -> kein PARTICIPANT, auch nicht in X")
+  void i153_actor_in_task_tenant_adding_self_as_foreign_participant_gets_no_participant() {
+    when(userAccessor.requireCurrentUser())
+        .thenReturn(new AuthUser(FOREIGN_REF, "foreign@brasi.de"));
+    final Long taskId = 15322L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+
+    service.addParticipants(
+        task.getUuid(),
+        new ParticipantAddInput(List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    verify(participantQueryRepository).save(any(TaskParticipant.class));
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "i153_firmenwechsel_per_assignee_firms:Zeile in Y, Ziel ist Firma X -> die Zeile in Y wird"
           + " abgewaehlt, die Zeile in X neu zugewiesen (Verlauf: abgewaehlt, dann zugewiesen);"
           + " UNASSIGN und Abmeldung in Y, ASSIGN und State in X, Bump je Firma (Teil 2)")
   void i153_firm_change_unassigns_old_row_and_assigns_new_row() {

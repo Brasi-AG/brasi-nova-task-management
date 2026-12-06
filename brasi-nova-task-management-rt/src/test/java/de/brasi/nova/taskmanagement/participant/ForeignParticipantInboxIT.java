@@ -73,6 +73,9 @@ import org.springframework.web.context.WebApplicationContext;
  *       Marker 404, Detail 200, „gesehen“ 204 mit {@code SEEN_AT} in X
  *   <li>(5) Kontrolle: die D-Sicht (Liste, Zaehler, State des Dienstleisters) bleibt unveraendert,
  *       es gibt keine Zeile von X in D (State, Generation, Benachrichtigung)
+ *   <li>(7) dieselbe UUID ist fremde Beteiligte in X und Y (Entscheid #153 Punkt 24): eine Antwort
+ *       von D mit Erwaehnung ergibt je Firma genau ein REPLY und keine MENTION; nach dem Ende der
+ *       Beziehung zu Y erreicht eine Erwaehnung nur noch X; die Erwaehnung nimmt niemanden auf
  * </ul>
  *
  * <p>Jedes Szenario nutzt eine eigene Person, damit Zaehler und Listen unabhaengig von der
@@ -180,6 +183,24 @@ class ForeignParticipantInboxIT {
   private static final String USER_W_NAME = "Wanda Fuenf";
   private static final long USER_W_DB_ID = 1625L;
 
+  /** Firma Y: von D betreut; zweite Firma derselben Person u (Szenario 7), wird dort beendet. */
+  private static final long TENANT_Y_ID = 1603L;
+
+  private static final UUID TENANT_Y_UUID = UUID.randomUUID();
+
+  /** Projektionszeile D betreut Y (wird in Szenario 7 beendet). */
+  private static final long PROVIDER_Y_ROW_ID = 1613L;
+
+  /** Szenario 7: dieselbe UUID u als fremde Beteiligte in X und in Y. */
+  private static final UUID USER_U_REF = UUID.randomUUID();
+
+  private static final String USER_U_LOGIN = "foreign-inbox-user-u@brasi.de";
+  private static final String USER_U_NAME = "Ulla Zweifirma";
+  private static final long USER_U_DB_ID = 1627L;
+
+  /** TASK_PARTICIPANT.ID der per JDBC angelegten Zeile (Y, u); weit ueber generierten IDs. */
+  private static final long PARTICIPANT_U_IN_Y_ROW_ID = 8_230_000_001L;
+
   /** Globaler Katalog-Tag, den D an die Aufgaben haengt. */
   private static final long TAG_DB_ID = 1690L;
 
@@ -252,9 +273,11 @@ class ForeignParticipantInboxIT {
     seedFirmaIfAbsent(jt, TENANT_D_ID, TENANT_D_UUID);
     seedFirmaIfAbsent(jt, TENANT_X_ID, TENANT_X_UUID);
     seedFirmaIfAbsent(jt, TENANT_W_ID, TENANT_W_UUID);
-    // Dienstleister-Projektion: D betreut X und W (laufend seit vorgestern)
+    seedFirmaIfAbsent(jt, TENANT_Y_ID, TENANT_Y_UUID);
+    // Dienstleister-Projektion: D betreut X, W und Y (laufend seit vorgestern)
     seedProviderIfAbsent(jt, 1610L, TENANT_X_ID, TENANT_X_UUID, TENANT_D_UUID);
     seedProviderIfAbsent(jt, PROVIDER_W_ROW_ID, TENANT_W_ID, TENANT_W_UUID, TENANT_D_UUID);
+    seedProviderIfAbsent(jt, PROVIDER_Y_ROW_ID, TENANT_Y_ID, TENANT_Y_UUID, TENANT_D_UUID);
     seedBenutzerIfAbsent(jt, ACTOR_D_DB_ID, ACTOR_D_REF, ACTOR_D_LOGIN, ACTOR_D_NAME, TENANT_D_ID);
     seedBenutzerIfAbsent(jt, USER_X1_DB_ID, USER_X1_REF, USER_X1_LOGIN, USER_X1_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_X2_DB_ID, USER_X2_REF, USER_X2_LOGIN, USER_X2_NAME, TENANT_X_ID);
@@ -262,6 +285,7 @@ class ForeignParticipantInboxIT {
     seedBenutzerIfAbsent(jt, USER_X4_DB_ID, USER_X4_REF, USER_X4_LOGIN, USER_X4_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_X5_DB_ID, USER_X5_REF, USER_X5_LOGIN, USER_X5_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_W_DB_ID, USER_W_REF, USER_W_LOGIN, USER_W_NAME, TENANT_W_ID);
+    seedBenutzerIfAbsent(jt, USER_U_DB_ID, USER_U_REF, USER_U_LOGIN, USER_U_NAME, TENANT_X_ID);
     tagRef = seedGlobalTag(jt, TAG_DB_ID, "Foreign-Inbox-IT-Tag");
   }
 
@@ -525,6 +549,84 @@ class ForeignParticipantInboxIT {
         .isEqualTo(1);
   }
 
+  // ---- (7) Dieselbe Person in zwei Firmen: Antwort und Erwaehnung je Firma -------------------
+
+  @Test
+  @DisplayName(
+      "same_user_in_two_firms_mention_and_reply_in_each: u ist fremd schreibend in X und Y; die"
+          + " Antwort von D mit Erwaehnung ergibt je Firma genau ein REPLY und keine MENTION; nach"
+          + " dem Ende von Y erreicht eine Erwaehnung nur noch X; keine Aufnahme ueber Erwaehnung")
+  void same_user_in_two_firms_mention_and_reply_in_each() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createAssignedTask(mvc, "Foreign-Inbox-Zwei-Firmen", USER_U_REF);
+    final long taskDbId = taskDbId(taskId);
+    // Zweite Beteiligung derselben UUID in Firma Y. Die Zuweisung kennt je UUID nur eine Firma (ein
+    // Firmenwechsel waehlt die alte Zeile ab), deshalb die Zeile (Y, u) per JDBC: PERSON, ACTIVE,
+    // nicht ausgetreten, Teilnehmerin ohne Assignee-Flag, im Mandanten der Aufgabe D.
+    insertForeignParticipant(PARTICIPANT_U_IN_Y_ROW_ID, taskDbId, USER_U_REF, TENANT_Y_ID);
+    final int participantRowsBefore = participantRows(taskDbId);
+
+    // u kommentiert als (X, u) die D-Aufgabe.
+    final UUID parent =
+        postCommentForId(
+            mvc, tokenX(USER_U_REF, USER_U_LOGIN), taskId, Map.of("text", "Kommentar von u aus X"));
+    final int xBeforeReply = notificationRowsOf(USER_U_REF, TENANT_X_ID);
+    final int yBeforeReply = notificationRowsOf(USER_U_REF, TENANT_Y_ID);
+
+    // D antwortet und erwaehnt u: je (Firma, UUID) hat REPLY Vorrang vor MENTION.
+    postCommentForId(
+        mvc,
+        tokenD(),
+        taskId,
+        Map.of(
+            "text", "Antwort von D an u",
+            "parentCommentId", parent.toString(),
+            "mentions", List.of(USER_U_REF.toString())));
+
+    assertThat(notificationRowsOf(USER_U_REF, TENANT_X_ID) - xBeforeReply)
+        .as("Antwort: genau eine Benachrichtigung in X")
+        .isEqualTo(1);
+    assertThat(notificationRowsOf(USER_U_REF, TENANT_Y_ID) - yBeforeReply)
+        .as("Antwort: genau eine Benachrichtigung in Y")
+        .isEqualTo(1);
+    assertThat(notificationCount(USER_U_REF, TENANT_X_ID, "REPLY")).isEqualTo(1);
+    assertThat(notificationCount(USER_U_REF, TENANT_Y_ID, "REPLY")).isEqualTo(1);
+    assertThat(notificationCount(USER_U_REF, TENANT_X_ID, "MENTION")).as("Vorrang X").isZero();
+    assertThat(notificationCount(USER_U_REF, TENANT_Y_ID, "MENTION")).as("Vorrang Y").isZero();
+    assertThat(notificationRowsOf(USER_U_REF, TENANT_D_ID)).as("nichts in D").isZero();
+    assertThat(participantRows(taskDbId))
+        .as("Erwaehnung nimmt niemanden auf (Antwort)")
+        .isEqualTo(participantRowsBefore);
+
+    // Beziehung D-Y endet (wie in Szenario 4); erneute Erwaehnung durch D.
+    jdbcTemplate.update(
+        "UPDATE [dbo].[TASK_FIRMA_DIENSTLEISTER] SET ENDE = DATEADD(day, -1, GETDATE())"
+            + " WHERE ID = ?",
+        PROVIDER_Y_ROW_ID);
+    final int xBeforeMention = notificationRowsOf(USER_U_REF, TENANT_X_ID);
+    final int yBeforeMention = notificationRowsOf(USER_U_REF, TENANT_Y_ID);
+
+    postCommentForId(
+        mvc,
+        tokenD(),
+        taskId,
+        Map.of("text", "Nochmals an u", "mentions", List.of(USER_U_REF.toString())));
+
+    assertThat(notificationRowsOf(USER_U_REF, TENANT_X_ID) - xBeforeMention)
+        .as("Erwaehnung nach Ende von Y: genau eine Benachrichtigung in X")
+        .isEqualTo(1);
+    assertThat(notificationCount(USER_U_REF, TENANT_X_ID, "MENTION"))
+        .as("MENTION vor COMMENT in X")
+        .isEqualTo(1);
+    assertThat(notificationRowsOf(USER_U_REF, TENANT_Y_ID) - yBeforeMention)
+        .as("beendete Beziehung: nichts in Y")
+        .isZero();
+    assertThat(notificationRowsOf(USER_U_REF, TENANT_D_ID)).as("nichts in D").isZero();
+    assertThat(participantRows(taskDbId))
+        .as("Erwaehnung nimmt niemanden auf (nach Ende von Y)")
+        .isEqualTo(participantRowsBefore);
+  }
+
   // ---- Hilfsmethoden -------------------------------------------------------------------------
 
   private MockMvc buildMvc() {
@@ -595,6 +697,50 @@ class ForeignParticipantInboxIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(new ObjectMapper().writeValueAsString(Map.of("text", text))))
         .andExpect(status().isCreated());
+  }
+
+  /** POST eines Kommentars mit beliebigem Body (201); liefert die externe ID des Kommentars. */
+  private static UUID postCommentForId(
+      final MockMvc mvc, final String token, final UUID taskId, final Map<String, Object> body)
+      throws Exception {
+    final ObjectMapper om = new ObjectMapper();
+    final String response =
+        mvc.perform(
+                post("/api/v1/tasks/" + taskId + "/comments")
+                    .header("Authorization", bearer(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(om.writeValueAsString(body)))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(om.readTree(response).get("id").asText());
+  }
+
+  /**
+   * Fremde Teilnehmerzeile (PERSON, ACTIVE, nicht ausgetreten, ohne Assignee-Flag) im Mandanten der
+   * Aufgabe D mit {@code PARTICIPANT_TENANT_ID} = Firma.
+   */
+  private void insertForeignParticipant(
+      final long partId, final long taskDbId, final UUID ref, final long firmTenantId) {
+    jdbcTemplate.update(
+        "INSERT INTO [dbo].[TASK_PARTICIPANT] "
+            + "(ID, ENTITY_STATUS, ANGELEGT_VON, ANGELEGT_AM, EXTERNALID, VERSION, TENANT_ID,"
+            + " TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND, PARTICIPANT_TENANT_ID, CREATOR_FLAG,"
+            + " ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT) "
+            + "VALUES (?, 'ACTIVE', 'it', GETDATE(), NEWID(), 1, ?, ?, ?, 'PERSON', ?, 0, 0, 1,"
+            + " NULL, NULL)",
+        partId,
+        TENANT_D_ID,
+        taskDbId,
+        ref,
+        firmTenantId);
+  }
+
+  /** Anzahl aller Teilnehmerzeilen einer Aufgabe (alle Mandanten, alle Status). */
+  private int participantRows(final long taskDbId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM [dbo].[TASK_PARTICIPANT] WHERE TASK_ID = ?", Integer.class, taskDbId);
   }
 
   /** PUT eines Markers ({@code pin}, {@code flag}, {@code mute}) mit gesetztem {@code value}. */

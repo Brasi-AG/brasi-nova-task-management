@@ -2,18 +2,17 @@ package de.brasi.nova.taskmanagement.comment;
 
 import de.brasi.nova.taskmanagement.division.DivisionMentionResolver;
 import de.brasi.nova.taskmanagement.participant.AssigneeService;
-import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,9 +40,10 @@ import org.springframework.transaction.annotation.Transactional;
  *       {@code POST /participants} ({@link AssigneeService#mayAddParticipants()}) ueber den
  *       gemeinsamen Kern {@link AssigneeService#addAsParticipants} als reine Beteiligte aufgenommen
  *       (inklusive Verlauf "per Erwaehnung"); sonst still verworfen.
- *   <li>Erwaehnte Personen, die kein aktiver Benutzer des Mandanten der Aufgabe sind, bekommen die
- *       MENTION in ihrer Firma, wenn sie dort laufendes, nicht ausgetretenes fremdes
- *       Schreibmitglied der Aufgabe sind; aufgenommen werden sie nie.
+ *   <li>Jede erwaehnte Person (ausser dem Akteur) bekommt die MENTION zusaetzlich in jeder Firma X,
+ *       in der sie laufendes, nicht ausgetretenes fremdes Schreibmitglied der Aufgabe ist, je
+ *       (Firma X, UUID) (Intake #153, B3); auch wenn sie zugleich Nutzerin des Mandanten der
+ *       Aufgabe ist. Als Fremde aufgenommen werden sie nie.
  * </ol>
  *
  * <p>Die Phasen sind einzeln aufrufbar, weil beide Aufrufer ihre Reads vor die erste Schreibung
@@ -91,8 +91,8 @@ public class MentionRecipientService {
    * @param taskId interne Aufgaben-ID
    * @param tenantId interner Mandanten-Schluessel
    * @param actorRef handelnde Person (wird nie Ziel)
-   * @param excludedRecipient Person, die keine MENTION bekommt (REPLY-Empfaenger), oder {@code
-   *     null}
+   * @param excluded Empfaenger, die keine MENTION bekommen (REPLY-Empfaenger), je (Mandant, UUID):
+   *     ausgeschlossen ist nur derselbe Mandant UND dieselbe UUID; leer, nie {@code null}
    * @param personRefs erwaehnte Personen (Duplikate erlaubt, nie {@code null})
    * @param divisionRefs erwaehnte Abteilungen (Duplikate erlaubt, nie {@code null})
    * @return Ziele der MENTION und die per Erwaehnung Aufgenommenen
@@ -104,10 +104,10 @@ public class MentionRecipientService {
       final Long taskId,
       final long tenantId,
       final UUID actorRef,
-      final UUID excludedRecipient,
+      final Set<Recipient> excluded,
       final List<UUID> personRefs,
       final List<UUID> divisionRefs) {
-    return admit(resolve(taskId, tenantId, actorRef, excludedRecipient, personRefs, divisionRefs));
+    return admit(resolve(taskId, tenantId, actorRef, excluded, personRefs, divisionRefs));
   }
 
   /**
@@ -123,8 +123,8 @@ public class MentionRecipientService {
    * @param taskId interne Aufgaben-ID
    * @param tenantId interner Mandanten-Schluessel
    * @param actorRef handelnde Person (wird nie Ziel)
-   * @param excludedRecipient Person, die keine MENTION bekommt (REPLY-Empfaenger), oder {@code
-   *     null}
+   * @param excluded Empfaenger, die keine MENTION bekommen (REPLY-Empfaenger), je (Mandant, UUID):
+   *     ausgeschlossen ist nur derselbe Mandant UND dieselbe UUID; leer, nie {@code null}
    * @param personRefs erwaehnte Personen (Duplikate erlaubt, nie {@code null})
    * @param divisionRefs erwaehnte Abteilungen (Duplikate erlaubt, nie {@code null})
    * @return die aufgeteilten Erwaehnten, nur fuer {@link #admit} bestimmt
@@ -136,7 +136,7 @@ public class MentionRecipientService {
       final Long taskId,
       final long tenantId,
       final UUID actorRef,
-      final UUID excludedRecipient,
+      final Set<Recipient> excluded,
       final List<UUID> personRefs,
       final List<UUID> divisionRefs) {
     // Abteilungen VOR der Deduplizierung mit den Personen vereinigen (Intake #190); ab hier laufen
@@ -156,7 +156,9 @@ public class MentionRecipientService {
     final Set<UUID> members = new LinkedHashSet<>();
     final Set<UUID> nonMembers = new LinkedHashSet<>();
     for (final UUID mentionRef : mentionRefs) {
-      if (mentionRef.equals(actorRef) || mentionRef.equals(excludedRecipient)) {
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24). Die Ausschlussmenge dagegen zaehlt je (Mandant, UUID).
+      if (mentionRef.equals(actorRef) || excluded.contains(new Recipient(tenantId, mentionRef))) {
         continue;
       }
       // MENTION geht nur an WRITE-Mitglieder; Ausgetretene und Nicht-Teilnehmer sind Kandidaten
@@ -167,19 +169,24 @@ public class MentionRecipientService {
         nonMembers.add(mentionRef);
       }
     }
-    // Fremde Schreibmitglieder (Intake #153, Thema 5 Teil 2): erwaehnte Personen, die kein aktiver
-    // Nutzer des Mandanten der Aufgabe sind, bekommen MENTION in ihrer Firma X, wenn sie dort
-    // laufendes, nicht ausgetretenes fremdes Mitglied sind (gleiche Quelle wie der Guard).
-    // Aufgenommen werden Fremde per Erwaehnung nie.
-    final Map<UUID, Long> foreignMembers = new LinkedHashMap<>();
+    // Fremde Schreibmitglieder (Intake #153, Thema 5 Teil 2; B3): jede erwaehnte Person bekommt
+    // die MENTION in jeder Firma X, in der sie laufendes, nicht ausgetretenes fremdes Mitglied ist
+    // (writableFirms, gleiche Quelle wie der Guard), je (Firma X, UUID). Das gilt auch, wenn sie
+    // zugleich aktive Nutzerin des Mandanten der Aufgabe ist (dann zusaetzlich zur eigenen
+    // MENTION oben). Aufgenommen werden Fremde per Erwaehnung nie (Aufnahme nur nonMembers in D).
+    final Set<Recipient> foreignMembers = new TreeSet<>();
     for (final UUID ref : dedupedMentions) {
-      if (ref.equals(actorRef) || ref.equals(excludedRecipient) || mentionRefs.contains(ref)) {
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24).
+      if (ref.equals(actorRef)) {
         continue;
       }
-      final ForeignParticipation participation =
-          foreignParticipationService.check(taskId, tenantId, ref);
-      if (participation != null && participation.mayWrite()) {
-        foreignMembers.put(ref, participation.firmTenantId());
+      for (final Long firm : foreignParticipationService.writableFirms(taskId, tenantId, ref)) {
+        final Recipient target = new Recipient(firm, ref);
+        // Ausschluss je (Firma X, UUID): (X, u) faellt weg, (Y, u) bleibt.
+        if (!excluded.contains(target)) {
+          foreignMembers.add(target);
+        }
       }
     }
     return new Candidates(taskId, tenantId, members, nonMembers, foreignMembers);
@@ -224,8 +231,8 @@ public class MentionRecipientService {
     /** Erwaehnte aktive Mandanten-Nutzer ohne WRITE-Mitgliedschaft. */
     private final Set<UUID> nonMembers;
 
-    /** Erwaehnte fremde Schreibmitglieder mit ihrer Firma X (nur MENTION, nie Aufnahme). */
-    private final Map<UUID, Long> foreignMembers;
+    /** Erwaehnte fremde Schreibmitglieder je (Firma X, UUID) (nur MENTION, nie Aufnahme). */
+    private final Set<Recipient> foreignMembers;
 
     /**
      * Nur aus {@link MentionRecipientService#resolve}: unveraenderliche Kopien, die Reihenfolge
@@ -236,12 +243,12 @@ public class MentionRecipientService {
         final long tenantId,
         final Set<UUID> members,
         final Set<UUID> nonMembers,
-        final Map<UUID, Long> foreignMembers) {
+        final Set<Recipient> foreignMembers) {
       this.taskId = taskId;
       this.tenantId = tenantId;
       this.members = Collections.unmodifiableSet(new LinkedHashSet<>(members));
       this.nonMembers = Collections.unmodifiableSet(new LinkedHashSet<>(nonMembers));
-      this.foreignMembers = Collections.unmodifiableMap(new LinkedHashMap<>(foreignMembers));
+      this.foreignMembers = Collections.unmodifiableSortedSet(new TreeSet<>(foreignMembers));
     }
   }
 

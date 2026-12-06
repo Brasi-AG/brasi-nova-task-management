@@ -6,6 +6,8 @@ import io.keel.framework.api.security.tenant.TenantContextHolder;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -78,6 +80,44 @@ public class ForeignParticipationService {
   public ForeignParticipation check(
       final long taskId, final long taskTenantId, final UUID userRef, final long firmTenantId) {
     return strongest(taskId, taskTenantId, userRef, firmTenantId);
+  }
+
+  /**
+   * Alle Firmen, in denen {@code userRef} laufendes, nicht ausgetretenes fremdes Mitglied der
+   * Aufgabe ist ({@link ForeignParticipation#mayWrite()}), aufsteigend nach Firmen-ID (Intake #153,
+   * B3). Dieselbe Zeilenlesung und dieselbe {@link ForeignParticipantPolicy} wie {@link #check};
+   * beendete Beziehungen, Austritte und Zeilen mit dem Mandanten der Aufgabe zaehlen nicht. Fuer
+   * Zustellungen je (Mandant, UUID) an jede laufende Beteiligung (Erwaehnung, Antwort).
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param taskTenantId Mandant der Aufgabe (Eigentuemer, {@code TASK.TENANT_ID})
+   * @param userRef UUID des Nutzers
+   * @return bearbeitbare Firmen aufsteigend und ohne Duplikate; leer, wenn es keine gibt
+   */
+  public List<Long> writableFirms(final long taskId, final long taskTenantId, final UUID userRef) {
+    Objects.requireNonNull(userRef, "userRef");
+    final List<TaskParticipant> rows =
+        TenantContextHolder.runAsSystem(() -> participants.findForeignPersonRows(taskId, userRef));
+    final SortedSet<Long> firms = new TreeSet<>();
+    for (final TaskParticipant row : rows) {
+      if (!isForeignRowOfTask(row, taskTenantId)) {
+        continue;
+      }
+      final long firm = row.getParticipantTenantId();
+      final Optional<AdmissionReason> reason = policy.currentReason(taskTenantId, firm);
+      final ForeignParticipation participation =
+          new ForeignParticipation(
+              reason.isPresent()
+                  ? ForeignParticipationStatus.ACTIVE
+                  : ForeignParticipationStatus.ENDED,
+              firm,
+              reason.orElse(null),
+              row.getExitKind() != null);
+      if (participation.mayWrite()) {
+        firms.add(firm);
+      }
+    }
+    return List.copyOf(firms);
   }
 
   private ForeignParticipation strongest(

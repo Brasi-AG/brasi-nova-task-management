@@ -550,6 +550,16 @@ class EntityMappingTest {
     assertColumnName(TaskReminderReceipt.class, "taskId", "TASK_ID");
     assertColumnName(TaskReminderReceipt.class, "recipientRef", "RECIPIENT_REF");
     assertColumnName(TaskReminderReceipt.class, "occurrenceDate", "OCCURRENCE_DATE");
+    // Intake #153: Empfaengermandant (D oder fremde Firma X) im Idempotenz-Schluessel
+    assertColumnName(TaskReminderReceipt.class, "recipientTenantId", "RECIPIENT_TENANT_ID");
+    assertThat(TaskReminderReceipt.class.getDeclaredField("recipientTenantId").getType())
+        .isEqualTo(Long.class);
+    assertThat(
+            TaskReminderReceipt.class
+                .getDeclaredField("recipientTenantId")
+                .getAnnotation(NovaColumn.class)
+                .nullable())
+        .isFalse();
 
     assertThat(TaskReminderReceipt.class.getDeclaredField("recipientRef").getType())
         .isEqualTo(UUID.class);

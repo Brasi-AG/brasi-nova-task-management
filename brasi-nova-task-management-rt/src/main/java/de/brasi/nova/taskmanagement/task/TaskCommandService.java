@@ -19,6 +19,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.PersonalScope;
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import de.brasi.nova.taskmanagement.participant.UserStateService;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
@@ -1307,6 +1308,8 @@ public class TaskCommandService {
       foreignStatusRecipients.forEach(
           (firm, refs) ->
               refs.stream()
+                  // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen
+                  // hinweg (Entscheid #153 Punkt 24).
                   .filter(ref -> !ref.equals(actorRef))
                   .forEach(
                       ref ->
@@ -1316,13 +1319,15 @@ public class TaskCommandService {
                                   ref,
                                   foreignStatusType,
                                   statusNotificationText(foreignStatusType)))));
-      mentionRecipients
-          .foreignTargets()
-          .forEach(
-              (ref, firm) ->
-                  foreignNotices.add(
-                      new ForeignNotice(
-                          firm, ref, NotificationTypeCodes.MENTION, DESCRIPTION_MENTION_TEXT)));
+      // Fremde MENTION je (Firma X, UUID): dieselbe Person kann in mehreren Firmen stehen.
+      for (final Recipient mention : mentionRecipients.foreignTargets()) {
+        foreignNotices.add(
+            new ForeignNotice(
+                mention.tenantId(),
+                mention.ref(),
+                NotificationTypeCodes.MENTION,
+                DESCRIPTION_MENTION_TEXT));
+      }
       foreignNotices.stream()
           .sorted(
               Comparator.comparingLong(ForeignNotice::tenantId).thenComparing(ForeignNotice::ref))
@@ -1367,7 +1372,7 @@ public class TaskCommandService {
       return null;
     }
     return mentionRecipientService.resolve(
-        taskId, tenantId, actorRef, null, input.mentions(), input.divisionMentions());
+        taskId, tenantId, actorRef, Set.of(), input.mentions(), input.divisionMentions());
   }
 
   /**
@@ -1454,6 +1459,8 @@ public class TaskCommandService {
         participantQueryRepository.findActiveByTaskIds(List.of(taskId)).stream()
             .filter(participant -> participant.getExitKind() == null)
             .map(TaskParticipant::getParticipantRef)
+            // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg
+            // (Entscheid #153 Punkt 24).
             .filter(ref -> !ref.equals(actorRef))
             .filter(ref -> !leftRefs.contains(ref))
             .distinct()

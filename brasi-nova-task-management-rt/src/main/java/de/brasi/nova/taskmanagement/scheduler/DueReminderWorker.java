@@ -160,7 +160,8 @@ public class DueReminderWorker {
    * DUE an fremde Assignees (Intake #153, Thema 5 Teil 2): in ihrer Firma X, nur bei laufender
    * Beziehung, ohne Austritt und ohne Abmeldung in X (beendete Beziehungen fallen in der Lesung
    * heraus). Mute aus der State-Lesung in X: Signal ja, Benachrichtigung nein. Die Quittung bleibt
-   * im Mandanten der Aufgabe; ein UNIQUE-Konflikt gilt wie bei eigenen als erledigt.
+   * im Mandanten der Aufgabe und traegt die Firma X als Empfaengermandanten (V20): dieselbe UUID in
+   * X und Y erhaelt je eine Erinnerung. Ein UNIQUE-Konflikt gilt wie bei eigenen als erledigt.
    */
   private void emitForeign(final Task task, final LocalDate today) {
     final ForeignRecipients foreign =

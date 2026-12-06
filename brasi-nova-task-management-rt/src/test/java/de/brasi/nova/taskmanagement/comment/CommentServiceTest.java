@@ -2235,6 +2235,28 @@ class CommentServiceTest {
 
   @Test
   @DisplayName(
+      "#153 B2 Entscheid Punkt 24: fremder Akteur (X, u) schreibt Top-Level -> weder (D, u)"
+          + " noch (Y, u) bekommen COMMENT (eigene Handlung, Vergleich nur ueber die UUID)")
+  void i153_foreign_actor_comment_notifies_same_uuid_in_no_tenant() {
+    givenForeignWrite();
+    stubSave();
+    when(participantQueryRepository.findActiveAssigneesByTaskId(FOREIGN_TASK_ID))
+        .thenReturn(List.of(assigneeWith(ACTOR_REF)));
+    when(foreignRecipientReader.assigneeRecipients(FOREIGN_TASK_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(
+            foreignRecipients(
+                java.util.Map.of(TENANT_ID, List.of(ACTOR_REF), FIRM_Y, List.of(ACTOR_REF)),
+                java.util.Map.of()));
+
+    service.createComment(
+        FOREIGN_TASK_UUID, new CommentCreateInput("Hallo.", null, List.of(), List.of()));
+
+    verify(commentRepository).save(any());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
       "#153 COMMENT: dieselbe Person ist fremder Assignee in zwei Firmen -> je Firma eine"
           + " Benachrichtigung, Bump und Signal in beiden")
   void i153_comment_same_person_foreign_assignee_in_two_firms_is_notified_in_both() {
@@ -2272,8 +2294,8 @@ class CommentServiceTest {
   void i153_same_person_mentioned_in_firm_x_and_assignee_in_both_firms() {
     final Long taskId = 5931L;
     final UUID taskUuid = stubOpenTask(taskId);
-    when(foreignParticipationService.check(taskId, TENANT_ID, X_MEMBER))
-        .thenReturn(activeInFirmX(false));
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(List.of(FIRM_X));
     when(foreignRecipientReader.assigneeRecipients(taskId, TENANT_ID))
         .thenReturn(
             foreignRecipients(
@@ -2302,8 +2324,8 @@ class CommentServiceTest {
         .thenReturn(Optional.of(commentWithId(5922L, taskId, X_PARENT_AUTHOR, parentUuid)));
     when(membershipGuard.isWriteMember(eq(taskId), eq(X_PARENT_AUTHOR), eq(TENANT_ID)))
         .thenReturn(false);
-    when(foreignParticipationService.check(taskId, TENANT_ID, X_PARENT_AUTHOR))
-        .thenReturn(activeInFirmX(false));
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(List.of(FIRM_X));
     final List<String> emitted = captureEmitTenants();
 
     service.createComment(
@@ -2332,14 +2354,12 @@ class CommentServiceTest {
         .thenReturn(Optional.of(commentWithId(5926L, taskId, X_PARENT_AUTHOR, parentUuid)));
     when(membershipGuard.isWriteMember(eq(taskId), eq(X_PARENT_AUTHOR), eq(TENANT_ID)))
         .thenReturn(false);
-    when(foreignParticipationService.check(taskId, TENANT_ID, X_PARENT_AUTHOR))
-        .thenReturn(endedInFirmX());
+    // Beendet bzw. ausgetreten: writableFirms (Policy, Austritt) liefert keine Firma.
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(List.of());
 
     service.createComment(
         taskUuid, new CommentCreateInput("Antwort.", parentUuid, List.of(), List.of()));
-
-    when(foreignParticipationService.check(taskId, TENANT_ID, X_PARENT_AUTHOR))
-        .thenReturn(activeInFirmX(true));
 
     service.createComment(
         taskUuid, new CommentCreateInput("Nochmal.", parentUuid, List.of(), List.of()));
@@ -2353,8 +2373,8 @@ class CommentServiceTest {
   void i153_mention_of_foreign_write_member_lands_in_firm_x_without_admission() {
     final Long taskId = 5927L;
     final UUID taskUuid = stubOpenTask(taskId);
-    when(foreignParticipationService.check(taskId, TENANT_ID, X_MEMBER))
-        .thenReturn(activeInFirmX(false));
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(List.of(FIRM_X));
     final List<String> emitted = captureEmitTenants();
 
     service.createComment(
@@ -2370,14 +2390,124 @@ class CommentServiceTest {
   void i153_mention_of_foreign_non_member_is_dropped_and_not_admitted() {
     final Long taskId = 5928L;
     final UUID taskUuid = stubOpenTask(taskId);
-    when(foreignParticipationService.check(taskId, TENANT_ID, X_MEMBER))
-        .thenReturn(de.brasi.nova.taskmanagement.participant.ForeignParticipation.none());
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(List.of());
 
     service.createComment(
         taskUuid, new CommentCreateInput("Hallo.", null, List.of(X_MEMBER), List.of()));
 
     verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
     verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
+  }
+
+  // ---- Intake #153 B3: MENTION und REPLY je (Mandant, UUID) an alle laufenden Beteiligungen ----
+
+  /** Antwort-Kommentar von {@code parentAuthor} als Eltern-Kommentar der Aufgabe. */
+  private UUID stubParent(final Long taskId, final long parentId, final UUID parentAuthor) {
+    final UUID parentUuid = UUID.randomUUID();
+    when(commentRepository.findByUuid(parentUuid.toString()))
+        .thenReturn(Optional.of(commentWithId(parentId, taskId, parentAuthor, parentUuid)));
+    return parentUuid;
+  }
+
+  @Test
+  @DisplayName("#153 B3: MENTION an u, fremd schreibend in X und Y -> je Firma eine MENTION")
+  void i153_mention_of_same_person_in_two_firms_lands_in_both() {
+    final Long taskId = 5940L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(List.of(FIRM_X, FIRM_Y));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Hallo.", null, List.of(X_MEMBER), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(
+            FIRM_X + "/" + X_MEMBER + "/" + NotificationTypeCodes.MENTION,
+            FIRM_Y + "/" + X_MEMBER + "/" + NotificationTypeCodes.MENTION);
+    verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
+  }
+
+  @Test
+  @DisplayName("#153 B3: REPLY an Elternautor u, fremd schreibend in X und Y -> je Firma ein REPLY")
+  void i153_reply_to_parent_author_in_two_firms_lands_in_both() {
+    final Long taskId = 5941L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final UUID parentUuid = stubParent(taskId, 5942L, X_PARENT_AUTHOR);
+    when(membershipGuard.isWriteMember(eq(taskId), eq(X_PARENT_AUTHOR), eq(TENANT_ID)))
+        .thenReturn(false);
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(List.of(FIRM_X, FIRM_Y));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Antwort.", parentUuid, List.of(), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(
+            FIRM_X + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY,
+            FIRM_Y + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY);
+  }
+
+  @Test
+  @DisplayName("#153 B3 (F3): Elternautor u eigen in D und fremd in X -> REPLY in D und in X")
+  void i153_reply_to_parent_author_own_in_task_tenant_and_foreign_in_x_lands_in_both() {
+    final Long taskId = 5943L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final UUID parentUuid = stubParent(taskId, 5944L, X_PARENT_AUTHOR);
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(List.of(FIRM_X));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Antwort.", parentUuid, List.of(), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(
+            TENANT_ID + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY,
+            FIRM_X + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY);
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B3 (F2): Antwort auf den eigenen Kommentar -> kein REPLY, weder in D noch in X")
+  void i153_reply_to_own_comment_notifies_nobody_in_any_firm() {
+    final Long taskId = 5945L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final UUID parentUuid = stubParent(taskId, 5946L, ACTOR_REF);
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, ACTOR_REF))
+        .thenReturn(List.of(FIRM_X));
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Antwort.", parentUuid, List.of(), List.of()));
+
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B3: u ist REPLY-Empfaenger in D, X und Y und zugleich erwaehnt -> nur REPLY, kein"
+          + " zusaetzliches MENTION fuer denselben (Mandant, UUID)")
+  void i153_reply_wins_over_mention_per_tenant_and_uuid() {
+    final Long taskId = 5947L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final UUID parentUuid = stubParent(taskId, 5948L, X_PARENT_AUTHOR);
+    when(userReadRepository.findActiveByUuids(any()))
+        .thenReturn(List.of(userWith(X_PARENT_AUTHOR)));
+    when(foreignParticipationService.writableFirms(taskId, TENANT_ID, X_PARENT_AUTHOR))
+        .thenReturn(List.of(FIRM_X, FIRM_Y));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid,
+        new CommentCreateInput("Antwort.", parentUuid, List.of(X_PARENT_AUTHOR), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(
+            TENANT_ID + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY,
+            FIRM_X + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY,
+            FIRM_Y + "/" + X_PARENT_AUTHOR + "/" + NotificationTypeCodes.REPLY);
   }
 
   /** Haelt je Benachrichtigung "Mandant/Empfaenger/Typ" fest (Mandant = Kontext beim Emit). */

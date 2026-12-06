@@ -2285,6 +2285,27 @@ class TaskCommandServiceTest {
   }
 
   @Test
+  @DisplayName(
+      "#153 B2 Entscheid Punkt 24: DONE durch fremden Akteur (X, u) -> weder (D, u) noch (Y, u)"
+          + " werden benachrichtigt (eigene Handlung, Vergleich nur ueber die UUID)")
+  void i153_done_by_foreign_actor_notifies_same_uuid_in_no_tenant() {
+    final Task task = givenForeignWrite();
+    task.setTitle("Jahresabschluss");
+    task.setTaskStatusId(STATUS_ID_OPEN);
+    when(participantQueryRepository.findActiveByTaskIds(any()))
+        .thenReturn(List.of(participantRow(USER_REF, false, true, true, null)));
+    when(foreignRecipientReader.memberRecipients(FOREIGN_TASK_ID, FOREIGN_TASK_TENANT_ID))
+        .thenReturn(
+            new ForeignRecipients(
+                Map.of(TENANT_ID, List.of(USER_REF), 889L, List.of(USER_REF)), Map.of()));
+
+    service.patch(FOREIGN_TASK_UUID, statusPatch(TaskStatusCodes.DONE));
+
+    assertThat(task.getTaskStatusId()).isEqualTo(STATUS_ID_DONE);
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
   @DisplayName("#153 PATCH ohne Statuswechsel (nur Titel) liest keine fremden Mitglieder")
   void i153_patch_without_status_change_does_not_read_foreign_members() {
     final Long taskId = 5306L;
@@ -2469,7 +2490,7 @@ class TaskCommandServiceTest {
             eq(taskId),
             eq(TENANT_ID),
             eq(USER_REF),
-            org.mockito.ArgumentMatchers.isNull(),
+            eq(Set.of()),
             eq(List.of(memberRef)),
             eq(List.of(divisionRef)));
     verify(mentionRecipientService).admit(mentionCandidates);
@@ -2536,6 +2557,35 @@ class TaskCommandServiceTest {
 
     assertThat(task.getDescription()).isNull();
     verifyDescriptionMention(memberRef, taskId, task.getTitle());
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B3: Erwaehnung in der Beschreibung erreicht dieselbe Person in Firma X und in Firma Y"
+          + " (je (Mandant, UUID) eine MENTION in der jeweiligen Firma)")
+  void i153_description_mention_reaches_same_person_in_two_firms() {
+    final Long taskId = 594L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    task.setDescription("Alt");
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(taskRepository.save(any(Task.class))).thenReturn(task);
+    final UUID foreignRef = UUID.randomUUID();
+    stubMentions(
+        new MentionRecipients(
+            Set.of(),
+            Set.of(),
+            Set.of(
+                new de.brasi.nova.taskmanagement.participant.Recipient(889L, foreignRef),
+                new de.brasi.nova.taskmanagement.participant.Recipient(FIRM_X, foreignRef))));
+    final List<String> emitted = captureEmitTenants();
+
+    service.patch(
+        task.getUuid(), descriptionPatch(PatchValue.of("Neu"), List.of(foreignRef), null));
+
+    assertThat(emitted)
+        .containsExactly(
+            FIRM_X + "/" + foreignRef + "/" + NotificationTypeCodes.MENTION,
+            889L + "/" + foreignRef + "/" + NotificationTypeCodes.MENTION);
   }
 
   @Test

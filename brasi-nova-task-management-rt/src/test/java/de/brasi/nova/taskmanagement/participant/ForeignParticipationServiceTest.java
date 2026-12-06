@@ -212,6 +212,38 @@ class ForeignParticipationServiceTest {
     assertThat(result.isForeign()).isFalse();
   }
 
+  @Test
+  @DisplayName(
+      "writableFirms: alle bearbeitbaren Firmen aufsteigend, ohne beendete, ausgetretene, D-Zeilen")
+  void writableFirmsListsAllWritableFirmsSorted() {
+    final long endedFirm = 22L;
+    final long exitedFirm = 23L;
+    when(participants.findForeignPersonRows(TASK_ID, USER))
+        .thenReturn(
+            List.of(
+                row(PROVIDER_ID, SECOND_SERVED_ID, null),
+                row(PROVIDER_ID, PROVIDER_ID, null),
+                row(PROVIDER_ID, endedFirm, null),
+                row(PROVIDER_ID, exitedFirm, ExitKind.HANDOVER),
+                row(SECOND_SERVED_ID, 30L, null),
+                row(PROVIDER_ID, SERVED_ID, null)));
+    when(policy.currentReason(anyLong(), anyLong()))
+        .thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(policy.currentReason(PROVIDER_ID, endedFirm)).thenReturn(Optional.empty());
+
+    assertThat(service.writableFirms(TASK_ID, PROVIDER_ID, USER))
+        .containsExactly(SERVED_ID, SECOND_SERVED_ID);
+  }
+
+  @Test
+  @DisplayName("writableFirms ohne fremde Zeile: leer, ohne Beziehungsabfrage")
+  void writableFirmsWithoutForeignRowIsEmpty() {
+    when(participants.findForeignPersonRows(TASK_ID, USER)).thenReturn(List.of());
+
+    assertThat(service.writableFirms(TASK_ID, PROVIDER_ID, USER)).isEmpty();
+    verify(policy, never()).currentReason(anyLong(), anyLong());
+  }
+
   private static TaskParticipant row(
       final long taskTenantId, final long participantTenantId, final ExitKind exitKind) {
     final TaskParticipant p = new TaskParticipant();

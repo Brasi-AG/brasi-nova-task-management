@@ -1,10 +1,10 @@
 package de.brasi.nova.taskmanagement.comment;
 
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -15,15 +15,21 @@ import java.util.UUID;
  *     Erwaehnung aufgenommenen Personen; ohne Akteur und ohne den ausgenommenen Empfaenger
  * @param admitted Personen, die durch die Erwaehnung Beteiligte wurden (Teilmenge von {@code
  *     notifyTargets}); sie gehoeren zusaetzlich in Generation-Bump und Signal des Aufrufers
+ * @param foreignTargets fremde MENTION-Ziele je (Firma X, UUID), eines je laufender, nicht
+ *     ausgetretener fremder Beteiligung (Intake #153, B3); dieselbe Person kann in mehreren Firmen
+ *     stehen. Sortiert nach der natuerlichen Ordnung von {@link Recipient}
  */
 public record MentionRecipients(
-    Set<UUID> notifyTargets, Set<UUID> admitted, Map<UUID, Long> foreignTargets) {
+    Set<UUID> notifyTargets, Set<UUID> admitted, Set<Recipient> foreignTargets) {
 
-  /** Kompakter Konstruktor: unveraenderliche Kopien, die Reihenfolge bleibt erhalten. */
+  /**
+   * Kompakter Konstruktor: unveraenderliche Kopien; eigene Ziele in Eingangsreihenfolge, fremde
+   * Ziele deterministisch sortiert.
+   */
   public MentionRecipients {
     notifyTargets = Collections.unmodifiableSet(new LinkedHashSet<>(notifyTargets));
     admitted = Collections.unmodifiableSet(new LinkedHashSet<>(admitted));
-    foreignTargets = Collections.unmodifiableMap(new LinkedHashMap<>(foreignTargets));
+    foreignTargets = Collections.unmodifiableSortedSet(new TreeSet<>(foreignTargets));
   }
 
   /**
@@ -33,6 +39,6 @@ public record MentionRecipients(
    * @param admitted per Erwaehnung Aufgenommene
    */
   public MentionRecipients(final Set<UUID> notifyTargets, final Set<UUID> admitted) {
-    this(notifyTargets, admitted, Map.of());
+    this(notifyTargets, admitted, Set.of());
   }
 }

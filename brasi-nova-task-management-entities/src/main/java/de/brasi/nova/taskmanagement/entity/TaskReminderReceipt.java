@@ -14,8 +14,11 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Idempotenz-Quittung des Due-Reminder-Schedulers: genau eine DUE-Benachrichtigung pro (Aufgabe,
- * Empfaenger, Faelligkeitstag). UNIQUE-Constraint in Flyway (Task 5).
+ * Idempotenz-Quittung des Due-Reminder-Schedulers: genau eine DUE-Benachrichtigung pro (Mandant der
+ * Aufgabe, Aufgabe, Empfaengermandant, Empfaenger, Faelligkeitstag). UNIQUE-Constraint {@code
+ * UQ_TASK_REMINDER_IDEMPOTENZ} ueber {@code (TENANT_ID, TASK_ID, RECIPIENT_TENANT_ID,
+ * RECIPIENT_REF, OCCURRENCE_DATE)} in Flyway (V1, erweitert in V20, Intake #153): dieselbe Person
+ * als fremde Teilnehmerin in Firma X und Y erhaelt je eine Erinnerung.
  */
 @NovaTable(name = "TASK_REMINDER_RECEIPT")
 @ScaffoldSchemaConfig(
@@ -35,6 +38,13 @@ public class TaskReminderReceipt extends NovaEntity<TaskReminderReceipt> {
   /** UUID des Empfaengers (PROD_BENUTZER.EXTERNALID). */
   @NovaColumn(name = "RECIPIENT_REF", nullable = false)
   private UUID recipientRef;
+
+  /**
+   * Mandant des Empfaengers: Mandant D der Aufgabe fuer eigene Assignees, die fremde Firma X fuer
+   * fremde Assignees (Intake #153). Kein Fremdschluessel, wie {@code PARTICIPANT_TENANT_ID}.
+   */
+  @NovaColumn(name = "RECIPIENT_TENANT_ID", nullable = false)
+  private Long recipientTenantId;
 
   /** Faelligkeitstag, fuer den die Erinnerung ausgeloest wurde. */
   @NovaColumn(name = "OCCURRENCE_DATE", nullable = false)

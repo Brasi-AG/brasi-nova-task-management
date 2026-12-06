@@ -662,6 +662,8 @@ public class AssigneeService {
       // Sequenz des Verlaufs bei verzahnten Aufrufen. Keine Lesung, der Titel liegt schon vor.
       // Fremde Assignees bekommen UNASSIGN in ihrer Firma X, nur bei laufender Beziehung (Teil 2),
       // gesammelt und nach den eigenen Benachrichtigungen erzeugt.
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24).
       if (!assigned
           && !ref.equals(actorRef)
           && step.firm() != tenantId
@@ -1418,6 +1420,8 @@ public class AssigneeService {
     // Thema 5 Teil 2).
     final List<ForeignEmit> foreignEmits = new ArrayList<>();
     for (final UUID ref : affectedRefs) {
+      // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
+      // #153 Punkt 24).
       if (ref.equals(actorRef)) {
         continue;
       }

@@ -113,7 +113,13 @@ class DueReminderEmitterTest {
 
     emitter.emitOnce(7L, 70L, recipient, LocalDate.now(), "Faellig", false);
 
-    verify(receipts, times(1)).save(any(TaskReminderReceipt.class));
+    // Intake #153: eigener Empfaenger -> Empfaengermandant = Mandant D der Aufgabe
+    verify(receipts, times(1))
+        .save(
+            org.mockito.ArgumentMatchers.<TaskReminderReceipt>argThat(
+                r ->
+                    Long.valueOf(7L).equals(r.getTenantId())
+                        && Long.valueOf(7L).equals(r.getRecipientTenantId())));
     verify(notifications, times(1))
         .emit(eq(recipient), eq(70L), eq(NotificationTypeCodes.DUE), any(), any(), any(), any());
     verify(signals, times(1)).invalidate(7L, List.of(recipient));
@@ -135,8 +141,13 @@ class DueReminderEmitterTest {
 
     emitter.emitOnce(7L, 42L, ref, 9L, java.time.LocalDate.of(2026, 12, 5), "Titel", false);
 
+    // Quittung im Mandanten D der Aufgabe, Empfaengermandant X (Intake #153, Entscheid Punkt 24)
     verify(receipts)
-        .save(org.mockito.ArgumentMatchers.argThat(r -> Long.valueOf(7L).equals(r.getTenantId())));
+        .save(
+            org.mockito.ArgumentMatchers.<TaskReminderReceipt>argThat(
+                r ->
+                    Long.valueOf(7L).equals(r.getTenantId())
+                        && Long.valueOf(9L).equals(r.getRecipientTenantId())));
     verify(scope)
         .emit(
             eq(9L),

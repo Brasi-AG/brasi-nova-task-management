@@ -17,8 +17,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Emittiert genau einmal pro (Mandant, Aufgabe, Empfaenger, Faelligkeitstag) eine DUE-Erinnerung
- * (arch-v2 §5).
+ * Emittiert genau einmal pro (Mandant der Aufgabe, Aufgabe, Empfaengermandant, Empfaenger,
+ * Faelligkeitstag) eine DUE-Erinnerung (arch-v2 §5; Empfaengermandant seit V20, Intake #153).
  *
  * <p><b>Atomizitaet:</b> Receipt-INSERT und DUE-Notification laufen in EINER eigenen Transaktion
  * ({@link Propagation#REQUIRES_NEW}). Der Receipt wird ZUERST gespeichert - ein UNIQUE-Konflikt
@@ -107,13 +107,14 @@ public class DueReminderEmitter {
   /**
    * Wie {@link #emitOnce(long, Long, UUID, LocalDate, String, boolean)}, fuer einen Empfaenger in
    * einer fremden Firma X (Intake #153, Thema 5 Teil 2): die Quittung bleibt im Mandanten der
-   * Aufgabe (eindeutig je Mandant, Aufgabe, Empfaenger und Tag), Benachrichtigung und Signal
-   * entstehen im Mandanten des Empfaengers. Stumm: Signal ja, Benachrichtigung nein.
+   * Aufgabe und traegt den Empfaengermandanten (eindeutig je Mandant, Aufgabe, Empfaengermandant,
+   * Empfaenger und Tag; dieselbe UUID in X und Y erhaelt je eine Erinnerung), Benachrichtigung und
+   * Signal entstehen im Mandanten des Empfaengers. Stumm: Signal ja, Benachrichtigung nein.
    *
    * @param tenantId Mandant D der Aufgabe (Quittung)
    * @param taskId interne Aufgaben-Id
    * @param recipientRef UUID des Empfaengers
-   * @param recipientTenantId Mandant des Empfaengers (D oder X)
+   * @param recipientTenantId Mandant des Empfaengers (D oder X), Teil des Quittungsschluessels
    * @param occurrenceDate Faelligkeitstag
    * @param taskTitle Aufgabentitel (Vorschau/Anzeigetext)
    * @param recipientMuted {@code true}, wenn der Empfaenger die Aufgabe stummgeschaltet hat
@@ -133,6 +134,7 @@ public class DueReminderEmitter {
     receipt.setTenantId(tenantId);
     receipt.setTaskId(taskId);
     receipt.setRecipientRef(recipientRef);
+    receipt.setRecipientTenantId(recipientTenantId);
     receipt.setOccurrenceDate(occurrenceDate);
     receiptRepository.save(receipt);
 

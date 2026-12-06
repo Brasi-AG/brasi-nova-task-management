@@ -1546,6 +1546,17 @@
           "dtoProjections": []
         },
         {
+          "name": "recipientTenantId",
+          "javaType": "java.lang.Long",
+          "source": "PERSISTED",
+          "columnName": "RECIPIENT_TENANT_ID",
+          "nullable": false,
+          "authoritative": true,
+          "label": null,
+          "description": null,
+          "dtoProjections": []
+        },
+        {
           "name": "occurrenceDate",
           "javaType": "java.time.LocalDate",
           "source": "PERSISTED",
