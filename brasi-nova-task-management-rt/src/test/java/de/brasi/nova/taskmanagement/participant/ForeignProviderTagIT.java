@@ -245,11 +245,13 @@ class ForeignProviderTagIT {
   @Test
   @DisplayName(
       "verbundTag_des_dienstleisters_fuer_x_sichtbar_nicht_entfernbar: D setzt Td -> Detail von X"
-          + " zeigt Td mit removable=false, GET /tags von X ohne Td, PATCH tagIds=[] von X -> 204"
-          + " und Td bleibt")
+          + " zeigt Td mit removable=false, GET /tags von X ohne Td (Kontrolle: eigener Tc von X"
+          + " enthalten), PATCH tagIds=[] von X -> 204 und Td bleibt")
   void verbundTag_des_dienstleisters_fuer_x_sichtbar_nicht_entfernbar() throws Exception {
     final MockMvc mvc = buildMvc();
     final UUID td = createGroupTag(mvc, groupAdminD(), "FPT-Td-Verbund-D");
+    // Kontroll-Tag: eigener Verbund-Tag von X, muss im Katalog von X stehen
+    final UUID tc = createGroupTag(mvc, groupAdminX(), "FPT-Tc-Kontrolle-X");
     final UUID task = createTask(mvc, tokenD(), "FPT-Fall1", List.of(td));
     addForeignParticipant(mvc, tokenD(), task, USER_X_REF, TENANT_X_UUID)
         .andExpect(status().isNoContent());
@@ -263,9 +265,12 @@ class ForeignProviderTagIT {
         .as("Td fuer D entfernbar")
         .isTrue();
 
-    assertThat(catalogIds(mvc, tokenX))
-        .as("Td fehlt im Katalog von X")
-        .doesNotContain(td.toString());
+    // Positive Kontrolle zuerst: ohne sie waere "Td fehlt" auch bei leerem Katalog erfuellt.
+    final List<String> catalogX = catalogIds(mvc, tokenX);
+    assertThat(catalogX)
+        .as("Kontrolle: eigener Verbund-Tag Tc im Katalog von X")
+        .contains(tc.toString());
+    assertThat(catalogX).as("Td fehlt im Katalog von X").doesNotContain(td.toString());
 
     perform(mvc, patch(TASKS + "/" + task), tokenX, tagIdsBody(List.of()))
         .andExpect(status().isNoContent());
@@ -408,6 +413,64 @@ class ForeignProviderTagIT {
     assertThat(settingFirmIds(task, gw)).as("Gw von W unveraendert").containsExactly(TENANT_W_ID);
   }
 
+  // ---- Fall 5: fremder Teilnehmer entfernt eigene Tags, nicht die des Dienstleisters --------
+
+  @Test
+  @DisplayName(
+      "fremder_teilnehmer_entfernt_eigene_tags_nicht_die_von_d: X setzt Tx und Gx an D-Aufgabe mit"
+          + " Gd von D; PATCH [Gx] von X -> 204, Tx inaktiv; PATCH [] von X -> 204, Gx inaktiv;"
+          + " Gd von D bleibt jeweils aktiv; kein Verlauf zu Tx")
+  void fremder_teilnehmer_entfernt_eigene_tags_nicht_die_von_d() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String txName = "FPT-Tx-Flieder-Entfernen";
+    final UUID tx = createGroupTag(mvc, groupAdminX(), txName);
+    final UUID gx = createGlobalTag(mvc, tagAdminD(), "FPT-Gx-Rost-Entfernen");
+    final UUID gd = createGlobalTag(mvc, tagAdminD(), "FPT-Gd-Kiesel-Entfernen");
+    final String tokenD = tokenD();
+    final String tokenX = tokenX();
+    final UUID task = createTask(mvc, tokenD, "FPT-Fall5", List.of(gd));
+    addForeignParticipant(mvc, tokenD, task, USER_X_REF, TENANT_X_UUID)
+        .andExpect(status().isNoContent());
+
+    perform(mvc, patch(TASKS + "/" + task), tokenX, tagIdsBody(List.of(tx, gx)))
+        .andExpect(status().isNoContent());
+    assertThat(settingFirmIds(task, tx)).as("Vorbedingung: Tx von X").containsExactly(TENANT_X_ID);
+    assertThat(settingFirmIds(task, gx)).as("Vorbedingung: Gx von X").containsExactly(TENANT_X_ID);
+    assertThat(settingFirmIds(task, gd)).as("Vorbedingung: Gd von D").containsExactly(TENANT_D_ID);
+
+    // Gegenprobe vorab: X sieht Gd von D, darf es aber nicht entfernen
+    final JsonNode gdForX = detailTag(mvc, tokenX, task, gd);
+    assertThat(gdForX).as("Gd im Detail von X").isNotNull();
+    assertThat(gdForX.path("removable").asBoolean()).as("Gd fuer X nicht entfernbar").isFalse();
+
+    // X entfernt den eigenen Verbund-Tag Tx, behaelt Gx (Wunschmenge der eigenen Zuordnungen)
+    perform(mvc, patch(TASKS + "/" + task), tokenX, tagIdsBody(List.of(gx)))
+        .andExpect(status().isNoContent());
+    assertThat(settingFirmIds(task, tx)).as("Tx von X nicht mehr aktiv").isEmpty();
+    assertThat(settingFirmIds(task, gx)).as("Gx von X bleibt").containsExactly(TENANT_X_ID);
+    assertThat(settingFirmIds(task, gd)).as("Gd von D bleibt").containsExactly(TENANT_D_ID);
+    assertThat(detailTag(mvc, tokenX, task, tx)).as("Tx nicht mehr im Detail von X").isNull();
+
+    // X entfernt den eigenen globalen Tag Gx; Gd ist nicht in der Wunschmenge und bleibt trotzdem
+    perform(mvc, patch(TASKS + "/" + task), tokenX, tagIdsBody(List.of()))
+        .andExpect(status().isNoContent());
+    assertThat(settingFirmIds(task, gx)).as("Gx von X nicht mehr aktiv").isEmpty();
+    assertThat(settingFirmIds(task, tx)).as("Tx bleibt inaktiv").isEmpty();
+    assertThat(settingFirmIds(task, gd))
+        .as("Gd von D nach PATCH [] von X unveraendert aktiv")
+        .containsExactly(TENANT_D_ID);
+    assertThat(assignmentTenantIds(task))
+        .as("einzige aktive Zuordnung: Gd im Mandanten D")
+        .containsExactly(TENANT_D_ID);
+    assertThat(detailTag(mvc, tokenX, task, gx)).as("Gx nicht mehr im Detail von X").isNull();
+    assertThat(detailTag(mvc, tokenD, task, gd).path("removable").asBoolean())
+        .as("Gd fuer D weiterhin entfernbar")
+        .isTrue();
+
+    // Entscheid E1: auch das Entfernen des fuer D verborgenen Tx hinterlaesst keinen Verlauf in D
+    assertThat(historyRows(taskDbId(task), txName)).as("kein Verlauf zu Tx").isZero();
+  }
+
   // ---- Hilfsmethoden -------------------------------------------------------------------------
 
   private MockMvc buildMvc() {
@@ -527,7 +590,11 @@ class ForeignProviderTagIT {
     return null;
   }
 
-  /** Tag-IDs aus GET /api/v1/tags: HAL, plain CollectionModel oder flaches Array. */
+  /**
+   * Tag-IDs aus GET /api/v1/tags: HAL ({@code _embedded.tags}), plain CollectionModel ({@code
+   * content}) oder flaches Array. Jede andere Antwortform (auch HAL ohne {@code _embedded}) laesst
+   * den Test scheitern, statt still eine leere Liste zu liefern; ebenso ein Eintrag ohne id.
+   */
   private static List<String> catalogIds(final MockMvc mvc, final String token) throws Exception {
     final String body =
         perform(mvc, get(TAGS), token, null)
@@ -536,16 +603,22 @@ class ForeignProviderTagIT {
             .getResponse()
             .getContentAsString();
     final JsonNode root = OM.readTree(body);
-    JsonNode items = OM.createArrayNode();
+    final JsonNode items;
     if (root.isArray()) {
       items = root;
     } else if (root.path("_embedded").path("tags").isArray()) {
       items = root.path("_embedded").path("tags");
     } else if (root.path("content").isArray()) {
       items = root.path("content");
+    } else {
+      throw new AssertionError("Unbekannte Antwortform von GET " + TAGS + ": " + body);
     }
     final List<String> ids = new ArrayList<>();
-    items.forEach(n -> ids.add(n.path("id").asText()));
+    for (final JsonNode item : items) {
+      final String id = item.path("id").asText();
+      assertThat(id).as("Katalogeintrag ohne id: " + item).isNotBlank();
+      ids.add(id);
+    }
     return ids;
   }
 
