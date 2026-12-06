@@ -1,6 +1,7 @@
 package de.brasi.nova.taskmanagement.inbox;
 
 import de.brasi.nova.taskmanagement.participant.ForeignParticipantPolicy;
+import de.brasi.nova.taskmanagement.participant.UserStateService;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
@@ -22,6 +23,12 @@ import org.springframework.stereotype.Component;
  * <p>Die Listen gelten zum Stand jetzt, nicht zum {@code asOf} eines Snapshots: endet eine
  * Beziehung zwischen zwei Seiten, verschieben sich Treffer (wie bei {@code visibleTagOwnerIds}).
  *
+ * <p>Selbstheilung: aktive und „done“-Sichten verlangen den State des Nutzers in X. Fremde
+ * Beteiligungen, die vor dem Thema angelegt wurden, haben ihn nicht; {@link #resolve} legt ihn fuer
+ * die aktiven fremden Zeilen laufender Beziehungen idempotent an, bevor die Abfragen laufen. Das
+ * geschieht im Kontext-Mandanten X, schreibt nur {@code TASK_USER_STATE} und sperrt keine Aufgabe
+ * (Sperrfolge: State vor Aufgabe bleibt unberuehrt).
+ *
  * <p>Leere Listen werden durch den Sentinel {@link #NONE} ersetzt (MSSQL kennt kein {@code IN ()}).
  * Fail-closed: ohne Mandantenkontext oder ohne Nutzer sind beide Listen {@link #NONE}.
  */
@@ -33,18 +40,22 @@ public class ForeignInboxScope {
 
   private final TaskParticipantQueryRepository participantQueryRepository;
   private final ForeignParticipantPolicy policy;
+  private final UserStateService userStateService;
 
   /**
    * Konstruktor-Injektion.
    *
    * @param participantQueryRepository Lesezugriff auf die fremden Teilnehmerzeilen
    * @param policy Bewertung der Beziehung zwischen Eigentuemer-Mandant und Firma
+   * @param userStateService Anlage fehlender States (Selbstheilung)
    */
   public ForeignInboxScope(
       final TaskParticipantQueryRepository participantQueryRepository,
-      final ForeignParticipantPolicy policy) {
+      final ForeignParticipantPolicy policy,
+      final UserStateService userStateService) {
     this.participantQueryRepository = participantQueryRepository;
     this.policy = policy;
+    this.userStateService = userStateService;
   }
 
   /**
@@ -71,7 +82,25 @@ public class ForeignInboxScope {
         ended.add(ownerTenantId);
       }
     }
+    if (!active.isEmpty()) {
+      ensureMissingStates(userRef, firmTenantId, active);
+    }
     return new ForeignOwners(orNone(active), orNone(ended));
+  }
+
+  /**
+   * Legt fehlende States aktiver fremder Beteiligungen in der Firma des Nutzers an (Selbstheilung):
+   * je Aufgabe der laufenden Eigentuemer, zu der der Nutzer aktiv beteiligt ist, aber keinen State
+   * in X hat. Idempotent und nebenlaeufig sicher: {@link UserStateService#ensure} faengt eine
+   * parallele Erstanlage (Unique-Key) ab. Laeuft im Kontext-Mandanten X.
+   */
+  private void ensureMissingStates(
+      final UUID userRef, final Long firmTenantId, final List<Long> activeOwnerIds) {
+    final List<Long> taskIds =
+        participantQueryRepository.findForeignTaskIdsWithoutState(userRef, activeOwnerIds);
+    for (final Long taskId : taskIds) {
+      userStateService.ensure(taskId, userRef, firmTenantId, List.of());
+    }
   }
 
   private static List<Long> orNone(final List<Long> ids) {

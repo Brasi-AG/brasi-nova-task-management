@@ -5915,6 +5915,60 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
+      "Selbstheilung: aktive fremde Zeile ohne State in X erneut aufgenommen -> State in X per"
+          + " ensure angelegt, Zeile unveraendert, kein Verlauf, keine Benachrichtigung, kein Bump")
+  void i153_foreign_active_row_without_state_gets_state_in_firm() {
+    final Long taskId = 15324L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    final TaskParticipant active = foreignRow(taskId, false);
+    when(participantQueryRepository.findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF))
+        .thenReturn(List.of(active));
+    final List<String> calls = recordPersonalCalls();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              calls.add("stateRead:" + inv.getArgument(1) + "@" + contextTenant());
+              return new ArrayList<TaskUserState>();
+            })
+        .when(userStateQueryRepository)
+        .findByTaskIdAndUserRef(any(), any());
+
+    service.addParticipants(
+        task.getUuid(),
+        new ParticipantAddInput(List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    assertThat(calls)
+        .containsSubsequence(
+            inCtx("stateRead", FOREIGN_REF, FIRM_X_ID), at("state.ensure", FOREIGN_REF, FIRM_X_ID));
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+    verify(taskHistoryService, never()).record(any(), any(), any(), any(), any());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    verify(personalScope, never()).bumpAndSignal(any());
+    assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "Selbstheilung: aktive fremde Zeile mit vorhandenem State -> kein ensure, keine Schreibung")
+  void i153_foreign_active_row_with_state_writes_nothing() {
+    final Long taskId = 15325L;
+    final Task task = foreignStubTask(taskId, true);
+    stubUserDirectory(true);
+    final TaskParticipant active = foreignRow(taskId, false);
+    when(participantQueryRepository.findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF))
+        .thenReturn(List.of(active));
+    recordPersonalCalls();
+
+    service.addParticipants(
+        task.getUuid(),
+        new ParticipantAddInput(List.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    verify(userStateService, never()).ensure(any(), any(), any(), any());
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+  }
+
+  @Test
+  @DisplayName(
       "Teil 2: fremde ausgetretene Zeile erneut aufgenommen -> State in X reaktiviert (nicht"
           + " ensure), PARTICIPANT und Bump in X")
   void i153_foreign_participant_readded_reactivates_state_in_firm() {

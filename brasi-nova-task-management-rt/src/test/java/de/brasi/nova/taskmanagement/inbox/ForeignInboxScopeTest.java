@@ -1,12 +1,16 @@
 package de.brasi.nova.taskmanagement.inbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.participant.AdmissionReason;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipantPolicy;
+import de.brasi.nova.taskmanagement.participant.UserStateService;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.api.security.tenant.TenantInfo;
@@ -33,7 +37,9 @@ class ForeignInboxScopeTest {
   private final TaskParticipantQueryRepository participantQueryRepository =
       mock(TaskParticipantQueryRepository.class);
   private final ForeignParticipantPolicy policy = mock(ForeignParticipantPolicy.class);
-  private final ForeignInboxScope scope = new ForeignInboxScope(participantQueryRepository, policy);
+  private final UserStateService userStateService = mock(UserStateService.class);
+  private final ForeignInboxScope scope =
+      new ForeignInboxScope(participantQueryRepository, policy, userStateService);
 
   @AfterEach
   void clearTenant() {
@@ -105,6 +111,54 @@ class ForeignInboxScopeTest {
     assertThat(owners.activeOwnerIds()).isEqualTo(ForeignInboxScope.NONE);
     assertThat(owners.endedOwnerIds()).isEqualTo(ForeignInboxScope.NONE);
     verifyNoInteractions(participantQueryRepository, policy);
+  }
+
+  @Test
+  @DisplayName(
+      "Selbstheilung: aktive fremde Beteiligung ohne State in X -> State je Aufgabe in X angelegt,"
+          + " vor der Rueckgabe, nur fuer laufende Eigentuemer")
+  void missingStatesAreEnsuredForActiveOwners() {
+    inTenantX();
+    when(participantQueryRepository.findForeignTaskTenantIds(USER)).thenReturn(List.of(D1, D2));
+    when(policy.currentReason(D1, X)).thenReturn(Optional.empty());
+    when(policy.currentReason(D2, X)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(participantQueryRepository.findForeignTaskIdsWithoutState(USER, List.of(D2)))
+        .thenReturn(List.of(101L, 102L));
+
+    final ForeignInboxScope.ForeignOwners owners = scope.resolve(USER);
+
+    assertThat(owners.activeOwnerIds()).containsExactly(D2);
+    verify(participantQueryRepository).findForeignTaskIdsWithoutState(USER, List.of(D2));
+    verify(userStateService).ensure(101L, USER, X, List.of());
+    verify(userStateService).ensure(102L, USER, X, List.of());
+  }
+
+  @Test
+  @DisplayName("Selbstheilung: alle States vorhanden -> nichts angelegt")
+  void noMissingStatesWritesNothing() {
+    inTenantX();
+    when(participantQueryRepository.findForeignTaskTenantIds(USER)).thenReturn(List.of(D1));
+    when(policy.currentReason(D1, X)).thenReturn(Optional.of(AdmissionReason.PROVIDER));
+    when(participantQueryRepository.findForeignTaskIdsWithoutState(USER, List.of(D1)))
+        .thenReturn(List.of());
+
+    scope.resolve(USER);
+
+    verify(participantQueryRepository).findForeignTaskIdsWithoutState(USER, List.of(D1));
+    verifyNoInteractions(userStateService);
+  }
+
+  @Test
+  @DisplayName("Selbstheilung: nur beendete Beziehung -> weder Abfrage noch Anlage")
+  void endedRelationDoesNotHeal() {
+    inTenantX();
+    when(participantQueryRepository.findForeignTaskTenantIds(USER)).thenReturn(List.of(D1));
+    when(policy.currentReason(D1, X)).thenReturn(Optional.empty());
+
+    scope.resolve(USER);
+
+    verify(participantQueryRepository, never()).findForeignTaskIdsWithoutState(any(), any());
+    verifyNoInteractions(userStateService);
   }
 
   @Test

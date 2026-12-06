@@ -1607,9 +1607,17 @@ public class AssigneeService {
               "Die Person kann nicht als Beteiligter gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten.");
       rows.put(ref, row);
-      if (row.isEmpty() || !isActiveRow(row.get())) {
+      final boolean admit = row.isEmpty() || !isActiveRow(row.get());
+      // Selbstheilung (Thema tm-foreign-participants-inbox): auch eine aktive fremde Zeile braucht
+      // ihren State in X; vor diesem Thema angelegte Zeilen haben ihn nicht. Er wird hier vorab
+      // gelesen (Reads vor der ersten Schreibung) und in addSingleParticipant bei Bedarf angelegt.
+      final boolean foreignActive =
+          !admit && foreignFirm != null && foreignFirm.longValue() != tenantId;
+      if (admit || foreignActive) {
         states.put(
             ref, readStates(taskId, ref, tenantId, foreignFirm == null ? tenantId : foreignFirm));
+      }
+      if (admit) {
         candidates.add(ref);
       }
     }
@@ -1692,7 +1700,23 @@ public class AssigneeService {
     if (existing.isPresent()) {
       final TaskParticipant p = existing.get();
       if (isActiveRow(p)) {
-        // (a) aktive Zeile (Creator / Assignee / Teilnehmer) -> idempotenter SKIP, keine Mutation.
+        // (a) aktive Zeile (Creator / Assignee / Teilnehmer) -> idempotenter SKIP, keine Mutation
+        // an der Zeile. Selbstheilung: fehlt einer aktiven fremden Zeile der State in X (vor dem
+        // Thema angelegt), wird er jetzt dort angelegt, sonst bliebe die Aufgabe in der Inbox
+        // unsichtbar. Keine Zeilenaenderung, daher kein Verlauf und kein Generation-Bump (false).
+        if (foreign && state != null && state.isEmpty()) {
+          personalScope.inTenantOf(
+              firmTenantId,
+              () -> {
+                userStateService.ensure(taskId, ref, firmTenantId, state);
+              });
+          log.debug(
+              "AssigneeService.addParticipants: fehlender State von {} fuer Task {} in Mandant {}"
+                  + " nachgezogen.",
+              ref,
+              taskId,
+              firmTenantId);
+        }
         return false;
       }
       // (b) ausgetretene ODER inaktive (DEACTIVE) PERSON-Zeile -> als REINEN Teilnehmer

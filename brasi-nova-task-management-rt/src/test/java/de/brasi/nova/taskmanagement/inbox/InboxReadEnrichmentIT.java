@@ -336,7 +336,7 @@ class InboxReadEnrichmentIT {
             new AuditTimeConverter("Europe/Berlin"),
             generation,
             null,
-            new ForeignInboxScope(null, null) {
+            new ForeignInboxScope(null, null, null) {
               @Override
               public ForeignOwners resolve(final UUID userRef) {
                 return new ForeignOwners(NONE, NONE);

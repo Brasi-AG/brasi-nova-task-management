@@ -166,6 +166,13 @@ class ForeignParticipantInboxIT {
   private static final String USER_X4_NAME = "Xenia Vier";
   private static final long USER_X4_DB_ID = 1624L;
 
+  /** Szenario 6: Bestandszeile ohne State (Selbstheilung). */
+  private static final UUID USER_X5_REF = UUID.randomUUID();
+
+  private static final String USER_X5_LOGIN = "foreign-inbox-user-x5@brasi.de";
+  private static final String USER_X5_NAME = "Xaver Fuenf";
+  private static final long USER_X5_DB_ID = 1626L;
+
   /** Szenario 4: beendete Beziehung (Firma W). */
   private static final UUID USER_W_REF = UUID.randomUUID();
 
@@ -253,6 +260,7 @@ class ForeignParticipantInboxIT {
     seedBenutzerIfAbsent(jt, USER_X2_DB_ID, USER_X2_REF, USER_X2_LOGIN, USER_X2_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_X3_DB_ID, USER_X3_REF, USER_X3_LOGIN, USER_X3_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_X4_DB_ID, USER_X4_REF, USER_X4_LOGIN, USER_X4_NAME, TENANT_X_ID);
+    seedBenutzerIfAbsent(jt, USER_X5_DB_ID, USER_X5_REF, USER_X5_LOGIN, USER_X5_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_W_DB_ID, USER_W_REF, USER_W_LOGIN, USER_W_NAME, TENANT_W_ID);
     tagRef = seedGlobalTag(jt, TAG_DB_ID, "Foreign-Inbox-IT-Tag");
   }
@@ -477,6 +485,44 @@ class ForeignParticipantInboxIT {
     assertThat(userStateRowsOf(USER_X4_REF, TENANT_X_ID)).isPositive();
     assertThat(generation(USER_X4_REF, TENANT_D_ID)).isZero();
     assertThat(notificationRowsOf(USER_X4_REF, TENANT_D_ID)).isZero();
+  }
+
+  // ---- (6) Selbstheilung: Bestandszeile ohne State in X --------------------------------------
+
+  @Test
+  @DisplayName(
+      "legacy_row_without_state_heals_into_active_inbox: aktive fremde Zeile ohne State in X (vor"
+          + " dem Thema angelegt) erscheint nach dem ersten Lesen in der aktiven Inbox, der State"
+          + " liegt danach genau einmal in X, ein weiteres Lesen aendert nichts")
+  void legacy_row_without_state_heals_into_active_inbox() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createAssignedTask(mvc, "Foreign-Inbox-Bestand", USER_X5_REF);
+    final long taskDbId = taskDbId(taskId);
+    // Bestandszeile von vor dem Thema nachstellen: die Teilnehmerzeile bleibt, der State fehlt.
+    jdbcTemplate.update(
+        "DELETE FROM [dbo].[TASK_USER_STATE] WHERE TASK_ID = ? AND USER_REF = ? AND TENANT_ID = ?",
+        taskDbId,
+        USER_X5_REF,
+        TENANT_X_ID);
+    assertThat(userStateRows(taskDbId, USER_X5_REF, TENANT_X_ID)).as("State entfernt").isZero();
+    final String token = tokenX(USER_X5_REF, USER_X5_LOGIN);
+
+    final JsonNode page = getJson(mvc, token, "/api/v1/tasks");
+
+    assertThat(findById(itemsOf(page, "tasks"), taskId))
+        .as("selbstgeheilt: Aufgabe in der aktiven Inbox. Body=" + page)
+        .isNotNull();
+    assertThat(userStateRows(taskDbId, USER_X5_REF, TENANT_X_ID))
+        .as("State in X angelegt")
+        .isEqualTo(1);
+    assertThat(userStateRows(taskDbId, USER_X5_REF, TENANT_D_ID)).as("nichts in D").isZero();
+    final JsonNode snapshot = getJson(mvc, token, "/api/v1/tasks/snapshot");
+    assertThat(findById(snapshot.path("tasks").path("items"), taskId))
+        .as("auch im Snapshot. Body=" + snapshot)
+        .isNotNull();
+    assertThat(userStateRows(taskDbId, USER_X5_REF, TENANT_X_ID))
+        .as("idempotent: weiterhin genau ein State")
+        .isEqualTo(1);
   }
 
   // ---- Hilfsmethoden -------------------------------------------------------------------------
