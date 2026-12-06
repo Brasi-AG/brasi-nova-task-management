@@ -2199,6 +2199,68 @@ class CommentServiceTest {
                 c -> c.contains(X_ASSIGNEE) && c.contains(X_LOUD)));
   }
 
+  /** Zweite fremde Firma fuer Personen, die in zwei Firmen fremde Beteiligte sind. */
+  private static final long FIRM_Y = 889L;
+
+  @Test
+  @DisplayName(
+      "#153 COMMENT: dieselbe Person ist fremder Assignee in zwei Firmen -> je Firma eine"
+          + " Benachrichtigung, Bump und Signal in beiden")
+  void i153_comment_same_person_foreign_assignee_in_two_firms_is_notified_in_both() {
+    final Long taskId = 5930L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    final List<String> emitted = captureEmitTenants();
+    when(foreignRecipientReader.assigneeRecipients(taskId, TENANT_ID))
+        .thenReturn(
+            foreignRecipients(
+                java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE), FIRM_Y, List.of(X_ASSIGNEE)),
+                java.util.Map.of()));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(java.util.Map.of(FIRM_X, List.of(X_ASSIGNEE), FIRM_Y, List.of(X_ASSIGNEE)));
+
+    service.createComment(taskUuid, input("Hallo."));
+
+    assertThat(emitted)
+        .containsExactly(
+            FIRM_X + "/" + X_ASSIGNEE + "/" + NotificationTypeCodes.COMMENT,
+            FIRM_Y + "/" + X_ASSIGNEE + "/" + NotificationTypeCodes.COMMENT);
+    verify(inboxGenerationService)
+        .bumpSorted(eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+    verify(inboxGenerationService)
+        .bumpSorted(eq(FIRM_Y), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+    verify(inboxSignalService)
+        .invalidate(eq(FIRM_X), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+    verify(inboxSignalService)
+        .invalidate(eq(FIRM_Y), org.mockito.ArgumentMatchers.argThat(c -> c.contains(X_ASSIGNEE)));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 gleiche Person: MENTION in Firma X verdraengt dort das COMMENT, in Firma Y bleibt das"
+          + " COMMENT")
+  void i153_same_person_mentioned_in_firm_x_and_assignee_in_both_firms() {
+    final Long taskId = 5931L;
+    final UUID taskUuid = stubOpenTask(taskId);
+    when(foreignParticipationService.check(taskId, TENANT_ID, X_MEMBER))
+        .thenReturn(activeInFirmX(false));
+    when(foreignRecipientReader.assigneeRecipients(taskId, TENANT_ID))
+        .thenReturn(
+            foreignRecipients(
+                java.util.Map.of(FIRM_X, List.of(X_MEMBER), FIRM_Y, List.of(X_MEMBER)),
+                java.util.Map.of()));
+    when(foreignRecipientReader.readers(taskId, TENANT_ID))
+        .thenReturn(java.util.Map.of(FIRM_X, List.of(X_MEMBER), FIRM_Y, List.of(X_MEMBER)));
+    final List<String> emitted = captureEmitTenants();
+
+    service.createComment(
+        taskUuid, new CommentCreateInput("Hallo.", null, List.of(X_MEMBER), List.of()));
+
+    assertThat(emitted)
+        .containsExactly(
+            FIRM_X + "/" + X_MEMBER + "/" + NotificationTypeCodes.MENTION,
+            FIRM_Y + "/" + X_MEMBER + "/" + NotificationTypeCodes.COMMENT);
+  }
+
   @Test
   @DisplayName("#153 REPLY an fremden Elternautor landet in seiner Firma X")
   void i153_reply_to_foreign_parent_author_lands_in_firm_x() {

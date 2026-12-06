@@ -515,12 +515,15 @@ public class CommentService {
     }
 
     // Fremde Benachrichtigungen (Intake #153, Thema 5 Teil 2) nach den eigenen, in der Firma X
-    // des Empfaengers, sortiert nach (Mandant, Person). Je Person genau eine: REPLY vor MENTION vor
-    // COMMENT, kein Selbst-Ping (Regeln wie bei eigenen Empfaengern).
+    // des Empfaengers, sortiert nach (Mandant, Person). Je (Firma, Person) genau eine: REPLY vor
+    // MENTION vor COMMENT, kein Selbst-Ping (Regeln wie bei eigenen Empfaengern). Dieselbe Person
+    // kann in mehreren Firmen fremde Beteiligte sein und bekommt dann in jeder Firma ihre eigene
+    // Benachrichtigung; die Zusammenfassung laeuft deshalb ueber (Mandant, UUID), nicht nur ueber
+    // die UUID.
     final List<ForeignNotice> foreignNotices = new ArrayList<>();
-    final Set<UUID> foreignNotified = new HashSet<>();
+    final Set<ForeignTarget> foreignNotified = new HashSet<>();
     if (replyRecipient != null && foreignReplyFirm != null) {
-      foreignNotified.add(replyRecipient);
+      foreignNotified.add(new ForeignTarget(foreignReplyFirm, replyRecipient));
       foreignNotices.add(
           new ForeignNotice(
               foreignReplyFirm,
@@ -530,7 +533,7 @@ public class CommentService {
     }
     foreignMentionTargets.forEach(
         (ref, firm) -> {
-          if (foreignNotified.add(ref)) {
+          if (foreignNotified.add(new ForeignTarget(firm, ref))) {
             foreignNotices.add(
                 new ForeignNotice(
                     firm,
@@ -543,7 +546,7 @@ public class CommentService {
         (firm, refs) ->
             refs.stream()
                 .filter(ref -> !ref.equals(actorRef))
-                .filter(foreignNotified::add)
+                .filter(ref -> foreignNotified.add(new ForeignTarget(firm, ref)))
                 .forEach(
                     ref ->
                         foreignNotices.add(
@@ -600,6 +603,15 @@ public class CommentService {
    * @param text Anzeigetext
    */
   private record ForeignNotice(long tenantId, UUID ref, String typeCode, String text) {}
+
+  /**
+   * Schluessel der Zusammenfassung fremder Empfaenger: dieselbe Person kann in mehreren Firmen
+   * fremde Beteiligte sein, daher zaehlt (Mandant, UUID) und nicht die UUID allein.
+   *
+   * @param tenantId Mandant X der Person
+   * @param ref UUID der Person
+   */
+  private record ForeignTarget(long tenantId, UUID ref) {}
 
   /**
    * Speichert die Anhaenge eines neuen Kommentars (Intake #152 B2). Laeuft in der Transaktion von
