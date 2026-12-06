@@ -18,7 +18,6 @@ import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
 import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
-import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.PersonalScope;
@@ -46,6 +45,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -310,25 +310,22 @@ public class CommentService {
         .readers(taskId, tenantId)
         .forEach((firm, refs) -> readers.computeIfAbsent(firm, f -> new HashSet<>()).addAll(refs));
 
-    // REPLY-Empfaenger VOR dem TASK-save bestimmen: der Eltern-Autor erhaelt genau dann eine REPLY-
-    // Benachrichtigung, wenn er nicht der Akteur und aktiver WRITE-Member ist (sonst kein Ping an
-    // eine verlassene/fremde Task). Die WRITE-Pruefung ist ein reiner EXISTS-Read.
-    UUID replyRecipient = null;
-    Long foreignReplyFirm = null;
+    // REPLY-Empfaenger VOR dem TASK-save bestimmen, je (Mandant, UUID): der Eltern-Autor u erhaelt
+    // eine REPLY in D, wenn er aktiver WRITE-Member in D ist, und zusaetzlich je Firma X, in der er
+    // laufendes, nicht ausgetretenes fremdes Mitglied ist (writableFirms, gleiche Quelle wie der
+    // Guard; Intake #153 B3, F3: die Firma des Elternautors ist am Kommentar nicht gespeichert).
+    // Sonst kein Ping an eine verlassene/fremde Task. Antwort auf den eigenen Kommentar: keine
+    // REPLY, Vergleich nur ueber die UUID (F2, Entscheid #153 Punkt 24). Reine Reads.
+    final Set<Recipient> replyRecipients = new TreeSet<>();
     if (parentComment != null) {
       final UUID parentAuthor = parentComment.getAuthorRef();
       if (!actorRef.equals(parentAuthor)) {
         if (membershipGuard.isWriteMember(taskId, parentAuthor, tenantId)) {
-          replyRecipient = parentAuthor;
-        } else {
-          // Fremder Elternautor (Intake #153, Thema 5 Teil 2): REPLY in seiner Firma X, nur als
-          // laufendes, nicht ausgetretenes fremdes Mitglied (gleiche Quelle wie der Guard).
-          final ForeignParticipation participation =
-              foreignParticipationService.check(taskId, tenantId, parentAuthor);
-          if (participation != null && participation.mayWrite()) {
-            replyRecipient = parentAuthor;
-            foreignReplyFirm = participation.firmTenantId();
-          }
+          replyRecipients.add(new Recipient(tenantId, parentAuthor));
+        }
+        for (final Long firm :
+            foreignParticipationService.writableFirms(taskId, tenantId, parentAuthor)) {
+          replyRecipients.add(new Recipient(firm, parentAuthor));
         }
       }
     }
@@ -338,28 +335,22 @@ public class CommentService {
     // sind explizite Ziel-GUIDs des Clients (NICHT aus dem Text geparst); erwaehnte Abteilungen
     // loest der Dienst ueber die lokale Projektion auf (400 bei
     // unbekannter/inaktiver Abteilung oder ueber der Personengrenze, dann ist nichts geschrieben).
-    // Nur aktive Mandanten-Nutzer; Selbst-Notify und REPLY-Vorrang (excludedRecipient) sind
-    // herausgefiltert; WRITE-Mitglieder sind Ziel. Erwaehnte Nicht-Mitglieder nimmt der Dienst
+    // Nur aktive Mandanten-Nutzer und laufende fremde Schreibmitglieder; Selbst-Notify und
+    // REPLY-Vorrang (Ausschlussmenge replyRecipients je (Mandant, UUID)) sind herausgefiltert;
+    // WRITE-Mitglieder sind Ziel. Erwaehnte Nicht-Mitglieder nimmt der Dienst
     // unter
     // dem Recht von POST /participants als Beteiligte auf (Intake #156): das sind Teilnehmer- und
     // State-Writes und gehoeren deshalb VOR den TASK-save (Mitgliedschaft vor Aufgabe, wie bei
     // updateAssignees); der sortierte Generation-Bump folgt NACH dem save, gemeinsam mit den
     // uebrigen Lesern (readerRefs). Die Aufgenommenen bekommen NUR die MENTION unten, keine
     // PARTICIPANT-Benachrichtigung; ein Mute bleibt (MENTION ist ohnehin davon ausgenommen).
-    final UUID finalReplyRecipient = replyRecipient;
-    // REPLY-Vorrang je (Mandant, UUID): der REPLY-Empfaenger in D oder in seiner Firma X.
-    final Set<Recipient> replyExcluded =
-        replyRecipient == null
-            ? Set.of()
-            : Set.of(
-                new Recipient(
-                    foreignReplyFirm != null ? foreignReplyFirm : tenantId, replyRecipient));
+    // REPLY-Vorrang je (Mandant, UUID): jeder REPLY-Empfaenger (in D und in jeder Firma X).
     final MentionRecipientService.Candidates mentionCandidates =
         mentionRecipientService.resolve(
             taskId,
             tenantId,
             actorRef,
-            replyExcluded,
+            replyRecipients,
             input.mentions(),
             input.divisionMentions());
 
@@ -395,7 +386,7 @@ public class CommentService {
     // (die Aufnahme ist die erste Schreibung des Pfads).
     final MentionRecipients mentions = mentionRecipientService.admit(mentionCandidates);
     final Set<UUID> mentionTargets = mentions.notifyTargets();
-    final Map<UUID, Long> foreignMentionTargets = mentions.foreignTargets();
+    final Set<Recipient> foreignMentionTargets = mentions.foreignTargets();
     readerRefs.addAll(mentions.admitted());
 
     // Test-Seam: deterministische Synchronisation der Nebenlaeufigkeits-ITs GENAU NACH den
@@ -456,15 +447,19 @@ public class CommentService {
 
     // Benachrichtigungs-Fan-out (NACH dem TASK-save) aus den VOR dem save geladenen Mengen -
     // Deduplizierung + kein Selbst-Notify. Die Empfaenger-Filterung (Self-Exclusion, REPLY-Vorrang,
-    // WRITE-Member) ist bereits in replyRecipient/mentionTargets/assigneeRefs materialisiert; hier
+    // WRITE-Member) ist bereits in replyRecipients/mentionTargets/assigneeRefs materialisiert; hier
     // folgt nur noch der Emit. So lesen die Membership-/Assignee-SELECTs nicht unter dem TASK-save-
     // X-Lock gegen einen Exit mit umgekehrter Lock-Reihenfolge (Intake #136).
 
-    // REPLY (nur bei Reply-Kommentar): an den Eltern-Autor, sofern aktiver WRITE-Member und nicht
-    // der Akteur (Standard-Selfservice Slice 3/Auflage 4; bereits oben geprueft).
-    if (replyRecipient != null && foreignReplyFirm == null) {
+    // REPLY (nur bei Reply-Kommentar): an den Eltern-Autor in D, sofern aktiver WRITE-Member in D
+    // und nicht der Akteur (Standard-Selfservice Slice 3/Auflage 4; bereits oben geprueft). Die
+    // fremden REPLY je Firma X folgen unten.
+    for (final Recipient reply : replyRecipients) {
+      if (reply.tenantId() != tenantId) {
+        continue;
+      }
       notificationService.emit(
-          replyRecipient,
+          reply.ref(),
           taskId,
           NotificationTypeCodes.REPLY,
           NotificationSeverityCodes.INFO,
@@ -472,7 +467,7 @@ public class CommentService {
           task.getTitle(),
           actorRef);
       log.debug(
-          "CommentService.createComment: REPLY-Benachrichtigung an {} emittiert.", replyRecipient);
+          "CommentService.createComment: REPLY-Benachrichtigung an {} emittiert.", reply.ref());
     }
 
     // MENTION: an jeden vorab gefilterten Mention-Empfaenger (aktiver WRITE-Member, nicht Akteur,
@@ -493,7 +488,7 @@ public class CommentService {
     // COMMENT (Intake #136): nur fuer Top-Level-Kommentare (parentComment == null). Empfaenger =
     // vorab geladene aktive PERSON-Assignees. Dedup (D4): Self-Exclusion (actorRef == assignee);
     // MENTION/REPLY-Vorrang (ein Assignee, der in DIESEM Create bereits als MENTION-Empfaenger
-    // (mentionTargets) oder REPLY-Empfaenger (finalReplyRecipient) benachrichtigt wurde, bekommt
+    // (mentionTargets) oder REPLY-Empfaenger in D (replyRecipients) benachrichtigt wurde, bekommt
     // kein
     // zusaetzliches COMMENT). REPLY kann bei Top-Level nicht auftreten (parentComment == null);
     // defensiv dennoch geprueft. Keine reinen Participants; ein Creator ausserhalb der
@@ -505,7 +500,7 @@ public class CommentService {
       if (actorRef.equals(assigneeRef)) {
         continue;
       }
-      if (assigneeRef.equals(finalReplyRecipient)) {
+      if (replyRecipients.contains(new Recipient(tenantId, assigneeRef))) {
         continue;
       }
       if (mentionTargets.contains(assigneeRef)) {
@@ -532,26 +527,26 @@ public class CommentService {
     // die UUID.
     final List<ForeignNotice> foreignNotices = new ArrayList<>();
     final Set<Recipient> foreignNotified = new HashSet<>();
-    if (replyRecipient != null && foreignReplyFirm != null) {
-      foreignNotified.add(new Recipient(foreignReplyFirm, replyRecipient));
-      foreignNotices.add(
-          new ForeignNotice(
-              foreignReplyFirm,
-              replyRecipient,
-              NotificationTypeCodes.REPLY,
-              "Es gibt eine neue Antwort auf deinen Kommentar."));
+    for (final Recipient reply : replyRecipients) {
+      if (reply.tenantId() != tenantId && foreignNotified.add(reply)) {
+        foreignNotices.add(
+            new ForeignNotice(
+                reply.tenantId(),
+                reply.ref(),
+                NotificationTypeCodes.REPLY,
+                "Es gibt eine neue Antwort auf deinen Kommentar."));
+      }
     }
-    foreignMentionTargets.forEach(
-        (ref, firm) -> {
-          if (foreignNotified.add(new Recipient(firm, ref))) {
-            foreignNotices.add(
-                new ForeignNotice(
-                    firm,
-                    ref,
-                    NotificationTypeCodes.MENTION,
-                    "Du wurdest in einem Kommentar erwaehnt."));
-          }
-        });
+    for (final Recipient mention : foreignMentionTargets) {
+      if (foreignNotified.add(mention)) {
+        foreignNotices.add(
+            new ForeignNotice(
+                mention.tenantId(),
+                mention.ref(),
+                NotificationTypeCodes.MENTION,
+                "Du wurdest in einem Kommentar erwaehnt."));
+      }
+    }
     foreignAssignees.forEach(
         (firm, refs) ->
             refs.stream()

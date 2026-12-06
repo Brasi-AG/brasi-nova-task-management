@@ -19,6 +19,7 @@ import de.brasi.nova.taskmanagement.notification.NotificationMuteFilter;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
 import de.brasi.nova.taskmanagement.participant.PersonalScope;
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import de.brasi.nova.taskmanagement.participant.UserStateService;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
@@ -1318,13 +1319,15 @@ public class TaskCommandService {
                                   ref,
                                   foreignStatusType,
                                   statusNotificationText(foreignStatusType)))));
-      mentionRecipients
-          .foreignTargets()
-          .forEach(
-              (ref, firm) ->
-                  foreignNotices.add(
-                      new ForeignNotice(
-                          firm, ref, NotificationTypeCodes.MENTION, DESCRIPTION_MENTION_TEXT)));
+      // Fremde MENTION je (Firma X, UUID): dieselbe Person kann in mehreren Firmen stehen.
+      for (final Recipient mention : mentionRecipients.foreignTargets()) {
+        foreignNotices.add(
+            new ForeignNotice(
+                mention.tenantId(),
+                mention.ref(),
+                NotificationTypeCodes.MENTION,
+                DESCRIPTION_MENTION_TEXT));
+      }
       foreignNotices.stream()
           .sorted(
               Comparator.comparingLong(ForeignNotice::tenantId).thenComparing(ForeignNotice::ref))

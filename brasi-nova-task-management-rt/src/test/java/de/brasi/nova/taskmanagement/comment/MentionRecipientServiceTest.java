@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.division.DivisionMentionResolver;
 import de.brasi.nova.taskmanagement.participant.AssigneeService;
+import de.brasi.nova.taskmanagement.participant.Recipient;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.security.TaskMembershipGuard;
@@ -277,13 +278,7 @@ class MentionRecipientServiceTest {
   @Test
   void foreignActiveWriteMemberGetsMentionInFirmXWithoutAdmission() {
     final java.util.UUID foreignRef = java.util.UUID.randomUUID();
-    when(foreignParticipationService.check(42L, 7L, foreignRef))
-        .thenReturn(
-            new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
-                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
-                9L,
-                de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
-                false));
+    when(foreignParticipationService.writableFirms(42L, 7L, foreignRef)).thenReturn(List.of(9L));
 
     final MentionRecipients result =
         serviceWithForeign()
@@ -295,7 +290,7 @@ class MentionRecipientServiceTest {
                 java.util.List.of(foreignRef),
                 java.util.List.of());
 
-    assertThat(result.foreignTargets()).isEqualTo(java.util.Map.of(foreignRef, 9L));
+    assertThat(result.foreignTargets()).containsExactly(new Recipient(9L, foreignRef));
     assertThat(result.notifyTargets()).isEmpty();
     assertThat(result.admitted()).isEmpty();
     verify(assigneeService, never()).addAsParticipants(anyLong(), anyLong(), any());
@@ -305,20 +300,9 @@ class MentionRecipientServiceTest {
   void endedOrExitedForeignMemberGetsNoMention() {
     final java.util.UUID endedRef = java.util.UUID.randomUUID();
     final java.util.UUID exitedRef = java.util.UUID.randomUUID();
-    when(foreignParticipationService.check(42L, 7L, endedRef))
-        .thenReturn(
-            new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
-                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ENDED,
-                9L,
-                null,
-                false));
-    when(foreignParticipationService.check(42L, 7L, exitedRef))
-        .thenReturn(
-            new de.brasi.nova.taskmanagement.participant.ForeignParticipation(
-                de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus.ACTIVE,
-                9L,
-                de.brasi.nova.taskmanagement.participant.AdmissionReason.PROVIDER,
-                true));
+    // Beendete Beziehung und Austritt: writableFirms (Policy) liefert keine Firma.
+    when(foreignParticipationService.writableFirms(42L, 7L, endedRef)).thenReturn(List.of());
+    when(foreignParticipationService.writableFirms(42L, 7L, exitedRef)).thenReturn(List.of());
 
     final MentionRecipients result =
         serviceWithForeign()
@@ -373,8 +357,8 @@ class MentionRecipientServiceTest {
           + " (Y, u)")
   void i153_foreign_mention_excluded_only_for_same_firm() {
     final UUID foreignRef = UUID.randomUUID();
-    when(foreignParticipationService.check(TASK_ID, TENANT_ID, foreignRef))
-        .thenReturn(writableIn(9L));
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, foreignRef))
+        .thenReturn(List.of(9L));
 
     final MentionRecipients sameFirm =
         serviceWithForeign()
@@ -396,7 +380,7 @@ class MentionRecipientServiceTest {
                 List.of());
 
     assertThat(sameFirm.foreignTargets()).isEmpty();
-    assertThat(otherFirm.foreignTargets()).isEqualTo(java.util.Map.of(foreignRef, 9L));
+    assertThat(otherFirm.foreignTargets()).containsExactly(new Recipient(9L, foreignRef));
   }
 
   @Test
@@ -404,8 +388,8 @@ class MentionRecipientServiceTest {
       "#153 B2 Entscheid Punkt 24: der Akteur bekommt keine MENTION, auch nicht als fremdes"
           + " Mitglied einer anderen Firma (Vergleich nur ueber die UUID)")
   void i153_actor_never_mentioned_even_as_foreign_member_of_other_firm() {
-    when(foreignParticipationService.check(TASK_ID, TENANT_ID, ACTOR_REF))
-        .thenReturn(writableIn(9L));
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, ACTOR_REF))
+        .thenReturn(List.of(9L));
 
     final MentionRecipients result =
         serviceWithForeign()
@@ -413,5 +397,108 @@ class MentionRecipientServiceTest {
 
     assertThat(result.foreignTargets()).isEmpty();
     assertThat(result.notifyTargets()).isEmpty();
+  }
+
+  // ---- Intake #153 B3: MENTION je (Mandant, UUID) an alle laufenden Beteiligungen ----
+
+  private static final long FIRM_X = 9L;
+  private static final long FIRM_Y = 10L;
+
+  @Test
+  @DisplayName("#153 B3: u schreibt fremd in X und Y -> MENTION-Ziele (X, u) und (Y, u), sortiert")
+  void i153_foreign_member_in_two_firms_is_target_in_both() {
+    final UUID foreignRef = UUID.randomUUID();
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, foreignRef))
+        .thenReturn(List.of(FIRM_X, FIRM_Y));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(foreignRef), List.of());
+
+    assertThat(result.foreignTargets())
+        .containsExactly(new Recipient(FIRM_X, foreignRef), new Recipient(FIRM_Y, foreignRef));
+    assertThat(result.notifyTargets()).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B3 (F4): u aktiv in D und fremd in X -> eigenes MENTION-Ziel in D und (X, u)")
+  void i153_member_in_task_tenant_and_foreign_in_x_is_target_in_both() {
+    when(userReadRepository.findActiveByUuids(any())).thenReturn(List.of(userWith(MEMBER_REF)));
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, MEMBER_REF))
+        .thenReturn(List.of(FIRM_X));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(MEMBER_REF), List.of());
+
+    assertThat(result.notifyTargets()).containsExactly(MEMBER_REF);
+    assertThat(result.foreignTargets()).containsExactly(new Recipient(FIRM_X, MEMBER_REF));
+  }
+
+  @Test
+  @DisplayName("#153 B3: Beziehung zu Y beendet -> nur (X, u); ueber Y entscheidet writableFirms")
+  void i153_ended_relation_in_y_leaves_only_x() {
+    final UUID foreignRef = UUID.randomUUID();
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, foreignRef))
+        .thenReturn(List.of(FIRM_X));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(TASK_ID, TENANT_ID, ACTOR_REF, Set.of(), List.of(foreignRef), List.of());
+
+    assertThat(result.foreignTargets()).containsExactly(new Recipient(FIRM_X, foreignRef));
+  }
+
+  @Test
+  @DisplayName(
+      "#153 B3: Fremde werden nie aufgenommen; aufgenommen wird nur das Nicht-Mitglied aus D")
+  void i153_foreign_members_are_never_admitted() {
+    final UUID foreignRef = UUID.randomUUID();
+    when(userReadRepository.findActiveByUuids(any()))
+        .thenReturn(List.of(userWith(NON_MEMBER_REF)));
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, foreignRef))
+        .thenReturn(List.of(FIRM_X, FIRM_Y));
+    when(assigneeService.mayAddParticipants()).thenReturn(true);
+    when(assigneeService.addAsParticipants(anyLong(), anyLong(), any()))
+        .thenReturn(List.of(NON_MEMBER_REF));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(
+                TASK_ID,
+                TENANT_ID,
+                ACTOR_REF,
+                Set.of(),
+                List.of(foreignRef, NON_MEMBER_REF),
+                List.of());
+
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<Collection<UUID>> admittedArg = ArgumentCaptor.forClass(Collection.class);
+    verify(assigneeService).addAsParticipants(eq(TASK_ID), eq(TENANT_ID), admittedArg.capture());
+    assertThat(admittedArg.getValue()).containsExactly(NON_MEMBER_REF);
+    assertThat(result.admitted()).containsExactly(NON_MEMBER_REF);
+    assertThat(result.foreignTargets())
+        .containsExactly(new Recipient(FIRM_X, foreignRef), new Recipient(FIRM_Y, foreignRef));
+  }
+
+  @Test
+  @DisplayName("#153 B3: Ausschluss (X, u) laesst (Y, u) als MENTION-Ziel stehen")
+  void i153_exclusion_in_x_keeps_target_in_y() {
+    final UUID foreignRef = UUID.randomUUID();
+    when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, foreignRef))
+        .thenReturn(List.of(FIRM_X, FIRM_Y));
+
+    final MentionRecipients result =
+        serviceWithForeign()
+            .collect(
+                TASK_ID,
+                TENANT_ID,
+                ACTOR_REF,
+                Set.of(new Recipient(FIRM_X, foreignRef)),
+                List.of(foreignRef),
+                List.of());
+
+    assertThat(result.foreignTargets()).containsExactly(new Recipient(FIRM_Y, foreignRef));
   }
 }

@@ -2561,6 +2561,35 @@ class TaskCommandServiceTest {
 
   @Test
   @DisplayName(
+      "#153 B3: Erwaehnung in der Beschreibung erreicht dieselbe Person in Firma X und in Firma Y"
+          + " (je (Mandant, UUID) eine MENTION in der jeweiligen Firma)")
+  void i153_description_mention_reaches_same_person_in_two_firms() {
+    final Long taskId = 594L;
+    final Task task = taskWithId(taskId, UUID.randomUUID());
+    task.setDescription("Alt");
+    when(taskRepository.findByUuid(any())).thenReturn(Optional.of(task));
+    when(taskRepository.save(any(Task.class))).thenReturn(task);
+    final UUID foreignRef = UUID.randomUUID();
+    stubMentions(
+        new MentionRecipients(
+            Set.of(),
+            Set.of(),
+            Set.of(
+                new de.brasi.nova.taskmanagement.participant.Recipient(889L, foreignRef),
+                new de.brasi.nova.taskmanagement.participant.Recipient(FIRM_X, foreignRef))));
+    final List<String> emitted = captureEmitTenants();
+
+    service.patch(
+        task.getUuid(), descriptionPatch(PatchValue.of("Neu"), List.of(foreignRef), null));
+
+    assertThat(emitted)
+        .containsExactly(
+            FIRM_X + "/" + foreignRef + "/" + NotificationTypeCodes.MENTION,
+            889L + "/" + foreignRef + "/" + NotificationTypeCodes.MENTION);
+  }
+
+  @Test
+  @DisplayName(
       "i190_patch_without_mentions_does_not_resolve: PATCH description ohne Erwaehnungen -> weder"
           + " resolve noch admit, keine MENTION (Verhalten wie bisher)")
   void i190_patch_without_mentions_does_not_resolve() {
