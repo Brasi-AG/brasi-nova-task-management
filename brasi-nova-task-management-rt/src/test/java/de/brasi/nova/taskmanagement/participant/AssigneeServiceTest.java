@@ -5484,12 +5484,7 @@ class AssigneeServiceTest {
     assertThat(target.isAssigneeFlag()).isFalse();
     verify(participantQueryRepository).save(target);
     verify(taskHistoryService)
-        .record(
-            taskId,
-            TENANT_ID,
-            ACTOR_REF,
-            HISTORY_PARTICIPANT_REMOVED,
-            FOREIGN_REF.toString());
+        .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_REF.toString());
     verify(taskRepository).save(task);
   }
 

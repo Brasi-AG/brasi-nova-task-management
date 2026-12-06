@@ -508,8 +508,8 @@ public class AssigneeController {
    * aus, verliert eine Zuweisung, behaelt aber den Lesezugriff auf das Archiv-Detail und erhaelt
    * eine REMOVED-Benachrichtigung. Mit {@code firmId} wird nur die Zeile dieser Firma entfernt
    * (Thema {@code tm-group-participants}), auch die Beteiligung ueber eine deaktivierte Firma. Den
-   * Ablauf und die Fehlerfaelle beschreibt {@link
-   * AssigneeService#removeParticipant(UUID, UUID, UUID)}.
+   * Ablauf und die Fehlerfaelle beschreibt {@link AssigneeService#removeParticipant(UUID, UUID,
+   * UUID)}.
    *
    * @param id externe UUID der Aufgabe
    * @param userId UUID der zu entfernenden Person

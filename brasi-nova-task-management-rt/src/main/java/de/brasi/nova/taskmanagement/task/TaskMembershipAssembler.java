@@ -25,9 +25,9 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>PERSON-Zeilen ohne Austritt ({@code EXIT_KIND IS NULL}) mit Zustaendigkeit oder
  *       Beteiligung; ausgetretene Zeilen fehlen.
- *   <li>Zeilen im Mandanten der Aufgabe (D) und fremde Zeilen, ohne Sonderregel fuer den
- *       Anfrager: Eigentuemer- und Fremdsicht liefern dieselbe Liste, auch wenn der Anfrager ueber
- *       mehrere Firmen beteiligt ist.
+ *   <li>Zeilen im Mandanten der Aufgabe (D) und fremde Zeilen, ohne Sonderregel fuer den Anfrager:
+ *       Eigentuemer- und Fremdsicht liefern dieselbe Liste, auch wenn der Anfrager ueber mehrere
+ *       Firmen beteiligt ist.
  *   <li>Anders als {@code participantIds} bleiben Zustaendige und Ersteller enthalten; die
  *       Zustaendigkeit steht in {@code assignee}.
  * </ul>
