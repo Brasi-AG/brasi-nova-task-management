@@ -171,13 +171,16 @@ public class ParticipantSearchController {
                       summary = "cursor ist nicht dekodierbar",
                       value =
                           """
-                          {"timestamp": "2026-11-10T14:13:16.4007581",\
+                          {"timestamp": "2026-12-06T10:00:00.123456",\
                            "status": 400,\
                            "error": "Bad Request",\
                            "message": "Ungueltiger cursor.",\
-                           "path": "/task-management/api/v1/tasks/participants",\
+                           "path": "/api/v1/tasks/participants",\
                            "errorKey": "NOVA_VALIDATION_FAILED",\
-                           "traceId": null}"""),
+                           "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",\
+                           "details": [\
+                           "io.keel.framework.api.validation.EntityValidationException: \
+                           Ungueltiger cursor."]}"""),
                   @ExampleObject(
                       name = "firma-nicht-zulaessig",
                       summary = "firmId nennt eine unzulaessige oder unbekannte Firma",
