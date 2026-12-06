@@ -48,9 +48,11 @@ import org.springframework.stereotype.Service;
  *
  * <p>Fremde Teilnehmer (Intake #153, Thema 5): fehlt die Aufgabe im Kontext-Mandanten, loest {@link
  * TaskMembershipGuard#resolveForeign} (Lesen: laufende oder beendete Beziehung) den Zugang auf; die
- * Liste wird dann im Mandanten der Aufgabe gelesen ({@link ForeignTaskAccess#call}), ohne
- * persoenliche Zeile des Anfragers (kein Gesehen-Zeitpunkt, alle fremden Kommentare neu). Ohne
- * passende fremde Beteiligung bleibt es bei der neutralen 404.
+ * Liste wird dann im Mandanten der Aufgabe gelesen ({@link ForeignTaskAccess#call}). Die
+ * persoenliche State-Zeile des Anfragers liegt in seiner Firma X und wird vor dem Wechsel nach D
+ * gelesen; ihr Gesehen-Zeitpunkt (gesetzt von {@code PUT /seen}) steuert {@code isNew} wie im
+ * eigenen Pfad, fehlt die Zeile, sind alle fremden Kommentare neu. Ohne passende fremde
+ * Beteiligung bleibt es bei der neutralen 404.
  */
 @Service
 public class CommentQueryService {
@@ -112,7 +114,10 @@ public class CommentQueryService {
           membershipGuard
               .resolveForeign(taskExternalId, tenantId, actorRef, TaskMembershipGuard.Mode.READ)
               .orElseThrow(() -> new EntityNotFoundException(TASK_NOT_FOUND));
-      return foreign.call(() -> listComments(foreign.task(), taskExternalId, actorRef, true));
+      // Die State-Zeile des Anfragers liegt in X: vor dem Wechsel nach D lesen (nur lesen).
+      final LocalDateTime foreignSeenAt = readSeenAt(foreign.task().getId(), actorRef);
+      return foreign.call(
+          () -> listComments(foreign.task(), taskExternalId, actorRef, foreignSeenAt));
     }
     final Task task = requireTask(own.get(), tenantId);
 
@@ -120,7 +125,25 @@ public class CommentQueryService {
     // dem Kommentar-Read. Non-Member -> neutrale 404 (konsistent zu GET /tasks/{id}).
     membershipGuard.requireReadMember(task.getId(), actorRef, tenantId);
 
-    return listComments(task, taskExternalId, actorRef, false);
+    return listComments(task, taskExternalId, actorRef, readSeenAt(task.getId(), actorRef));
+  }
+
+  /**
+   * Liest den Gesehen-Zeitpunkt des Anfragers (Intake #150): nur lesen, nie schreiben. Hoechstens
+   * eine aktive State-Zeile je (Aufgabe, Benutzer) (UQ_TASK_USER_STATE_TASK_USER). Aufzurufen im
+   * Mandanten der Person: im eigenen Pfad der Kontext-Mandant, im Fremdpfad X (vor dem Wechsel nach
+   * D), wo {@code PUT /seen} die Zeile schreibt.
+   *
+   * @param taskId interne Aufgaben-ID
+   * @param actorRef UUID des Anfragers
+   * @return Gesehen-Zeitpunkt (lokale Wanduhr) oder {@code null}, wenn keine Zeile oder kein Wert
+   */
+  private LocalDateTime readSeenAt(final Long taskId, final UUID actorRef) {
+    return userStateQueryRepository.findByTaskIdAndUserRef(taskId, actorRef).stream()
+        .map(TaskUserState::getSeenAt)
+        .filter(Objects::nonNull)
+        .findFirst()
+        .orElse(null);
   }
 
   /**
@@ -129,11 +152,12 @@ public class CommentQueryService {
    * @param task gepruefte Aufgabe
    * @param taskExternalId externe UUID der Aufgabe
    * @param actorRef UUID des Anfragers
-   * @param foreign {@code true}: fremder Teilnehmer, keine persoenliche Zeile lesen
+   * @param seenAt Gesehen-Zeitpunkt des Anfragers oder {@code null} (bereits im Mandanten der
+   *     Person gelesen, siehe {@link #readSeenAt})
    * @return Kommentare (chronologisch aufsteigend)
    */
   private List<CommentModel> listComments(
-      final Task task, final UUID taskExternalId, final UUID actorRef, final boolean foreign) {
+      final Task task, final UUID taskExternalId, final UUID actorRef, final LocalDateTime seenAt) {
     final List<TaskComment> comments =
         commentQueryRepository.findActiveByTaskIdOrdered(task.getId());
 
@@ -144,18 +168,6 @@ public class CommentQueryService {
     for (final TaskComment comment : comments) {
       idToUuid.put(comment.getId(), comment.getUuid());
     }
-
-    // Gesehen-Zeitpunkt des Anfragers (Intake #150): nur lesen, nie schreiben. Hoechstens eine
-    // aktive State-Zeile je (Aufgabe, Benutzer) (UQ_TASK_USER_STATE_TASK_USER).
-    // Fremder Teilnehmer: keine persoenliche Zeile im Mandanten der Aufgabe (Folgethema Inbox).
-    final LocalDateTime seenAt =
-        foreign
-            ? null
-            : userStateQueryRepository.findByTaskIdAndUserRef(task.getId(), actorRef).stream()
-                .map(TaskUserState::getSeenAt)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
 
     // Intake #152 B1: Anhaenge aller Kommentare in EINER Abfrage (kein N+1), erst nach dem Guard.
     // Anhaenge nicht (mehr) aktiver Kommentare finden hier keinen Kommentar und fallen weg.

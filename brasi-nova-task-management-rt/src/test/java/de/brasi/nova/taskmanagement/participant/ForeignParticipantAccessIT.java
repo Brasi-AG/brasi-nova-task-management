@@ -67,6 +67,7 @@ import org.springframework.web.context.WebApplicationContext;
  *   <li>Beteiligte aufnehmen 403; {@code pin}/{@code flag}/{@code mute} 204 mit {@code
  *       TASK_USER_STATE}-Zeile und gesetzten Markern in X (Detail liest sie aus X), „gesehen“ 204
  *       setzt {@code SEEN_AT} in X; nie eine Zeile in D
+ *   <li>Kommentarliste: ein Kommentar von D ist fuer X neu, nach seen {@code isNew=false}
  *   <li>Austritt mit Uebergabe an ein echtes D-Mitglied 204 (der Mitgliedscheck laeuft unter D)
  *   <li>beendete Beziehung: Detail 200 ohne Schreib-Links, Patch, Kommentar und {@code pin} 404,
  *       „gesehen“ 204 mit {@code SEEN_AT} in X
@@ -412,6 +413,41 @@ class ForeignParticipantAccessIT {
     assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
+  @Test
+  @DisplayName(
+      "fremder_teilnehmer_seen_setzt_is_new_zurueck: Kommentar von D ist fuer X neu, nach PUT"
+          + " /seen (SEEN_AT in X) liefert GET /comments isNew=false")
+  void fremder_teilnehmer_seen_setzt_is_new_zurueck() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final ObjectMapper om = new ObjectMapper();
+    final UUID taskId = createTaskWithForeignParticipant(mvc, "Foreign-Access-IsNew");
+    final long taskDbId = taskDbId(taskId);
+    final String tokenX = tokenX();
+
+    mvc.perform(
+            post("/api/v1/tasks/" + taskId + "/comments")
+                .header("Authorization", bearer(tokenD()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(om.writeValueAsString(Map.of("text", "Kommentar von D"))))
+        .andExpect(status().isCreated());
+
+    // Ohne Gesehen-Zeitpunkt: der Kommentar eines anderen ist fuer X neu.
+    final JsonNode before = getComments(mvc, tokenX, taskId);
+    assertThat(before).as("Kommentare vor seen. Body=" + before).hasSize(1);
+    assertThat(before.get(0).path("isNew").asBoolean()).as("isNew vor seen").isTrue();
+
+    mvc.perform(put("/api/v1/tasks/" + taskId + "/seen").header("Authorization", bearer(tokenX)))
+        .andExpect(status().isNoContent());
+    assertThat(userStateRows(taskDbId, USER_X_REF, TENANT_X_ID).get(0).get("SEEN_AT"))
+        .as("SEEN_AT in X nach seen")
+        .isNotNull();
+
+    // Nach seen liest die Liste den Gesehen-Zeitpunkt aus X: nichts mehr neu.
+    final JsonNode after = getComments(mvc, tokenX, taskId);
+    assertThat(after).as("Kommentare nach seen. Body=" + after).hasSize(1);
+    assertThat(after.get(0).path("isNew").asBoolean()).as("isNew nach seen").isFalse();
+  }
+
   // ---- Fall 4: Austritt mit Uebergabe an ein D-Mitglied ------------------------------------
 
   @Test
@@ -621,6 +657,19 @@ class ForeignParticipantAccessIT {
       throws Exception {
     final String body =
         mvc.perform(get("/api/v1/tasks/" + taskId).header("Authorization", bearer(token)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return new ObjectMapper().readTree(body);
+  }
+
+  /** GET Kommentarliste mit 200 und geparstem Body (JSON-Array). */
+  private static JsonNode getComments(final MockMvc mvc, final String token, final UUID taskId)
+      throws Exception {
+    final String body =
+        mvc.perform(
+                get("/api/v1/tasks/" + taskId + "/comments").header("Authorization", bearer(token)))
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()
