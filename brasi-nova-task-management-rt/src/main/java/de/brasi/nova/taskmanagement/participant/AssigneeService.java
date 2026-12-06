@@ -817,8 +817,10 @@ public class AssigneeService {
    *   <li>Firma ist der Mandant der Aufgabe: nur die eigene Zeile (Pfad wie ohne {@code firmId});
    *       fehlt sie, kein Ausweich auf fremde Zeilen.
    *   <li>Fremde Firma: nur deren Zeile ueber {@link #removeForeignParticipant}; Zeile des
-   *       Eigentuemers und Zeilen anderer Firmen bleiben. State, REMOVED und Bump der Person nur in
-   *       dieser Firma (bei laufender Beziehung).
+   *       Eigentuemers und Zeilen anderer Firmen bleiben. State und REMOVED der Person nur in
+   *       dieser Firma (bei laufender Beziehung). Gebumpt werden wie bei jeder
+   *       Mitgliedschaftsaenderung alle Leser der Aufgabe (Intake #166), also auch die Person in
+   *       ihren uebrigen Firmen und im Mandanten der Aufgabe.
    * </ul>
    *
    * <p>So ist eine Person mit Zeilen mehrerer Firmen (im Konzern haeufig) je Firma entfernbar, auch
