@@ -179,8 +179,9 @@ public class TaskDetailService {
    * <p>In beiden Pfaden enthalten {@code assignees} und {@code participantIds} auch aktive fremde
    * Teilnehmer der Aufgabe (je UUID einmal). {@code exit} kommt im eigenen Pfad aus der
    * mandantengleichen, im Fremdpfad aus der fremden Zeile des Anfragers (Firma seiner Beteiligung).
-   * {@code memberships} nennt dieselben Zeilen je Person und Firma, mit Zustaendigen und Ersteller
-   * ({@link TaskMembershipAssembler}).
+   * {@code memberships} nennt jede aktive PERSON-Zeile je Person und Firma, mit Zustaendigen und
+   * Ersteller und ohne die Sonderregel fuer fremde Zeilen des Anfragers; die Liste ist fuer alle
+   * Betrachter gleich ({@link TaskMembershipAssembler}).
    *
    * @param task gepruefte Aufgabe
    * @param tenantId Mandant, in dem gelesen wird (eigener Pfad: Kontext; fremd: Mandant der
@@ -402,12 +403,11 @@ public class TaskDetailService {
             : attachmentQueryService.taskAttachmentsForDetail(task, userRef, task.getTenantId()));
 
     // Thema tm-foreign-participant-picker, Teil B: Beteiligungen je Person und Firma aus denselben
-    // Zeilen wie assignees/participantIds (keine weitere Teilnehmerabfrage). Die Firmen liest der
-    // Assembler gesammelt unter runAsSystem; im Fremdpfad laeuft das innerhalb von D, die
-    // Akteurdaten (Firma der Beteiligung) stammen aus dem Zugang.
+    // Abfragen wie assignees/participantIds (keine weitere Teilnehmerabfrage), aber ohne die
+    // Sonderregel fuer den Anfrager: jede aktive PERSON-Zeile, fuer alle Betrachter gleich. Die
+    // Firmen liest der Assembler gesammelt unter runAsSystem.
     model.memberships(
-        membershipAssembler.assemble(
-            taskTenantRows, foreignRows, userRef, actorFirmTenantId, tenantId, tenantUuid));
+        membershipAssembler.assemble(taskTenantRows, foreignRows, tenantId, tenantUuid));
 
     model.setEntity(task);
     model.setModelState(

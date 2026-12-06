@@ -212,9 +212,9 @@ public class TaskDetailModel extends BaseModel<TaskDetailModel> {
   @Schema(
       description =
           "Beteiligungen je Person und Firma: ein Eintrag je aktiver Beteiligungszeile (ohne"
-              + " Austritt), aus denselben Zeilen wie assignees und participantIds, aber mit"
-              + " Zustaendigen und Ersteller. Enthaelt die Zeilen im Mandanten der Aufgabe und die"
-              + " fremden Zeilen (Nutzer betreuter oder verbundener Firmen); eine Person, die ueber"
+              + " Austritt), mit Zustaendigen und Ersteller. Enthaelt jede aktive Zeile im"
+              + " Mandanten der Aufgabe und jede fremde Zeile (Nutzer betreuter oder verbundener"
+              + " Firmen), auch die des Anfragers ueber weitere Firmen; eine Person, die ueber"
               + " zwei Firmen beteiligt ist, hat zwei Eintraege. firmId ist der Wert fuer DELETE"
               + " /api/v1/tasks/{id}/participants/{userId}?firmId=. Sortierung: Mandant der"
               + " Aufgabe zuerst, dann Firmenname, Firmen-UUID und userRef. Eigentuemer- und"

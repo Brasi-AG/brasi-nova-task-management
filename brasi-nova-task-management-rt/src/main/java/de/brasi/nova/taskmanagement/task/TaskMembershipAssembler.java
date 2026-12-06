@@ -20,15 +20,14 @@ import org.springframework.stereotype.Component;
  * Baut die Beteiligungen je Person und Firma fuer das Detail der Aufgabe (Thema {@code
  * tm-foreign-participant-picker}, Teil B).
  *
- * <p>Die Liste deckt genau die Zeilen ab, aus denen {@code assignees} und {@code participantIds}
- * entstehen, aber je Zeile statt je UUID:
+ * <p>Die Liste nennt jede aktive PERSON-Zeile der Aufgabe je Zeile statt je UUID:
  *
  * <ul>
  *   <li>PERSON-Zeilen ohne Austritt ({@code EXIT_KIND IS NULL}) mit Zustaendigkeit oder
- *       Beteiligung; ausgetretene Zeilen fehlen wie dort.
- *   <li>Zeilen im Mandanten der Aufgabe (D) und fremde Zeilen; fremde Zeilen des Anfragers aus
- *       einer anderen Firma als der seiner Beteiligung zaehlen nur als Zustaendige, als Beteiligte
- *       fehlen sie wie in {@code participantIds}.
+ *       Beteiligung; ausgetretene Zeilen fehlen.
+ *   <li>Zeilen im Mandanten der Aufgabe (D) und fremde Zeilen, ohne Sonderregel fuer den
+ *       Anfrager: Eigentuemer- und Fremdsicht liefern dieselbe Liste, auch wenn der Anfrager ueber
+ *       mehrere Firmen beteiligt ist.
  *   <li>Anders als {@code participantIds} bleiben Zustaendige und Ersteller enthalten; die
  *       Zustaendigkeit steht in {@code assignee}.
  * </ul>
@@ -70,8 +69,6 @@ public class TaskMembershipAssembler {
    * @param taskTenantRows Zeilen im Mandanten der Aufgabe ({@code PARTICIPANT_TENANT_ID} = D), auch
    *     ausgetretene
    * @param foreignRows fremde Zeilen der Aufgabe, auch ausgetretene
-   * @param actorRef UUID des Anfragers
-   * @param actorFirmTenantId Firma der Beteiligung des Anfragers im Fremdpfad, sonst {@code null}
    * @param taskTenantId interne ID des Mandanten der Aufgabe (D)
    * @param taskTenantUuid UUID des Mandanten der Aufgabe (D)
    * @return Beteiligungen, stabil sortiert; leer ohne passende Zeilen
@@ -79,17 +76,12 @@ public class TaskMembershipAssembler {
   public List<TaskMembershipModel> assemble(
       final List<TaskParticipant> taskTenantRows,
       final List<TaskParticipant> foreignRows,
-      final UUID actorRef,
-      final Long actorFirmTenantId,
       final long taskTenantId,
       final UUID taskTenantUuid) {
     final List<TaskParticipant> ownRows =
         taskTenantRows.stream().filter(TaskMembershipAssembler::isActiveMembership).toList();
     final List<TaskParticipant> otherRows =
-        foreignRows.stream()
-            .filter(TaskMembershipAssembler::isActiveMembership)
-            .filter(p -> p.isAssigneeFlag() || isVisibleParticipant(p, actorRef, actorFirmTenantId))
-            .toList();
+        foreignRows.stream().filter(TaskMembershipAssembler::isActiveMembership).toList();
     if (ownRows.isEmpty() && otherRows.isEmpty()) {
       return List.of();
     }
@@ -128,17 +120,6 @@ public class TaskMembershipAssembler {
     return p.getParticipantKind() == ParticipantKind.PERSON
         && p.getExitKind() == null
         && (p.isAssigneeFlag() || p.isParticipantFlag());
-  }
-
-  /**
-   * Regel des Details fuer fremde Beteiligte: Zeilen des Anfragers zaehlen nur aus der Firma seiner
-   * Beteiligung (Fremdpfad), im eigenen Pfad gar nicht.
-   */
-  private static boolean isVisibleParticipant(
-      final TaskParticipant p, final UUID actorRef, final Long actorFirmTenantId) {
-    return p.isParticipantFlag()
-        && (!actorRef.equals(p.getParticipantRef())
-            || (actorFirmTenantId != null && actorFirmTenantId.equals(p.getParticipantTenantId())));
   }
 
   /** Liest die Firmen gesammelt unter {@code runAsSystem}, in Bloecken zu hoechstens 1000. */

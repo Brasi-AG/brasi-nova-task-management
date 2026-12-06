@@ -61,8 +61,6 @@ class TaskMembershipAssemblerTest {
         assembler.assemble(
             List.of(row(ACTOR, true, true, true, null), row(PERSON_A, false, false, true, null)),
             List.of(),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
@@ -79,8 +77,6 @@ class TaskMembershipAssemblerTest {
         assembler.assemble(
             List.of(row(ACTOR, true, true, true, null)),
             List.of(foreign(PERSON_A, FIRM_X_ID, false, true, null)),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
@@ -103,8 +99,6 @@ class TaskMembershipAssemblerTest {
             List.of(
                 foreign(PERSON_A, FIRM_X_ID, false, true, null),
                 foreign(PERSON_B, FIRM_Y_ID, true, true, null)),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
@@ -122,8 +116,6 @@ class TaskMembershipAssemblerTest {
         assembler.assemble(
             List.of(row(PERSON_A, false, true, false, null)),
             List.of(foreign(PERSON_B, FIRM_X_ID, true, false, null)),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
@@ -143,8 +135,6 @@ class TaskMembershipAssemblerTest {
                 row(ACTOR, true, true, true, null),
                 row(PERSON_A, false, true, true, ExitKind.HANDOVER)),
             List.of(foreign(PERSON_B, FIRM_X_ID, true, true, ExitKind.UNSUBSCRIBED)),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
@@ -154,23 +144,22 @@ class TaskMembershipAssemblerTest {
 
   @Test
   @DisplayName(
-      "Fremde Beteiligtenzeile des Anfragers in anderer Firma fehlt wie in participantIds;"
-          + " seine Zeile in der Firma seiner Beteiligung bleibt")
-  void fremde_zeile_des_anfragers_nach_participant_ids_regel() {
+      "Jede aktive fremde Beteiligtenzeile bleibt, auch mehrere Zeilen derselben Person ueber"
+          + " verschiedene Firmen (keine Sonderregel fuer den Anfrager)")
+  void mehrere_fremde_zeilen_derselben_person_bleiben() {
     final List<TaskMembershipModel> result =
         assembler.assemble(
             List.of(row(PERSON_A, true, true, true, null)),
             List.of(
                 foreign(ACTOR, FIRM_X_ID, false, true, null),
                 foreign(ACTOR, FIRM_Y_ID, false, true, null)),
-            ACTOR,
-            FIRM_X_ID,
             TENANT_D_ID,
             TENANT_D_UUID);
 
     assertThat(result)
         .containsExactly(
             new TaskMembershipModel(PERSON_A, TENANT_D_UUID, "Dienstleister GmbH", true),
+            new TaskMembershipModel(ACTOR, FIRM_Y_UUID, "Alpha KG", false),
             new TaskMembershipModel(ACTOR, FIRM_X_UUID, "Xaver AG", false));
   }
 
@@ -183,8 +172,6 @@ class TaskMembershipAssemblerTest {
         assembler.assemble(
             List.of(row(ACTOR, true, true, true, null)),
             List.of(foreign(PERSON_A, FIRM_X_ID, false, true, null)),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
@@ -201,8 +188,6 @@ class TaskMembershipAssemblerTest {
         assembler.assemble(
             List.of(row(ACTOR, true, true, true, ExitKind.UNSUBSCRIBED)),
             List.of(),
-            ACTOR,
-            null,
             TENANT_D_ID,
             TENANT_D_UUID);
 
