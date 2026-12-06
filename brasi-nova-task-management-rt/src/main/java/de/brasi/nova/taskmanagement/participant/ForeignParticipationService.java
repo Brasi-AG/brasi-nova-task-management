@@ -27,10 +27,10 @@ import org.springframework.stereotype.Service;
  * TaskParticipantQueryRepository#findForeignPersonRows} unter {@code runAsSystem}, eingegrenzt auf
  * Aufgabe und Nutzer. Ob die Beziehung laeuft (laufende Beziehung: Dienstleister oder gemeinsame
  * oberste Konzernmutter), entscheidet {@link ForeignParticipantPolicy#currentReason} beim Lesen
- * (ohne neues Ereignis wirksam; Konzernaustritt ergibt ENDED). Bei mehreren
- * fremden Beteiligungen desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden und diese
- * vor einer beendeten; sonst die kleinste Firmen-ID. Wer im Kontext einer Firma handelt, ruft die
- * Variante mit {@code firmTenantId} auf: sie betrachtet nur die Zeilen dieser Firma.
+ * (ohne neues Ereignis wirksam; Konzernaustritt ergibt ENDED). Bei mehreren fremden Beteiligungen
+ * desselben Nutzers gewinnt eine bearbeitbare vor einer laufenden und diese vor einer beendeten;
+ * sonst die kleinste Firmen-ID. Wer im Kontext einer Firma handelt, ruft die Variante mit {@code
+ * firmTenantId} auf: sie betrachtet nur die Zeilen dieser Firma.
  */
 @Service
 public class ForeignParticipationService {

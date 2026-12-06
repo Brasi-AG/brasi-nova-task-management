@@ -9,8 +9,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>Ein Nutzer einer fremden Firma X darf nur dann Teilnehmer einer Aufgabe werden, wenn eine der
  * austauschbaren {@link ForeignAdmissionRule Regeln} es fuer den Eigentuemer-Mandanten der Aufgabe
- * und X jetzt zulaesst. Heute gibt es die Regeln „Dienstleister“ ({@link
- * ProviderAdmissionRule}, zuerst) und „gemeinsamer Konzern“ ({@link GroupAdmissionRule}, Thema {@code
+ * und X jetzt zulaesst. Heute gibt es die Regeln „Dienstleister“ ({@link ProviderAdmissionRule},
+ * zuerst) und „gemeinsamer Konzern“ ({@link GroupAdmissionRule}, Thema {@code
  * tm-group-participants}); ein weiterer Grund kommt als weitere Bean dazu, ohne diese Klasse
  * umzubauen. Es genuegt eine zulassende Regel: endet ein Grund, bleibt die Teilnahme ueber den
  * anderen aktiv; Grund ist der der ersten zulassenden Regel. Mandantengleiche Aufnahmen bleiben

@@ -217,13 +217,12 @@ public class AssigneeService {
    *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder
    *       gemeinsamer Konzern) zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor
    *       jeder Mutation. Eine Person ist aus genau einer Firma zustaendig. Ihre Zeile liegt im
-   *       Mandanten der
-   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder
-   *       abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung (Teil 2) liegen
-   *       UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal in ihrer Firma
-   *       X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine persoenliche
-   *       Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene und fremde)
-   *       werden in einem Aufruf gebumpt.
+   *       Mandanten der Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees
+   *       (hinzukommend oder abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung
+   *       (Teil 2) liegen UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal
+   *       in ihrer Firma X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine
+   *       persoenliche Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene
+   *       und fremde) werden in einem Aufruf gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -244,8 +243,8 @@ public class AssigneeService {
    *       der nur de-assignt wird), eine UNASSIGN-Benachrichtigung ({@link
    *       #UNASSIGN_NOTIFICATION_TEXT}, Schwere INFO, Vorschau der Aufgabentitel), nie an den
    *       Akteur selbst (Selbst-Abwahl bleibt still). UNASSIGN ist von der Stummschaltung
-   *       ausgenommen, daher keine Filter-Lesung. {@link #exit} und {@link
-   *       #removeParticipant(UUID, UUID, UUID)} erzeugen kein UNASSIGN.
+   *       ausgenommen, daher keine Filter-Lesung. {@link #exit} und {@link #removeParticipant(UUID,
+   *       UUID, UUID)} erzeugen kein UNASSIGN.
    *   <li>Lock-Reihenfolge (Intake #167): alle Reads (Zeilen und States der neuen und der
    *       abgewaehlten Personen, deren Namen, Leser fuer Bump und Signal) stehen VOR der ersten
    *       Schreibung, danach die Schreibungen aller Personen (Hinzukommende und Abgewaehlte) in
@@ -1111,9 +1110,8 @@ public class AssigneeService {
 
   /**
    * Ermittelt die Leser, deren Inbox-Sicht durch das Entfernen einer Person ({@link
-   * #removeParticipant(UUID, UUID, UUID)}) veraltet: genau sie bekommen den Generation-Bump und
-   * das Signal nach
-   * Commit.
+   * #removeParticipant(UUID, UUID, UUID)}) veraltet: genau sie bekommen den Generation-Bump und das
+   * Signal nach Commit.
    *
    * <p>Die Menge ist die Vereinigung aus
    *
@@ -1170,9 +1168,8 @@ public class AssigneeService {
    * TaskUserStateQueryRepository#findActiveUserRefsByTaskId}) und alle ausgetretenen Archivleser
    * ({@link TaskParticipantQueryRepository#findArchiveReadersByTaskId}). Begruendung je Teilmenge
    * bei {@link #collectRemovalReaders}. Genutzt von {@link #updateAssignees}, {@link
-   * #addParticipants}, {@link #exit} und {@link #removeParticipant(UUID, UUID, UUID)}; die
-   * Aufrufer ergaenzen die
-   * geaenderten Personen selbst.
+   * #addParticipants}, {@link #exit} und {@link #removeParticipant(UUID, UUID, UUID)}; die Aufrufer
+   * ergaenzen die geaenderten Personen selbst.
    *
    * <p>Dass jede Mitgliedschaftsaenderung ALLE diese Leser bumpt und signalisiert, ist eine
    * bewusste fachliche Entscheidung zu Intake #166, einheitlich mit Austritt, Aendern und
@@ -1362,10 +1359,10 @@ public class AssigneeService {
    *       participantFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
    *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder
    *       gemeinsamer Konzern) zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor
-   *       jeder Mutation. Ihre Zeile liegt im Mandanten der
-   *       Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Bei laufender Beziehung (Teil 2)
-   *       bekommt sie UserState, PARTICIPANT-Benachrichtigung, Generation-Bump und Signal in ihrer
-   *       Firma X, nie in D; bei beendeter Beziehung nur die Zeile.
+   *       jeder Mutation. Ihre Zeile liegt im Mandanten der Aufgabe mit {@code
+   *       PARTICIPANT_TENANT_ID} = Firma. Bei laufender Beziehung (Teil 2) bekommt sie UserState,
+   *       PARTICIPANT-Benachrichtigung, Generation-Bump und Signal in ihrer Firma X, nie in D; bei
+   *       beendeter Beziehung nur die Zeile.
    *   <li>Je Ref ({@link #admitParticipants}, gemeinsamer Kern mit dem Kommentar, Intake #156):
    *       Unique-Key-exakter Lookup (findet auch DEACTIVE-Zeilen): aktive Zeile -> SKIP
    *       (idempotent); ausgetretene oder inaktive (DEACTIVE) PERSON-Zeile -> als REINER Teilnehmer
@@ -2680,12 +2677,11 @@ public class AssigneeService {
 
   /**
    * Test-Seam (Default No-Op): Haken in {@link #removeParticipant(UUID, UUID, UUID)} NACH allen
-   * Reads (Akteur, Ziel,
-   * State der entfernten Person, Namen, Leser fuer Bump und Signal) und VOR der ersten Schreibung.
-   * Die Transaktion haelt hier keine Schreibsperren. Ermoeglicht dem Nebenlaeufigkeits-IT (Review
-   * #145 Runde 2), zwei Entfernungen verschiedener Personen derselben Aufgabe an diesem Punkt zu
-   * synchronisieren und so zu belegen, dass nach der ersten Schreibung keine Lesung mehr auf die
-   * Zeilen der anderen wartet. Im Produktivbetrieb ein No-Op.
+   * Reads (Akteur, Ziel, State der entfernten Person, Namen, Leser fuer Bump und Signal) und VOR
+   * der ersten Schreibung. Die Transaktion haelt hier keine Schreibsperren. Ermoeglicht dem
+   * Nebenlaeufigkeits-IT (Review #145 Runde 2), zwei Entfernungen verschiedener Personen derselben
+   * Aufgabe an diesem Punkt zu synchronisieren und so zu belegen, dass nach der ersten Schreibung
+   * keine Lesung mehr auf die Zeilen der anderen wartet. Im Produktivbetrieb ein No-Op.
    *
    * @param taskId interne Aufgaben-ID
    * @param participantRef UUID der zu entfernenden Person
