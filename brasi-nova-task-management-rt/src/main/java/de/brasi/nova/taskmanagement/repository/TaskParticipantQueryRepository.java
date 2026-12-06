@@ -539,9 +539,9 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
    * {@code USER_TENANT_ID = :tenantId} und dem Nutzer existiert.
    *
    * <p>Solche Zeilen entstanden vor dem Thema, als fremde Teilnehmer noch keinen State in ihrer
-   * Firma bekamen. Die Pruefung auf den State ignoriert {@code ENTITY_STATUS}, weil der
-   * Unique-Key {@code (TASK_ID, USER_TENANT_ID, USER_REF)} eine inaktive Zeile mitzaehlt: ein
-   * Insert braeche ihn. {@code :tenantId} bindet der KSF aus dem Kontext (Firma X des Nutzers).
+   * Firma bekamen. Die Pruefung auf den State ignoriert {@code ENTITY_STATUS}, weil der Unique-Key
+   * {@code (TASK_ID, USER_TENANT_ID, USER_REF)} eine inaktive Zeile mitzaehlt: ein Insert braeche
+   * ihn. {@code :tenantId} bindet der KSF aus dem Kontext (Firma X des Nutzers).
    *
    * @param participantRef UUID des Nutzers (PROD_BENUTZER.EXTERNALID)
    * @param ownerTenantIds Eigentuemer-Mandanten mit laufender Beziehung (nicht leer)

@@ -51,8 +51,8 @@ import org.springframework.stereotype.Service;
  * Liste wird dann im Mandanten der Aufgabe gelesen ({@link ForeignTaskAccess#call}). Die
  * persoenliche State-Zeile des Anfragers liegt in seiner Firma X und wird vor dem Wechsel nach D
  * gelesen; ihr Gesehen-Zeitpunkt (gesetzt von {@code PUT /seen}) steuert {@code isNew} wie im
- * eigenen Pfad, fehlt die Zeile, sind alle fremden Kommentare neu. Ohne passende fremde
- * Beteiligung bleibt es bei der neutralen 404.
+ * eigenen Pfad, fehlt die Zeile, sind alle fremden Kommentare neu. Ohne passende fremde Beteiligung
+ * bleibt es bei der neutralen 404.
  */
 @Service
 public class CommentQueryService {
