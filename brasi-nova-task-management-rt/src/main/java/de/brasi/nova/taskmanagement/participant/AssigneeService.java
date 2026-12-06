@@ -797,6 +797,24 @@ public class AssigneeService {
    */
   @Transactional
   public void removeParticipant(final UUID taskExternalId, final UUID participantRef) {
+    removeParticipant(taskExternalId, participantRef, null);
+  }
+
+  /**
+   * Entfernt eine Person aus einer Aufgabe, optional nur ihre Zeile einer Firma ({@code firmId},
+   * Thema {@code tm-group-participants}). Ohne {@code firmId} wie {@link #removeParticipant(UUID,
+   * UUID)}.
+   *
+   * <p>Geruest: {@code firmId} wird vorerst ignoriert; die Logik folgt.
+   *
+   * @param taskExternalId externe UUID der Aufgabe
+   * @param participantRef UUID der zu entfernenden Person
+   * @param firmId externe UUID der Firma, deren Zeile entfernt wird; {@code null} = bisheriges
+   *     Verhalten
+   */
+  @Transactional
+  public void removeParticipant(
+      final UUID taskExternalId, final UUID participantRef, final UUID firmId) {
     final CurrentActor actor = CurrentActor.require(userAccessor);
     final long tenantId = actor.tenant().id();
     final UUID actorRef = actor.user().id();

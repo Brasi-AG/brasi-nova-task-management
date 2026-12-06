@@ -11,5 +11,11 @@ package de.brasi.nova.taskmanagement.participant;
 public enum AdmissionReason {
 
   /** Der Eigentuemer-Mandant der Aufgabe ist gerade Dienstleister der fremden Firma. */
-  PROVIDER
+  PROVIDER,
+
+  /**
+   * Eigentuemer-Mandant und fremde Firma haben heute eine gemeinsame oberste Konzernmutter
+   * (Folgethema {@code tm-group-participants}).
+   */
+  GROUP
 }

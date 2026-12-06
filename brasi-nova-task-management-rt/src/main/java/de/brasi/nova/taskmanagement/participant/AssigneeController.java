@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -622,8 +623,19 @@ public class AssigneeController {
                       + " Hinzufuegen).",
               required = true)
           @PathVariable
-          final UUID userId) {
-    assigneeService.removeParticipant(id, userId);
+          final UUID userId,
+      @Parameter(
+              description =
+                  "Optional: UUID der Firma, deren Teilnehmerzeile der Person entfernt wird"
+                      + " (Mandant der Aufgabe oder fremde Firma). Ohne Angabe gilt das bisherige"
+                      + " Verhalten: zuerst die Zeile des Mandanten der Aufgabe, nur ohne sie alle"
+                      + " fremden Zeilen der Person. Ist die Person in dieser Firma nicht"
+                      + " beteiligt oder die Firma unbekannt, antwortet der Aufruf wie bei einer"
+                      + " nicht beteiligten Person.",
+              required = false)
+          @RequestParam(name = "firmId", required = false)
+          final UUID firmId) {
+    assigneeService.removeParticipant(id, userId, firmId);
     return ResponseEntity.noContent().build();
   }
 }
