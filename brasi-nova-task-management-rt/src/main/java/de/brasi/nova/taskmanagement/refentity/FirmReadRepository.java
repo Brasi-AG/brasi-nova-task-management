@@ -94,4 +94,25 @@ public interface FirmReadRepository extends NovaRepository<Firm> {
       value = "SELECT * FROM PROD_FIRMA WHERE ID IN (:ids)",
       mssql = "SELECT * FROM [dbo].[PROD_FIRMA] WHERE ID IN (:ids)")
   List<Firm> findFirmsByIds(@Param("ids") Collection<Long> ids);
+
+  /**
+   * Interne Mandanten-ID einer Firma zu ihrer UUID ({@code PROD_FIRMA.EXTERNALID}), auch einer
+   * deaktivierten. Nur unter {@code runAsSystem} und nur fuer das Entfernen einer Beteiligung je
+   * Firma ({@code DELETE /api/v1/tasks/{id}/participants/{userId}?firmId=}): das Detail nennt auch
+   * deaktivierte Firmen als Schluessel ({@link #findFirmsByIds}), das Entfernen muss sie daher
+   * ebenfalls aufloesen. Aufnahme, Kandidatensuche und Firmenliste bleiben bei {@link
+   * #findTenantIdByUuid} mit aktiven Firmen.
+   *
+   * @param uuid UUID der Firma aus dem Aufruf
+   * @return die ID, leer, wenn die Firma unbekannt ist
+   */
+  @GlobalQuery(
+      reason =
+          "Entfernen einer Beteiligung je Firma: loest die Firmen-UUID des Aufrufs auch fuer"
+              + " deaktivierte Firmen auf, weil das Detail sie als Schluessel nennt; liefert nur"
+              + " die ID, danach arbeitet der Aufrufer mit dem Mandanten der Aufgabe.")
+  @NovaQuery(
+      value = "SELECT ID FROM PROD_FIRMA WHERE EXTERNALID = :uuid",
+      mssql = "SELECT ID FROM [dbo].[PROD_FIRMA] WHERE EXTERNALID = :uuid")
+  Optional<Long> findTenantIdByUuidAnyStatus(@Param("uuid") UUID uuid);
 }

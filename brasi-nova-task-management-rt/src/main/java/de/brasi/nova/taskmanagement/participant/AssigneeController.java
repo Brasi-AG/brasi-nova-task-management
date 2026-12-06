@@ -507,7 +507,8 @@ public class AssigneeController {
    * <p>Nur der Ersteller und aktive Assignees duerfen entfernen; die Person tritt mit UNSUBSCRIBED
    * aus, verliert eine Zuweisung, behaelt aber den Lesezugriff auf das Archiv-Detail und erhaelt
    * eine REMOVED-Benachrichtigung. Mit {@code firmId} wird nur die Zeile dieser Firma entfernt
-   * (Thema {@code tm-group-participants}). Den Ablauf und die Fehlerfaelle beschreibt {@link
+   * (Thema {@code tm-group-participants}), auch die Beteiligung ueber eine deaktivierte Firma. Den
+   * Ablauf und die Fehlerfaelle beschreibt {@link
    * AssigneeService#removeParticipant(UUID, UUID, UUID)}.
    *
    * @param id externe UUID der Aufgabe
@@ -638,8 +639,9 @@ public class AssigneeController {
                   "Optional: UUID der Firma, deren Teilnehmerzeile der Person entfernt wird"
                       + " (Mandant der Aufgabe oder fremde Firma). Ohne Angabe gilt das bisherige"
                       + " Verhalten: zuerst die Zeile des Mandanten der Aufgabe, nur ohne sie alle"
-                      + " fremden Zeilen der Person. Mit Angabe nur die Zeile dieser Firma;"
-                      + " Zeilen anderer Firmen bleiben. Ist die Person in dieser Firma nicht"
+                      + " fremden Zeilen der Person. Mit Angabe nur die Zeile dieser Firma, auch"
+                      + " die Beteiligung ueber eine deaktivierte Firma; Zeilen anderer Firmen"
+                      + " bleiben. Ist die Person in dieser Firma nicht"
                       + " beteiligt oder die Firma unbekannt, antwortet der Aufruf wie bei einer"
                       + " nicht beteiligten Person. Ein syntaktisch ungueltiger Wert (keine UUID)"
                       + " ergibt 400.",

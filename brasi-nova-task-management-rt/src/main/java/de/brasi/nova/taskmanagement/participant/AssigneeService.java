@@ -807,8 +807,9 @@ public class AssigneeService {
    * fremden Zeilen der Person.
    *
    * <p>Mit {@code firmId} gelten Guard, Selbst- und Rechtepruefung unveraendert; danach wird die
-   * Firmen-UUID auf die interne Firmen-ID abgebildet ({@link FirmReadRepository#findTenantIdByUuid}
-   * unter {@code runAsSystem}):
+   * Firmen-UUID auf die interne Firmen-ID abgebildet ({@link
+   * FirmReadRepository#findTenantIdByUuidAnyStatus} unter {@code runAsSystem}, auch fuer eine
+   * deaktivierte Firma, die das Detail als {@code firmId} nennt):
    *
    * <ul>
    *   <li>Unbekannte Firma oder keine Zeile der Person aus dieser Firma: wie nicht beteiligt,
@@ -874,7 +875,8 @@ public class AssigneeService {
       firmTenantId = null;
     } else {
       final Optional<Long> resolved =
-          TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmId));
+          TenantContextHolder.runAsSystem(
+              () -> firmReadRepository.findTenantIdByUuidAnyStatus(firmId));
       if (resolved.isEmpty()) {
         log.debug(
             "AssigneeService.removeParticipant: Firma {} ist unbekannt - Person {} bleibt an der"
