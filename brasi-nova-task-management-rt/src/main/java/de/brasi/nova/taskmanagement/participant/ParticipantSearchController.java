@@ -63,8 +63,11 @@ public class ParticipantSearchController {
           Verbindlich: Fuer diese Schreibaufrufe ist die `userRef` aus dieser Antwort zu \
           verwenden. Unbekannte, inaktive oder mandantenfremde userRefs werden dort abgelehnt \
           (in der Regel 400; bei Uebergabe durch Nicht-Mitglieder ohne TASK_WRITE ggf. 403). \
-          Mentions benachrichtigen nur aktive Mitglieder der Aufgabe; andere userRefs (auch \
-          gueltige aus dieser Liste) werden dort still verworfen.
+          Ausnahme sind mentions: Sie benachrichtigen aktive Mitglieder der Aufgabe; andere \
+          aktive Benutzer aus dieser Liste werden mit TASK_WRITE als Beteiligte aufgenommen, \
+          sonst still verworfen. Unbekannte, inaktive oder mandantenfremde userRefs in mentions \
+          sind kein Fehler und werden still verworfen; nur fremde Teilnehmer der Aufgabe mit \
+          Schreibrecht erhalten die MENTION in ihrer Firma (sie werden nie aufgenommen).
 
           Ohne q (oder bei leerem q bzw. nur Leerzeichen) werden ALLE aktiven Benutzer des \
           Mandanten geliefert (seitenweise, siehe limit/cursor). q ist ein reiner \

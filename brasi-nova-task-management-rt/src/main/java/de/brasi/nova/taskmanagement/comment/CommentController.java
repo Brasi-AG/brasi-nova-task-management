@@ -156,11 +156,12 @@ public class CommentController {
    * genannten Personen erhalten eine MENTION: Mitglieder der Aufgabe direkt; aktive Benutzer des
    * eigenen Mandanten, die noch kein Mitglied sind, werden zuvor als Beteiligte hinzugefuegt (nur
    * Teilnehmer, nie Assignee), wenn der Kommentierende dieselbe Berechtigung wie fuer {@code POST
-   * /participants} hat (Intake #156); sonst werden sie still verworfen, ebenso unbekannte, inaktive
-   * oder mandantenfremde UUIDs. Die in {@code divisionMentions} genannten Abteilungen stehen fuer
-   * ihre Personen laut lokaler Projektion; diese werden mit {@code mentions} vereinigt und genauso
-   * behandelt (Intake #190). Eine unbekannte oder inaktive Abteilung und zu viele Personen sind
-   * 400.
+   * /participants} hat (Intake #156); sonst werden sie still verworfen. Unbekannte und inaktive
+   * UUIDs sowie mandantenfremde UUIDs ohne Beteiligung werden ebenfalls still verworfen; fremde
+   * Teilnehmer der Aufgabe mit Schreibrecht erhalten die MENTION in ihrer Firma und werden nie
+   * aufgenommen. Die in {@code divisionMentions} genannten Abteilungen stehen fuer ihre Personen
+   * laut lokaler Projektion; diese werden mit {@code mentions} vereinigt und genauso behandelt
+   * (Intake #190). Eine unbekannte oder inaktive Abteilung und zu viele Personen sind 400.
    *
    * @param id externe UUID der Aufgabe
    * @param input Kommentar-Eingabe
@@ -186,14 +187,20 @@ public class CommentController {
               + " und erhaelt nur die MENTION, keine zusaetzliche PARTICIPANT-Benachrichtigung."
               + " Fehlt der aufrufenden Person die Berechtigung, werden erwaehnte Nicht-Mitglieder"
               + " still verworfen (kein Fehler, keine Aufnahme, keine Benachrichtigung), erwaehnte"
-              + " Mitglieder werden weiter benachrichtigt. Unbekannte, inaktive und"
-              + " mandantenfremde UUIDs in mentions werden immer still verworfen (kein 400)."
+              + " Mitglieder werden weiter benachrichtigt. Ist eine erwaehnte Person kein aktiver"
+              + " Benutzer des Mandanten der Aufgabe, aber fremder Teilnehmer der Aufgabe mit"
+              + " Schreibrecht (laufende, nicht ausgetretene Beteiligung ueber ihre eigene Firma),"
+              + " erhaelt sie die MENTION in ihrer Firma und wird nie als Beteiligte aufgenommen."
+              + " Unbekannte und inaktive UUIDs sowie mandantenfremde UUIDs ohne eine solche"
+              + " Beteiligung in mentions werden still verworfen (kein 400)."
               + " Abteilungen werden mit divisionMentions erwaehnt (UUIDs aus GET"
               + " /api/v1/tasks/divisions, hoechstens 10): jede steht fuer alle Personen ihres"
               + " Teilbaums laut dem Stand, den task-management zum Zeitpunkt des Kommentars kennt"
               + " (Momentaufnahme). Diese Personen werden mit mentions vereinigt, dedupliziert und"
-              + " danach genau wie mentions behandelt (Personen ohne aktiven Benutzer fallen still"
-              + " weg, Aufnahme nur mit TASK_WRITE, je Person hoechstens eine MENTION). Anders als"
+              + " danach genau wie mentions behandelt (Personen ohne aktiven Benutzer im Mandanten"
+              + " der Aufgabe fallen still weg, ausser fremden Teilnehmern mit Schreibrecht: sie"
+              + " erhalten die MENTION in ihrer Firma; Aufnahme nur mit TASK_WRITE, je Person"
+              + " hoechstens eine MENTION). Anders als"
               + " bei Personen ist eine unbekannte, nicht aktive oder mandantenfremde Abteilung ein"
               + " Fehler (400, ein Text fuer alle Faelle), ebenso mehr als 200 verschiedene Personen"
               + " in den erwaehnten Abteilungen zusammen (Vorgabe); eine Abteilung ohne Mitglieder"
@@ -229,7 +236,8 @@ public class CommentController {
                 + " umfassen zusammen mehr als 200 Personen (Vorgabe), Eltern-Kommentar unbekannt,"
                 + " zu einer anderen Aufgabe gehoerig oder nicht aktiv, kein gueltiges JSON oder"
                 + " keine UUID im Pfad. Eine unbekannte, inaktive oder mandantenfremde UUID in"
-                + " mentions ist kein Fehler (still verworfen).",
+                + " mentions ist kein Fehler (still verworfen; fremde Teilnehmer mit Schreibrecht"
+                + " erhalten die MENTION in ihrer Firma).",
         content =
             @Content(
                 mediaType = "application/json",
@@ -468,7 +476,8 @@ public class CommentController {
                 + " mandantenfremd, oder zusammen mehr als 200 Personen (Vorgabe); mehr als 10 oder"
                 + " ein null-Element in divisionMentions wird schon beim Lesen des Teils comment"
                 + " abgelehnt. Eine unbekannte, inaktive oder mandantenfremde UUID in mentions"
-                + " ist kein Fehler (still verworfen).",
+                + " ist kein Fehler (still verworfen; fremde Teilnehmer mit Schreibrecht erhalten"
+                + " die MENTION in ihrer Firma).",
         content =
             @Content(
                 mediaType = "application/json",

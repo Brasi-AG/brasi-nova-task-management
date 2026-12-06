@@ -33,13 +33,17 @@ import org.springframework.transaction.annotation.Transactional;
  *       lokalen Projektion aufloesen (reiner Read; 400 bei unbekannter oder inaktiver Abteilung
  *       oder zu vielen Personen, dann ist nichts geschrieben). Die Projektion wird nur gelesen.
  *   <li>Mit den erwaehnten Personen vereinigen und deduplizieren, dann mandanten-scoped auf aktive
- *       Benutzer filtern ({@code findActiveByUuids}); nicht aufloesbare UUIDs fallen still weg.
+ *       Benutzer filtern ({@code findActiveByUuids}); nicht aufloesbare UUIDs fallen still weg,
+ *       ausser fremden Schreibmitgliedern (siehe letzter Punkt).
  *   <li>Akteur (kein Selbst-Ping) und den ausgenommenen Empfaenger (beim Kommentar der Empfaenger
  *       der REPLY) ueberspringen.
  *   <li>WRITE-Mitglieder werden Ziel der MENTION. Nicht-Mitglieder werden nur mit dem Recht von
  *       {@code POST /participants} ({@link AssigneeService#mayAddParticipants()}) ueber den
  *       gemeinsamen Kern {@link AssigneeService#addAsParticipants} als reine Beteiligte aufgenommen
  *       (inklusive Verlauf "per Erwaehnung"); sonst still verworfen.
+ *   <li>Erwaehnte Personen, die kein aktiver Benutzer des Mandanten der Aufgabe sind, bekommen die
+ *       MENTION in ihrer Firma, wenn sie dort laufendes, nicht ausgetretenes fremdes
+ *       Schreibmitglied der Aufgabe sind; aufgenommen werden sie nie.
  * </ol>
  *
  * <p>Die Phasen sind einzeln aufrufbar, weil beide Aufrufer ihre Reads vor die erste Schreibung
