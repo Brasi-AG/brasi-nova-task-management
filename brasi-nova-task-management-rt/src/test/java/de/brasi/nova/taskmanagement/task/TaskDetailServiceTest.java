@@ -19,6 +19,7 @@ import de.brasi.nova.taskmanagement.inbox.InboxEnrichmentAssembler;
 import de.brasi.nova.taskmanagement.participant.AdmissionReason;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipation;
 import de.brasi.nova.taskmanagement.participant.ForeignParticipationStatus;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.repository.BaseTaskRepository;
 import de.brasi.nova.taskmanagement.repository.GroupTagAssignmentRow;
 import de.brasi.nova.taskmanagement.repository.HandoverTargetRow;
@@ -102,7 +103,8 @@ class TaskDetailServiceTest {
             membershipGuard,
             sourceRegistry,
             mock(AttachmentQueryService.class),
-            tagVisibilityPolicy);
+            tagVisibilityPolicy,
+            new TaskMembershipAssembler(mock(FirmReadRepository.class)));
 
     when(resolver.resolveTaskStatusCode(any())).thenReturn("OPEN");
     when(resolver.resolveTaskPriorityCode(any())).thenReturn("NORMAL");

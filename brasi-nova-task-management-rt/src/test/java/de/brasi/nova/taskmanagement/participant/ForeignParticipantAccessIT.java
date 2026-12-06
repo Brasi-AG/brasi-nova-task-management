@@ -298,6 +298,33 @@ class ForeignParticipantAccessIT {
     assertThat(userStateRowsInTenant(USER_X_REF, TENANT_X_ID)).isPositive();
   }
 
+  @Test
+  @DisplayName(
+      "detail_nennt_firma_je_beteiligung: memberships mit Ersteller in D und fremdem Teilnehmer"
+          + " in X, gleich in Eigentuemer- und Fremdsicht (tm-foreign-participant-picker, Teil B)")
+  void detail_nennt_firma_je_beteiligung() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createTaskWithForeignParticipant(mvc, "Foreign-Access-Memberships");
+
+    for (final String token : List.of(tokenD(), tokenX())) {
+      final JsonNode root = getDetail(mvc, token, taskId);
+      final JsonNode memberships = root.path("memberships");
+      assertThat(memberships.isArray()).as("memberships. Body=" + root).isTrue();
+      assertThat(memberships.size()).as("memberships=" + memberships).isEqualTo(2);
+      // Sortierung: Mandant der Aufgabe (D) zuerst.
+      final JsonNode creator = memberships.get(0);
+      assertThat(creator.path("userRef").asText()).isEqualTo(ACTOR_D_REF.toString());
+      assertThat(creator.path("firmId").asText()).isEqualTo(TENANT_D_UUID.toString());
+      assertThat(creator.path("assignee").asBoolean()).as("Ersteller ist zustaendig").isTrue();
+      final JsonNode foreign = memberships.get(1);
+      assertThat(foreign.path("userRef").asText()).isEqualTo(USER_X_REF.toString());
+      assertThat(foreign.path("firmId").asText()).isEqualTo(TENANT_X_UUID.toString());
+      assertThat(foreign.path("assignee").asBoolean()).isFalse();
+      // Bestehende Felder bleiben: der fremde Teilnehmer steht weiter in participantIds.
+      assertThat(root.path("participantIds").toString()).contains(USER_X_REF.toString());
+    }
+  }
+
   // ---- Fall 2: Schreibpfade im Fremdpfad -----------------------------------------------------
 
   @Test

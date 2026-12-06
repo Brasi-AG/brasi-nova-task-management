@@ -74,4 +74,24 @@ public interface FirmReadRepository extends NovaRepository<Firm> {
           "SELECT * FROM [dbo].[PROD_FIRMA] WHERE EXTERNALID IN (:uuids)"
               + " AND ENTITY_STATUS = 'ACTIVE'")
   List<Firm> findActiveFirmsByUuids(@Param("uuids") Collection<UUID> uuids);
+
+  /**
+   * Firmen zu ihren internen IDs ({@code PROD_FIRMA.ID}), ohne Statusfilter. Nur unter {@code
+   * runAsSystem}: das Detail der Aufgabe (Thema {@code tm-foreign-participant-picker}, Teil B)
+   * nennt je Beteiligungszeile die Firma; die Zeilen tragen nur die interne Firmen-ID, fremde
+   * Firmen liegen in fremden Mandanten. Ohne Statusfilter, damit jede bestehende Beteiligung ihre
+   * Firmen-UUID behaelt. Nur mit nicht leerer Liste aufrufen ({@code IN ()} ist ein Syntaxfehler)
+   * und in Bloecken zu hoechstens 1000 (Parametergrenze von SQL Server).
+   *
+   * @param ids interne IDs der Firmen (nicht leer)
+   * @return die gefundenen Firmen, unbekannte fehlen
+   */
+  @GlobalQuery(
+      reason =
+          "Detail der Aufgabe: Firma je Beteiligungszeile; fremde Teilnehmer gehoeren zu Firmen"
+              + " fremder Mandanten; liefert nur die Firmen der Zeilen der Aufgabe.")
+  @NovaQuery(
+      value = "SELECT * FROM PROD_FIRMA WHERE ID IN (:ids)",
+      mssql = "SELECT * FROM [dbo].[PROD_FIRMA] WHERE ID IN (:ids)")
+  List<Firm> findFirmsByIds(@Param("ids") Collection<Long> ids);
 }

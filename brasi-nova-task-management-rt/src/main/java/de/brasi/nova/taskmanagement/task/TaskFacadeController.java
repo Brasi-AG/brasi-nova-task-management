@@ -548,6 +548,9 @@ public class TaskFacadeController {
               + " assignees und participantIds enthalten auch aktive fremde Teilnehmer (Nutzer"
               + " betreuter Firmen), je Benutzer einmal; exit zeigt den Austritt des Aufrufers aus"
               + " seiner eigenen Zeile."
+              + " memberships nennt je Beteiligungszeile Person, Firma (firmId, firmName) und"
+              + " Zustaendigkeit, auch fuer Personen, die ueber mehrere Firmen beteiligt sind;"
+              + " firmId ist der Wert fuer DELETE /api/v1/tasks/{id}/participants/{userId}?firmId=."
               + " Fremde Teilnehmer (Nutzer einer betreuten Firma, die an einer Aufgabe ihres"
               + " Dienstleisters mitarbeiten): READ_AT wird fuer sie nicht gesetzt, und source ist"
               + " fuer sie null.")
@@ -574,7 +577,20 @@ public class TaskFacadeController {
                                 + "\"lastActivityAt\": \"2026-10-18T08:00:00Z\","
                                 + "\"commentCount\": 0,"
                                 + "\"history\": [],"
-                                + "\"attachments\": []"
+                                + "\"assignees\": [\"550e8400-e29b-41d4-a716-446655440001\"],"
+                                + "\"createdById\": \"550e8400-e29b-41d4-a716-446655440001\","
+                                + "\"participantIds\": [\"550e8400-e29b-41d4-a716-446655440002\"],"
+                                + "\"attachments\": [],"
+                                + "\"memberships\": ["
+                                + "{\"userRef\": \"550e8400-e29b-41d4-a716-446655440001\","
+                                + "\"firmId\": \"770e8400-e29b-41d4-a716-446655440010\","
+                                + "\"firmName\": \"Muster Steuerberatung GmbH\","
+                                + "\"assignee\": true},"
+                                + "{\"userRef\": \"550e8400-e29b-41d4-a716-446655440002\","
+                                + "\"firmId\": \"770e8400-e29b-41d4-a716-446655440020\","
+                                + "\"firmName\": \"Mandant Beispiel AG\","
+                                + "\"assignee\": false}"
+                                + "]"
                                 + "}"))),
     @ApiResponse(responseCode = "401", description = "Kein oder ungueltiges JWT."),
     @ApiResponse(
