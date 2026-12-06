@@ -336,12 +336,15 @@ class TaskDetailAffordanceIT {
     allowedTopLevel.add("lastSeenAt");
     // Intake #152: additives Feld attachments (Aufgaben-Anhaenge, ohne Kommentar-Anhaenge).
     allowedTopLevel.add("attachments");
+    // Thema tm-foreign-participant-picker, Teil B: additives Feld memberships (Beteiligungen je
+    // Person und Firma).
+    allowedTopLevel.add("memberships");
     final java.util.List<String> actualTopLevel = new java.util.ArrayList<>();
     root.fieldNames().forEachRemaining(actualTopLevel::add);
     assertThat(actualTopLevel)
         .as(
             "Top-Level-Wire muss GENAU die 21 Alt-Felder + modelState + _links + lastSeenAt"
-                + " + attachments tragen"
+                + " + attachments + memberships tragen"
                 + " (kein version:null, kein sonstiges unerwartetes BaseModel-Feld). Ist=%s",
             actualTopLevel)
         .containsExactlyInAnyOrderElementsOf(allowedTopLevel);
