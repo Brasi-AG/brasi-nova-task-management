@@ -20,10 +20,9 @@ import org.springframework.stereotype.Service;
  * Suche nach aktiven Benutzern als Teilnehmer-Kandidaten (R-PART-KEYSET).
  *
  * <p>Tenant-scoped: ohne {@code firmId} im Request-Tenant-Kontext; mit der UUID einer zulaessigen
- * fremden Firma (Intake #153) unter deren Mandanten ({@link FirmTenantScope}).
- * Paginierung: Keyset-Cursor ueber {@code EXTERNALID ASC} (stabil, non-null, unique).
- * Limit: Default 50, geclampt auf [1, 100] (R-PART-KEYSET).
- * hasMore: Logik ueber limit+1-Abfrage.
+ * fremden Firma (Intake #153) unter deren Mandanten ({@link FirmTenantScope}). Paginierung:
+ * Keyset-Cursor ueber {@code EXTERNALID ASC} (stabil, non-null, unique). Limit: Default 50,
+ * geclampt auf [1, 100] (R-PART-KEYSET). hasMore: Logik ueber limit+1-Abfrage.
  */
 @Service
 public class ParticipantSearchService {
@@ -101,20 +100,17 @@ public class ParticipantSearchService {
    * Seitenlogik im aktuell gesetzten Mandanten.
    *
    * <p>q blank/null = kein LIKE-Filter; q vorhanden = LIKE-Pattern {@code "%" + escape(q) + "%"}
-   * (escape fuer {@code %}, {@code _}, {@code [}). Limit-Clamp: [1, 100] (Default 50).
-   * First-Page vs. Keyset-Folgeseite anhand des {@code cursor}-Parameters.
+   * (escape fuer {@code %}, {@code _}, {@code [}). Limit-Clamp: [1, 100] (Default 50). First-Page
+   * vs. Keyset-Folgeseite anhand des {@code cursor}-Parameters.
    *
    * @param firmUuid UUID der Firma der gelesenen Benutzer (in jedem Eintrag)
-   * @param q        Suchbegriff (null/blank = kein Filter)
-   * @param cursor   opaker Cursor (null/blank = erste Seite)
-   * @param limit    Seitengroesse (wird geclampt)
+   * @param q Suchbegriff (null/blank = kein Filter)
+   * @param cursor opaker Cursor (null/blank = erste Seite)
+   * @param limit Seitengroesse (wird geclampt)
    * @return Seite der Teilnehmer-Zusammenfassungen
    */
   private ParticipantPage searchPage(
-      final UUID firmUuid,
-      final String q,
-      final String cursor,
-      final int limit) {
+      final UUID firmUuid, final String q, final String cursor, final int limit) {
 
     // Limit clampen (R-PART-KEYSET): geclampt auf [1, 100]
     final int effectiveLimit = Math.max(MIN_LIMIT, Math.min(MAX_LIMIT, limit));
@@ -155,8 +151,7 @@ public class ParticipantSearchService {
     // Entities mappen
     final List<ParticipantSummary> items = new ArrayList<>();
     for (final User u : page) {
-      items.add(
-          new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName(), firmUuid));
+      items.add(new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName(), firmUuid));
     }
 
     return new ParticipantPage(items, nextCursor, hasMore);
@@ -165,16 +160,13 @@ public class ParticipantSearchService {
   /**
    * Escaped Sonderzeichen fuer MSSQL-LIKE-Queries.
    *
-   * <p>Escaped {@code %}, {@code _} und {@code [} durch Einklammern in eckige Klammern,
-   * um unbeabsichtigte Wildcard-Interpretationen zu vermeiden.
+   * <p>Escaped {@code %}, {@code _} und {@code [} durch Einklammern in eckige Klammern, um
+   * unbeabsichtigte Wildcard-Interpretationen zu vermeiden.
    *
    * @param value der zu escapende Suchbegriff
    * @return der escapte Suchbegriff
    */
   static String escapeLike(final String value) {
-    return value
-        .replace("[", "[[]")
-        .replace("%", "[%]")
-        .replace("_", "[_]");
+    return value.replace("[", "[[]").replace("%", "[%]").replace("_", "[_]");
   }
 }

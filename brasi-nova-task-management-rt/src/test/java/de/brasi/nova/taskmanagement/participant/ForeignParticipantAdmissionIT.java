@@ -583,8 +583,7 @@ class ForeignParticipantAdmissionIT {
 
   /** GET /participants mit optionalem firmId und q (Rohwerte, auch ungueltige). */
   private static ResultActions searchCandidates(
-      final MockMvc mvc, final String token, final String firmId, final String q)
-      throws Exception {
+      final MockMvc mvc, final String token, final String firmId, final String q) throws Exception {
     final MockHttpServletRequestBuilder request =
         get("/api/v1/tasks/participants").header("Authorization", "Bearer " + token);
     if (firmId != null) {

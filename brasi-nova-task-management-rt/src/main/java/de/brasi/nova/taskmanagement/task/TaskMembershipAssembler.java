@@ -47,8 +47,7 @@ public class TaskMembershipAssembler {
   private static final Comparator<Entry> ORDER =
       Comparator.comparing((Entry e) -> e.taskTenant() ? 0 : 1)
           .thenComparing(
-              e -> e.model().firmName(),
-              Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+              e -> e.model().firmName(), Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
           .thenComparing(
               e -> e.model().firmId() == null ? null : e.model().firmId().toString(),
               Comparator.nullsLast(Comparator.naturalOrder()))
@@ -68,8 +67,8 @@ public class TaskMembershipAssembler {
   /**
    * Baut die Beteiligungen der Aufgabe.
    *
-   * @param taskTenantRows Zeilen im Mandanten der Aufgabe ({@code PARTICIPANT_TENANT_ID} = D),
-   *     auch ausgetretene
+   * @param taskTenantRows Zeilen im Mandanten der Aufgabe ({@code PARTICIPANT_TENANT_ID} = D), auch
+   *     ausgetretene
    * @param foreignRows fremde Zeilen der Aufgabe, auch ausgetretene
    * @param actorRef UUID des Anfragers
    * @param actorFirmTenantId Firma der Beteiligung des Anfragers im Fremdpfad, sonst {@code null}
@@ -89,8 +88,7 @@ public class TaskMembershipAssembler {
     final List<TaskParticipant> otherRows =
         foreignRows.stream()
             .filter(TaskMembershipAssembler::isActiveMembership)
-            .filter(
-                p -> p.isAssigneeFlag() || isVisibleParticipant(p, actorRef, actorFirmTenantId))
+            .filter(p -> p.isAssigneeFlag() || isVisibleParticipant(p, actorRef, actorFirmTenantId))
             .toList();
     if (ownRows.isEmpty() && otherRows.isEmpty()) {
       return List.of();
@@ -140,8 +138,7 @@ public class TaskMembershipAssembler {
       final TaskParticipant p, final UUID actorRef, final Long actorFirmTenantId) {
     return p.isParticipantFlag()
         && (!actorRef.equals(p.getParticipantRef())
-            || (actorFirmTenantId != null
-                && actorFirmTenantId.equals(p.getParticipantTenantId())));
+            || (actorFirmTenantId != null && actorFirmTenantId.equals(p.getParticipantTenantId())));
   }
 
   /** Liest die Firmen gesammelt unter {@code runAsSystem}, in Bloecken zu hoechstens 1000. */

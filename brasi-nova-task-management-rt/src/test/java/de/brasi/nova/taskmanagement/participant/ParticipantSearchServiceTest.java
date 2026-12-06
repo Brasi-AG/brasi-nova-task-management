@@ -38,6 +38,7 @@ import org.mockito.quality.Strictness;
  * Unit-Tests fuer {@link ParticipantSearchService} (gemockt, kein DB-Zugriff).
  *
  * <p>TDD-Rationale:
+ *
  * <ol>
  *   <li>hasMore + nextCursor (limit+1-Logik)
  *   <li>limit-Clamp [1, 100]
@@ -178,7 +179,8 @@ class ParticipantSearchServiceTest {
   // ---- hasMore + nextCursor -------------------------------------------------------------------
 
   @Test
-  @DisplayName("hasMore_und_nextCursor_wenn_mehr_als_limit_eintraege: limit+1 Abfrage -> hasMore=true")
+  @DisplayName(
+      "hasMore_und_nextCursor_wenn_mehr_als_limit_eintraege: limit+1 Abfrage -> hasMore=true")
   void hasMore_und_nextCursor_wenn_mehr_als_limit_eintraege() {
     final int limit = 3;
     // Repository liefert limit+1 Eintraege
