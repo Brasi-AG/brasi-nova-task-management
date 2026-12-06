@@ -17,8 +17,8 @@ import org.springframework.stereotype.Service;
  * darf (Intake #153, Thema {@code tm-foreign-participant-picker}, {@code GET
  * /api/v1/tasks/participant-firms}).
  *
- * <p>Keine zweite Regel: die Firmen kommen aus {@link ForeignParticipantPolicy#admittedFirms},
- * also aus denselben {@link ForeignAdmissionRule Regeln} und derselben Projektion wie die Aufnahme.
+ * <p>Keine zweite Regel: die Firmen kommen aus {@link ForeignParticipantPolicy#admittedFirms}, also
+ * aus denselben {@link ForeignAdmissionRule Regeln} und derselben Projektion wie die Aufnahme.
  * Namen liest der Dienst unter {@code runAsSystem} aus {@code PROD_FIRMA}, weil die Firmen in
  * fremden Mandanten liegen. Firmen ohne aktiven Stammsatz und der eigene Mandant fallen weg. Kein
  * Cache und keine Seiten: die Mengen sind klein, jeder Aufruf liest frisch.

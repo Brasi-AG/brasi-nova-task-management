@@ -73,8 +73,7 @@ class FirmRelationReadServiceTest {
     when(providers.findPeriodsOfFirmsServedBy(PROVIDER))
         .thenReturn(
             List.of(
-                period(OPEN, PROVIDER, NOW, null),
-                period(ENDED, PROVIDER, NOW.minusDays(3), NOW)));
+                period(OPEN, PROVIDER, NOW, null), period(ENDED, PROVIDER, NOW.minusDays(3), NOW)));
 
     assertThat(service.currentlyServedFirms(PROVIDER)).containsExactly(OPEN);
   }

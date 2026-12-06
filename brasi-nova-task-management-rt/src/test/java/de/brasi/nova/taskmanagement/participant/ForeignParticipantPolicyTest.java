@@ -314,8 +314,7 @@ class ForeignParticipantPolicyTest {
   @Test
   @DisplayName("Aufzaehlung: der Eigentuemer-Mandant selbst ist nie enthalten")
   void admittedFirmsNeverContainOwner() {
-    when(readService.currentlyServedFirms(BRASI_UUID))
-        .thenReturn(Set.of(BRASI_UUID, SERVED_UUID));
+    when(readService.currentlyServedFirms(BRASI_UUID)).thenReturn(Set.of(BRASI_UUID, SERVED_UUID));
     stubGraph(NOT_SERVED_UUID, BRASI_UUID);
 
     final Map<UUID, Set<AdmissionReason>> admitted =

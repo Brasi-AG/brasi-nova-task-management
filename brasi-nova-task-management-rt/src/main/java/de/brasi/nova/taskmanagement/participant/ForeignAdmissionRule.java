@@ -34,10 +34,10 @@ public interface ForeignAdmissionRule {
   boolean admits(long ownerTenantId, long firmTenantId);
 
   /**
-   * Alle fremden Firmen, fuer die diese Regel jetzt zulaesst (Aufzaehlung zu {@link #admits},
-   * Thema {@code tm-foreign-participant-picker}). Muss dieselbe Grundlage wie {@link #admits}
-   * nutzen, damit Liste und Aufnahme uebereinstimmen; die Firma des Eigentuemers ist nie
-   * enthalten. Fehlt eine Grundlage, liefert die Regel fail-closed eine leere Menge.
+   * Alle fremden Firmen, fuer die diese Regel jetzt zulaesst (Aufzaehlung zu {@link #admits}, Thema
+   * {@code tm-foreign-participant-picker}). Muss dieselbe Grundlage wie {@link #admits} nutzen,
+   * damit Liste und Aufnahme uebereinstimmen; die Firma des Eigentuemers ist nie enthalten. Fehlt
+   * eine Grundlage, liefert die Regel fail-closed eine leere Menge.
    *
    * @param ownerTenantId Mandant der Aufgabe (Eigentuemer)
    * @return UUIDs der zulaessigen Firmen ({@code PROD_FIRMA.EXTERNALID}), nie {@code null}

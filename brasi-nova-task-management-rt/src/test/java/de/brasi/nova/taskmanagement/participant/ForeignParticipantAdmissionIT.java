@@ -407,8 +407,7 @@ class ForeignParticipantAdmissionIT {
 
     final String body =
         mvc.perform(
-                get("/api/v1/tasks/participant-firms")
-                    .header("Authorization", "Bearer " + tokenD))
+                get("/api/v1/tasks/participant-firms").header("Authorization", "Bearer " + tokenD))
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()
