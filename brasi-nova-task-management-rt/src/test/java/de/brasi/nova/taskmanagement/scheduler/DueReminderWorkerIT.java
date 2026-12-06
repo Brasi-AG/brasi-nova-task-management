@@ -81,9 +81,9 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
  *       (UNIQUE-Idempotenz).
  *   <li>{@code due_invalidiert_empfaenger_snapshot}: nach Commit wird {@code InboxSignalPort.send}
  *       fuer den Empfaenger aufgerufen (Snapshot-Invalidierung nach Commit).
- *   <li>{@code same_user_foreign_in_two_firms_gets_due_in_each}: dieselbe UUID als fremde
- *       Assignee in X und Y -> je eine Quittung (Empfaengermandant) und je ein DUE; der zweite
- *       Lauf erzeugt nichts (Intake #153).
+ *   <li>{@code same_user_foreign_in_two_firms_gets_due_in_each}: dieselbe UUID als fremde Assignee
+ *       in X und Y -> je eine Quittung (Empfaengermandant) und je ein DUE; der zweite Lauf erzeugt
+ *       nichts (Intake #153).
  * </ul>
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).

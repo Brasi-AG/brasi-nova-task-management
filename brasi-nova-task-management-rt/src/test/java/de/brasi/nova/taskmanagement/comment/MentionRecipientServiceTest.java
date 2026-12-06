@@ -421,8 +421,7 @@ class MentionRecipientServiceTest {
   }
 
   @Test
-  @DisplayName(
-      "#153 B3 (F4): u aktiv in D und fremd in X -> eigenes MENTION-Ziel in D und (X, u)")
+  @DisplayName("#153 B3 (F4): u aktiv in D und fremd in X -> eigenes MENTION-Ziel in D und (X, u)")
   void i153_member_in_task_tenant_and_foreign_in_x_is_target_in_both() {
     when(userReadRepository.findActiveByUuids(any())).thenReturn(List.of(userWith(MEMBER_REF)));
     when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, MEMBER_REF))
@@ -455,8 +454,7 @@ class MentionRecipientServiceTest {
       "#153 B3: Fremde werden nie aufgenommen; aufgenommen wird nur das Nicht-Mitglied aus D")
   void i153_foreign_members_are_never_admitted() {
     final UUID foreignRef = UUID.randomUUID();
-    when(userReadRepository.findActiveByUuids(any()))
-        .thenReturn(List.of(userWith(NON_MEMBER_REF)));
+    when(userReadRepository.findActiveByUuids(any())).thenReturn(List.of(userWith(NON_MEMBER_REF)));
     when(foreignParticipationService.writableFirms(TASK_ID, TENANT_ID, foreignRef))
         .thenReturn(List.of(FIRM_X, FIRM_Y));
     when(assigneeService.mayAddParticipants()).thenReturn(true);
