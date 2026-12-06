@@ -587,8 +587,11 @@ public class InboxSnapshotService {
    * (schuetzt vor MSSQL {@code IN ()}-Syntaxfehler).
    *
    * <p>Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): Die Seite wird nach {@code
-   * Task.getTenantId()} gruppiert. Die eigene Gruppe liest wie bisher im Kontext-Mandanten X; je
-   * fremdem Mandanten D laufen Teilnehmer (eigene und fremde Zeilen), Tags (Sicht von X auf eine
+   * Task.getTenantId()} gruppiert. Die eigene Gruppe liest im Kontext-Mandanten, Teilnehmer mit
+   * eigenen und fremden Zeilen, damit der Eigentuemer D die Beteiligten aus X unter Assignees und
+   * Beteiligten sieht ({@link #addForeignRows}: eine fremde Zeile mit der UUID des Anfragers zaehlt
+   * hier nicht). Je fremdem Mandanten D laufen Teilnehmer (eigene und fremde Zeilen), Tags (Sicht
+   * von X auf eine
    * Aufgabe in D, Thema 6) und Uebergabeziele unter {@code runWithTenant(D)}, denn diese Daten
    * gehoeren D. Der persoenliche State gehoert X und wird mit EINER Abfrage ueber alle Seiten-IDs
    * ausserhalb des D-Scopes gelesen. Query-Zahl je Seite = konstant x Zahl der Mandanten (kein N+1
@@ -605,6 +608,11 @@ public class InboxSnapshotService {
     final List<Long> ownIds = ownTaskIds(pageTasks, contextTenantId);
     if (!ownIds.isEmpty()) {
       rows.participants().addAll(participantQueryRepository.findActiveByTaskIds(ownIds));
+      addForeignRows(
+          participantQueryRepository.findActiveForeignByTaskIds(ownIds),
+          contextTenantId,
+          userRef,
+          rows.participants());
       rows.tags()
           .addAll(
               visibleTagRows(
@@ -629,7 +637,7 @@ public class InboxSnapshotService {
   /**
    * Liest die Anreicherung der Aufgaben EINES fremden Mandanten D unter {@code runWithTenant(D)}.
    * Fremde Zeilen des Anfragers zaehlen nur aus seiner Firma im Kontext (X), wie im Detail; seine
-   * Zeilen in anderen Firmen bleiben aussen vor. Ist D nicht (mehr) als aktive Firma aufloesbar,
+   * Zeilen in anderen Firmen bleiben aussen vor ({@link #addForeignRows}). Ist D nicht (mehr) als aktive Firma aufloesbar,
    * bleibt die Gruppe ohne Anreicherung (fail-closed, kein Fehler fuer die ganze Seite).
    */
   private void readForeignGroup(
@@ -647,12 +655,11 @@ public class InboxSnapshotService {
         tenant.get(),
         () -> {
           rows.participants().addAll(participantQueryRepository.findActiveByTaskIds(ids));
-          participantQueryRepository.findActiveForeignByTaskIds(ids).stream()
-              .filter(
-                  p ->
-                      !userRef.equals(p.getParticipantRef())
-                          || Objects.equals(viewerTenantId, p.getParticipantTenantId()))
-              .forEach(rows.participants()::add);
+          addForeignRows(
+              participantQueryRepository.findActiveForeignByTaskIds(ids),
+              viewerTenantId,
+              userRef,
+              rows.participants());
           rows.tags()
               .addAll(
                   visibleTagRows(
@@ -664,6 +671,34 @@ public class InboxSnapshotService {
               .addAll(handoverQueryRepository.findVisibleHandoverTargets(ids, userRef, asOf));
           return null;
         });
+  }
+
+  /**
+   * Uebernimmt fremde Teilnehmerzeilen ({@code PARTICIPANT_TENANT_ID <> TENANT_ID}) in die
+   * Anreicherung. Alle anderen Personen kommen zur Anzeige hinzu; eine Zeile des Anfragers zaehlt
+   * nur, wenn sie zu seiner Firma im Kontext gehoert ({@code PARTICIPANT_TENANT_ID} = Kontext-
+   * Mandant), wie im Aufgaben-Detail ({@code TaskDetailService}). Im eigenen Pfad faellt eine
+   * fremde Zeile derselben UUID damit weg, sodass sein Austritt nie aus einer fremden Zeile
+   * abgeleitet wird; im fremden Pfad bleibt nur seine Zeile aus der Firma im Kontext.
+   *
+   * @param foreignRows fremde Zeilen aus {@link
+   *     TaskParticipantQueryRepository#findActiveForeignByTaskIds}
+   * @param viewerTenantId Kontext-Mandant des Anfragers, {@code null} ohne Kontext (dann zaehlt
+   *     keine fremde Zeile des Anfragers)
+   * @param userRef UUID des Anfragers
+   * @param target Zielliste der Teilnehmerzeilen der Seite
+   */
+  private static void addForeignRows(
+      final List<TaskParticipant> foreignRows,
+      final Long viewerTenantId,
+      final UUID userRef,
+      final List<TaskParticipant> target) {
+    foreignRows.stream()
+        .filter(
+            p ->
+                !userRef.equals(p.getParticipantRef())
+                    || Objects.equals(viewerTenantId, p.getParticipantTenantId()))
+        .forEach(target::add);
   }
 
   /** Gesammelte Batch-Zeilen aller Mandanten-Gruppen einer Seite. */
@@ -918,10 +953,12 @@ public class InboxSnapshotService {
    * Mandanten-Gruppe -> keine Query (schuetzt vor MSSQL {@code IN ()}-Syntaxfehler). Bewusst
    * ausserhalb der Generation-Invariante.
    *
-   * <p>Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): eigene Aufgaben wie bisher; je fremdem
-   * Mandanten D unter {@code runWithTenant(D)} die Personen von D und die fremden Personen (aus dem
-   * Benutzerstamm ihrer Firma). Jede Person erscheint einmal, in der Reihenfolge eigene Gruppe,
-   * dann D aufsteigend.
+   * <p>Fremde Teilnehmer (Intake #153, Thema 5 Teil 2): Jede Gruppe liefert die Personen ihres
+   * Mandanten und die fremden Personen (aus dem Benutzerstamm ihrer Firma). Die eigene Gruppe liest
+   * beides im Kontext-Mandanten, damit der Eigentuemer D in seiner Inbox die Beteiligten aus X mit
+   * Namen sieht; je fremdem Mandanten D laufen beide Abfragen unter {@code runWithTenant(D)}. Jede
+   * Person erscheint einmal (je UUID, {@code firmId} bleibt {@code null}), in der Reihenfolge
+   * eigene Gruppe, dann D aufsteigend.
    */
   private List<ParticipantSummary> participantSummariesFor(final List<Task> pageTasks) {
     if (pageTasks.isEmpty()) {
@@ -932,6 +969,7 @@ public class InboxSnapshotService {
     final List<Long> ownIds = ownTaskIds(pageTasks, contextTenantId);
     if (!ownIds.isEmpty()) {
       users.addAll(userReadRepository.findActiveParticipantsForTasks(ownIds));
+      users.addAll(userReadRepository.findActiveForeignParticipantsForTasks(ownIds));
     }
     for (final Map.Entry<Long, List<Long>> group :
         foreignTaskIdsByTenant(pageTasks, contextTenantId).entrySet()) {

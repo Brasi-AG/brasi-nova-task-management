@@ -2,6 +2,7 @@ package de.brasi.nova.taskmanagement.inbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -1160,6 +1161,7 @@ class InboxSnapshotServiceTest {
     service.loadActivePage(USER_REF, null, 10);
 
     verify(participantQueryRepository, times(1)).findActiveByTaskIds(any());
+    verify(participantQueryRepository, times(1)).findActiveForeignByTaskIds(any());
     verify(tagAssignmentQueryRepository, times(1)).findActiveTagUuidsByTaskIds(any());
     verify(userStateQueryRepository, times(1)).findByTaskIdsAndUserRef(any(), eq(USER_REF));
     verify(handoverQueryRepository, times(1))
@@ -1277,14 +1279,17 @@ class InboxSnapshotServiceTest {
                           ownTask, ownAssignee, ParticipantKind.PERSON, true, true, false, null));
             });
     // Zeilen des Anfragers aus einer dritten Firma (700) gehoeren nicht zu ihm im Kontext X.
+    // Die eigene Aufgabe in X hat keine fremden Zeilen.
     when(participantQueryRepository.findActiveForeignByTaskIds(any()))
         .thenAnswer(
             inv -> {
               calls.add("foreignParticipants@" + tenantNow() + inv.getArgument(0));
-              return List.of(
-                  foreignParticipant(foreignTask, USER_REF, TENANT_ID, false, true),
-                  foreignParticipant(foreignTask, colleagueInX, TENANT_ID, false, true),
-                  foreignParticipant(foreignTask, USER_REF, 700L, true, false));
+              return d.equals(tenantNow())
+                  ? List.of(
+                      foreignParticipant(foreignTask, USER_REF, TENANT_ID, false, true),
+                      foreignParticipant(foreignTask, colleagueInX, TENANT_ID, false, true),
+                      foreignParticipant(foreignTask, USER_REF, 700L, true, false))
+                  : List.of();
             });
     when(tagAssignmentQueryRepository.findActiveTagUuidsByTaskIds(any()))
         .thenAnswer(
@@ -1331,6 +1336,7 @@ class InboxSnapshotServiceTest {
     assertThat(calls)
         .containsExactlyInAnyOrder(
             "participants@500[1000]",
+            "foreignParticipants@500[1000]",
             "participants@600[1001]",
             "foreignParticipants@600[1001]",
             "tags@500[1000]",
@@ -1351,8 +1357,8 @@ class InboxSnapshotServiceTest {
   }
 
   @Test
-  @DisplayName("Nur eigene Aufgaben: keine Firmenlesung, keine fremde Batch (leere Teilmenge)")
-  void loadActivePage_nur_eigene_aufgaben_ohne_fremde_abfragen() {
+  @DisplayName("Nur eigene Aufgaben: keine Firmenlesung, fremde Zeilen einmal im Kontext")
+  void loadActivePage_nur_eigene_aufgaben_ohne_lesung_unter_d() {
     final List<Task> tasks = buildTasks(2);
     tasks.forEach(t -> t.setTenantId(TENANT_ID));
     when(taskQueryRepository.findActivePage(
@@ -1364,7 +1370,7 @@ class InboxSnapshotServiceTest {
         () -> service.loadActivePage(USER_REF, null, 10));
 
     verify(participantQueryRepository, times(1)).findActiveByTaskIds(any());
-    verify(participantQueryRepository, never()).findActiveForeignByTaskIds(any());
+    verify(participantQueryRepository, times(1)).findActiveForeignByTaskIds(List.of(1000L, 1001L));
     verify(firmReadRepository, never()).findUuidByTenantId(any());
     verify(handoverQueryRepository, times(1))
         .findVisibleHandoverTargets(any(), eq(USER_REF), any());
@@ -1386,7 +1392,8 @@ class InboxSnapshotServiceTest {
     assertThat(items).hasSize(2);
     assertThat(items.get(1).assigneeIds()).isEmpty();
     verify(participantQueryRepository, times(1)).findActiveByTaskIds(List.of(1000L));
-    verify(participantQueryRepository, never()).findActiveForeignByTaskIds(any());
+    verify(participantQueryRepository, times(1)).findActiveForeignByTaskIds(List.of(1000L));
+    verify(participantQueryRepository, never()).findActiveForeignByTaskIds(List.of(1001L));
   }
 
   @Test
@@ -1416,6 +1423,50 @@ class InboxSnapshotServiceTest {
         .thenAnswer(
             inv -> {
               calls.add("foreignUsers@" + tenantNow() + inv.getArgument(0));
+              return d.equals(tenantNow()) ? List.of(foreignPerson, own) : List.of();
+            });
+
+    final InboxSnapshotModel snapshot =
+        TenantContextHolder.runWithTenant(
+            new TenantInfo(UUID.randomUUID(), TENANT_ID),
+            () -> service.loadSnapshot(USER_REF, TENANT_ID, true));
+
+    assertThat(calls)
+        .containsExactlyInAnyOrder(
+            "users@500[1000]",
+            "foreignUsers@500[1000]",
+            "users@600[1001]",
+            "foreignUsers@600[1001]");
+    assertThat(snapshot.participantSummaries())
+        .extracting(ParticipantSummary::loginName)
+        .containsExactly("x@brasi.de", "d@brasi.de", "f@brasi.de");
+  }
+
+  @Test
+  @DisplayName("Eigene Inbox des Eigentuemers: fremde Personen in den Summaries, je Person einmal")
+  void loadSnapshot_eigene_gruppe_liest_fremde_personen() {
+    final User own = buildUser("d@brasi.de", "Eigentuemer");
+    final User foreignPerson = buildUser("x@brasi.de", "Fremd aus X");
+    final List<Task> tasks = buildTasks(2);
+    tasks.forEach(t -> t.setTenantId(TENANT_ID));
+    final List<String> calls = new ArrayList<>();
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+        .thenReturn(tasks);
+    when(taskQueryRepository.countArchiveAll(any(), any(), any(), any(), any(), any()))
+        .thenReturn(0L);
+    when(taskQueryRepository.countArchiveDone(any(), any(), any(), any(), any())).thenReturn(0L);
+    when(taskQueryRepository.countArchiveLeft(any(), any(), any(), any())).thenReturn(0L);
+    when(userReadRepository.findActiveParticipantsForTasks(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("users@" + tenantNow() + inv.getArgument(0));
+              return List.of(own);
+            });
+    when(userReadRepository.findActiveForeignParticipantsForTasks(any()))
+        .thenAnswer(
+            inv -> {
+              calls.add("foreignUsers@" + tenantNow() + inv.getArgument(0));
               return List.of(foreignPerson, own);
             });
 
@@ -1425,10 +1476,65 @@ class InboxSnapshotServiceTest {
             () -> service.loadSnapshot(USER_REF, TENANT_ID, true));
 
     assertThat(calls)
-        .containsExactlyInAnyOrder("users@500[1000]", "users@600[1001]", "foreignUsers@600[1001]");
+        .containsExactlyInAnyOrder("users@500[1000, 1001]", "foreignUsers@500[1000, 1001]");
     assertThat(snapshot.participantSummaries())
-        .extracting(ParticipantSummary::loginName)
-        .containsExactly("x@brasi.de", "d@brasi.de", "f@brasi.de");
+        .extracting(ParticipantSummary::userRef, ParticipantSummary::fullName)
+        .containsExactly(
+            tuple(own.getUuid(), "Eigentuemer"), tuple(foreignPerson.getUuid(), "Fremd aus X"));
+    assertThat(snapshot.participantSummaries())
+        .extracting(ParticipantSummary::firmId)
+        .containsOnlyNulls();
+    verify(firmReadRepository, never()).findUuidByTenantId(any());
+  }
+
+  @Test
+  @DisplayName(
+      "Eigene Gruppe: fremde Zeilen gehen in Assignees/Beteiligte, fremde Zeile des Anfragers nicht")
+  void loadActivePage_eigene_gruppe_reichert_fremde_zeilen_an() {
+    final long taskId = 1000L;
+    final UUID creator = UUID.randomUUID();
+    final UUID foreignAssignee = UUID.randomUUID();
+    final UUID foreignColleague = UUID.randomUUID();
+    final UUID foreignLeft = UUID.randomUUID();
+    final List<Task> tasks = buildTasks(1);
+    tasks.get(0).setTenantId(TENANT_ID);
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(11)))
+        .thenReturn(tasks);
+    when(participantQueryRepository.findActiveByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(
+                participant(taskId, creator, ParticipantKind.PERSON, true, false, true, null),
+                participant(taskId, USER_REF, ParticipantKind.PERSON, false, false, true, null)));
+    final TaskParticipant left = foreignParticipant(taskId, foreignLeft, 700L, false, true);
+    left.setExitKind(ExitKind.HANDOVER);
+    left.setExitAt(LocalDateTime.of(2020, 1, 2, 0, 0));
+    // Fremde Zeile mit der UUID des Anfragers: im eigenen Pfad nicht seine, kein Austritt daraus.
+    final TaskParticipant requesterElsewhere =
+        foreignParticipant(taskId, USER_REF, 700L, false, true);
+    requesterElsewhere.setExitKind(ExitKind.HANDOVER);
+    requesterElsewhere.setExitAt(LocalDateTime.of(2020, 1, 2, 0, 0));
+    when(participantQueryRepository.findActiveForeignByTaskIds(List.of(taskId)))
+        .thenReturn(
+            List.of(
+                foreignParticipant(taskId, foreignAssignee, 700L, true, false),
+                foreignParticipant(taskId, foreignColleague, 700L, false, true),
+                left,
+                requesterElsewhere));
+
+    final TaskSummaryModel item =
+        TenantContextHolder.runWithTenant(
+                new TenantInfo(UUID.randomUUID(), TENANT_ID),
+                () -> items(service.loadActivePage(USER_REF, null, 10)))
+            .get(0);
+
+    assertThat(item.createdById()).isEqualTo(creator);
+    assertThat(item.assigneeIds()).containsExactly(foreignAssignee);
+    assertThat(item.participantIds())
+        .contains(USER_REF, foreignColleague)
+        .doesNotContain(foreignLeft);
+    assertThat(item.exit()).isNull();
+    verify(firmReadRepository, never()).findUuidByTenantId(any());
   }
 
   /** Kontext-Mandant als Text fuer Aufrufprotokolle ({@code -} ohne Mandant). */

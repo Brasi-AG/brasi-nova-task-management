@@ -115,8 +115,10 @@ public interface UserReadRepository extends NovaRepository<User> {
    * :tenantId} wird automatisch gebunden (beide Tabellen tenant-scoped; 1a: PERSON im selben
    * Mandanten). <b>Tenant-Scope-Sweep (Auflage 8/B2):</b> zusaetzlich {@code
    * p.PARTICIPANT_TENANT_ID = :tenantId} und {@code p.PARTICIPANT_KIND = 'PERSON'}, damit
-   * Anomalie-Teilnehmerzeilen mit fremdem Teilnehmer-Mandanten nicht in die
-   * Snapshot-participantSummaries gelangen.
+   * Zeilen mit fremdem Teilnehmer-Mandanten hier nicht mit dem Benutzerstamm des Kontexts
+   * verbunden werden. Fremde Personen (Intake #153) liefert {@link
+   * #findActiveForeignParticipantsForTasks} aus dem Benutzerstamm ihrer Firma; der Snapshot ruft
+   * beide fuer jede Mandanten-Gruppe auf.
    *
    * <p><b>Pflicht des Aufrufers:</b> {@code taskIds} nie leer uebergeben - MSSQL {@code IN ()} ist
    * ein Syntaxfehler. Der Service ueberspringt leere Mengen und liefert eine leere Liste. Die
@@ -151,7 +153,9 @@ public interface UserReadRepository extends NovaRepository<User> {
    * {@link #findActiveParticipantsForTasks} fuer PERSON-Zeilen mit {@code PARTICIPANT_TENANT_ID}
    * ungleich dem Mandanten der Aufgabe. Die Person steht im Benutzerstamm ihrer Firma, daher {@code
    * b.TENANT_ID = p.PARTICIPANT_TENANT_ID}; die Teilnehmerzeile bleibt an {@code :tenantId}
-   * (Mandant D der Aufgaben) gebunden. {@code taskIds} nie leer (MSSQL {@code IN ()}).
+   * (Mandant D der Aufgaben) gebunden. Der Snapshot ruft sie fuer die eigenen Aufgaben im
+   * Kontext-Mandanten und je fremdem Mandanten D unter {@code runWithTenant(D)} auf. {@code
+   * taskIds} nie leer (MSSQL {@code IN ()}).
    *
    * @param taskIds interne Aufgaben-IDs im Kontext-Mandanten (nicht leer)
    * @return distinkte aktive fremde Teilnehmer-Benutzer, geordnet nach EXTERNALID ASC
