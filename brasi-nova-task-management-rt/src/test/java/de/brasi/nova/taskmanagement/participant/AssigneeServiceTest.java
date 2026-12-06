@@ -6025,8 +6025,7 @@ class AssigneeServiceTest {
             at("bump", ACTOR_REF, TENANT_ID));
     assertThat(calls)
         .anyMatch(
-            c ->
-                c.startsWith("signal:" + PROVIDER_ID + ":") && c.contains(ACTOR_REF.toString()));
+            c -> c.startsWith("signal:" + PROVIDER_ID + ":") && c.contains(ACTOR_REF.toString()));
     assertThat(calls)
         .anyMatch(
             c -> c.startsWith("signal:" + TENANT_ID + ":") && c.contains(ACTOR_REF.toString()));
