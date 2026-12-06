@@ -15,8 +15,11 @@ import java.util.List;
 public record ParticipantPage(
     @Schema(
             description =
-                "Aktive Benutzer des eigenen Mandanten als Kandidaten dieser Seite."
-                    + " Reihenfolge stabil (technisch nach userRef), nicht alphabetisch.")
+                "Aktive Benutzer als Kandidaten dieser Seite: ohne firmId des eigenen Mandanten,"
+                    + " mit firmId einer zulaessigen Firma aus GET /api/v1/tasks/participant-firms"
+                    + " (beim Aufnehmen mit participantFirms bzw. assigneeFirms). Jeder Eintrag"
+                    + " traegt seine firmId. Reihenfolge stabil (technisch nach userRef), nicht"
+                    + " alphabetisch.")
         List<ParticipantSummary> items,
     @Schema(
             description =

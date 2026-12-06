@@ -5461,6 +5461,54 @@ class AssigneeServiceTest {
 
   @Test
   @DisplayName(
+      "tm_foreign_picker_deaktivierte_firma_entfernen: DELETE mit firmId einer deaktivierten Firma"
+          + " loest sie ohne Statusfilter auf und entfernt die Zeile (UNSUBSCRIBED, Verlauf);"
+          + " ohne laufende Beziehung keine persoenliche Schreibung in der Firma")
+  void tm_foreign_picker_remove_by_deactivated_firm() {
+    final Long taskId = 15390L;
+    final Task task = foreignStubTask(taskId, true);
+    // Firma X ist deaktiviert: nur die Aufloesung ohne Statusfilter findet sie.
+    when(firmReadRepository.findTenantIdByUuid(FIRM_X_UUID)).thenReturn(Optional.empty());
+    when(firmReadRepository.findUuidByTenantId(FIRM_X_ID)).thenReturn(Optional.empty());
+    when(firmReadRepository.findTenantIdByUuidAnyStatus(FIRM_X_UUID))
+        .thenReturn(Optional.of(FIRM_X_ID));
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ACTOR_REF))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+    final TaskParticipant target = foreignRow(taskId, true);
+    when(participantQueryRepository.findForeignByTaskIdAndParticipantRef(taskId, FOREIGN_REF))
+        .thenReturn(List.of(target));
+
+    service.removeParticipant(task.getUuid(), FOREIGN_REF, FIRM_X_UUID);
+
+    assertThat(target.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    assertThat(target.isAssigneeFlag()).isFalse();
+    verify(participantQueryRepository).save(target);
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_REF.toString());
+    verify(taskRepository).save(task);
+  }
+
+  @Test
+  @DisplayName(
+      "tm_foreign_picker_unbekannte_firma_entfernen: DELETE mit firmId einer unbekannten Firma"
+          + " (auch ohne Statusfilter nicht gefunden) -> idempotent ohne Aenderung")
+  void tm_foreign_picker_remove_by_unknown_firm_changes_nothing() {
+    final Long taskId = 15391L;
+    final Task task = foreignStubTask(taskId, true);
+    final UUID unknownFirm = UUID.fromString("00000153-0005-4000-8000-00000000f0fe");
+    when(firmReadRepository.findTenantIdByUuidAnyStatus(unknownFirm)).thenReturn(Optional.empty());
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ACTOR_REF))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+
+    service.removeParticipant(task.getUuid(), FOREIGN_REF, unknownFirm);
+
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+    verify(taskHistoryService, never()).record(any(), any(), any(), any(), any());
+    verify(taskRepository, never()).save(any(Task.class));
+  }
+
+  @Test
+  @DisplayName(
       "i153_nur_fremder_teilnehmer_403: Aufgabe eines anderen Mandanten, an der der Akteur fremder"
           + " Teilnehmer ist -> 403 bei Aufnehmen, Zuweisen und Entfernen, ohne Guard und Mutation")
   void i153_foreign_actor_gets_403_on_add_update_remove() {

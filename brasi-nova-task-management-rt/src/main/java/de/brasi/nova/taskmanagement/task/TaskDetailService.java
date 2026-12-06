@@ -60,6 +60,7 @@ public class TaskDetailService {
   private final TaskSourceRegistry sourceRegistry;
   private final AttachmentQueryService attachmentQueryService;
   private final TagVisibilityPolicy tagVisibilityPolicy;
+  private final TaskMembershipAssembler membershipAssembler;
 
   /** Konstruktor-Injektion. */
   public TaskDetailService(
@@ -75,7 +76,8 @@ public class TaskDetailService {
       final TaskMembershipGuard membershipGuard,
       final TaskSourceRegistry sourceRegistry,
       final AttachmentQueryService attachmentQueryService,
-      final TagVisibilityPolicy tagVisibilityPolicy) {
+      final TagVisibilityPolicy tagVisibilityPolicy,
+      final TaskMembershipAssembler membershipAssembler) {
     this.taskRepository = taskRepository;
     this.historyRepository = historyRepository;
     this.participantQueryRepository = participantQueryRepository;
@@ -89,6 +91,7 @@ public class TaskDetailService {
     this.sourceRegistry = sourceRegistry;
     this.attachmentQueryService = attachmentQueryService;
     this.tagVisibilityPolicy = tagVisibilityPolicy;
+    this.membershipAssembler = membershipAssembler;
   }
 
   /**
@@ -176,6 +179,9 @@ public class TaskDetailService {
    * <p>In beiden Pfaden enthalten {@code assignees} und {@code participantIds} auch aktive fremde
    * Teilnehmer der Aufgabe (je UUID einmal). {@code exit} kommt im eigenen Pfad aus der
    * mandantengleichen, im Fremdpfad aus der fremden Zeile des Anfragers (Firma seiner Beteiligung).
+   * {@code memberships} nennt jede aktive PERSON-Zeile je Person und Firma, mit Zustaendigen und
+   * Ersteller und ohne die Sonderregel fuer fremde Zeilen des Anfragers; die Liste ist fuer alle
+   * Betrachter gleich ({@link TaskMembershipAssembler}).
    *
    * @param task gepruefte Aufgabe
    * @param tenantId Mandant, in dem gelesen wird (eigener Pfad: Kontext; fremd: Mandant der
@@ -294,8 +300,9 @@ public class TaskDetailService {
     // Zeile der Firma seiner Beteiligung (Kontext-Mandant); fremde Zeilen desselben Nutzers in
     // anderen Firmen bleiben aussen vor.
     final Long actorFirmTenantId = foreignActor ? foreign.participation().firmTenantId() : null;
-    final List<TaskParticipant> participantRows =
-        new ArrayList<>(participantQueryRepository.findActiveByTaskIds(taskIds));
+    final List<TaskParticipant> taskTenantRows =
+        participantQueryRepository.findActiveByTaskIds(taskIds);
+    final List<TaskParticipant> participantRows = new ArrayList<>(taskTenantRows);
     foreignRows.stream()
         .filter(
             p ->
@@ -394,6 +401,13 @@ public class TaskDetailService {
         foreignActor
             ? attachmentQueryService.foreignTaskAttachmentsForDetail(foreign, userRef)
             : attachmentQueryService.taskAttachmentsForDetail(task, userRef, task.getTenantId()));
+
+    // Thema tm-foreign-participant-picker, Teil B: Beteiligungen je Person und Firma aus denselben
+    // Abfragen wie assignees/participantIds (keine weitere Teilnehmerabfrage), aber ohne die
+    // Sonderregel fuer den Anfrager: jede aktive PERSON-Zeile, fuer alle Betrachter gleich. Die
+    // Firmen liest der Assembler gesammelt unter runAsSystem.
+    model.memberships(
+        membershipAssembler.assemble(taskTenantRows, foreignRows, tenantId, tenantUuid));
 
     model.setEntity(task);
     model.setModelState(

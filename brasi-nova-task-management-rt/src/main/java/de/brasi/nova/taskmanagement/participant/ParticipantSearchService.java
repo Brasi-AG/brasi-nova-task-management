@@ -3,8 +3,11 @@ package de.brasi.nova.taskmanagement.participant;
 import de.brasi.nova.taskmanagement.paging.KeysetCursor;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantPage;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantSummary;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import io.keel.framework.api.validation.EntityValidationException;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,10 +19,10 @@ import org.springframework.stereotype.Service;
 /**
  * Suche nach aktiven Benutzern als Teilnehmer-Kandidaten (R-PART-KEYSET).
  *
- * <p>Tenant-scoped: laeuft im Request-Tenant-Kontext (kein {@code runWithTenant} noetig).
- * Paginierung: Keyset-Cursor ueber {@code EXTERNALID ASC} (stabil, non-null, unique).
- * Limit: Default 50, geclampt auf [1, 100] (R-PART-KEYSET).
- * hasMore: Logik ueber limit+1-Abfrage.
+ * <p>Tenant-scoped: ohne {@code firmId} im Request-Tenant-Kontext; mit der UUID einer zulaessigen
+ * fremden Firma (Intake #153) unter deren Mandanten ({@link FirmTenantScope}). Paginierung:
+ * Keyset-Cursor ueber {@code EXTERNALID ASC} (stabil, non-null, unique). Limit: Default 50,
+ * geclampt auf [1, 100] (R-PART-KEYSET). hasMore: Logik ueber limit+1-Abfrage.
  */
 @Service
 public class ParticipantSearchService {
@@ -35,31 +38,79 @@ public class ParticipantSearchService {
   /** Minimales Limit (R-PART-KEYSET). */
   private static final int MIN_LIMIT = 1;
 
+  /** Meldung, wenn die gewaehlte Firma unbekannt oder nicht zulaessig ist (400). */
+  static final String FIRM_NOT_ADMITTED = "Diese Firma kann nicht beteiligt werden.";
+
   private final UserReadRepository userReadRepository;
+  private final FirmReadRepository firmReadRepository;
+  private final ForeignParticipantPolicy foreignParticipantPolicy;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
-  public ParticipantSearchService(final UserReadRepository userReadRepository) {
+  public ParticipantSearchService(
+      final UserReadRepository userReadRepository,
+      final FirmReadRepository firmReadRepository,
+      final ForeignParticipantPolicy foreignParticipantPolicy) {
     this.userReadRepository = userReadRepository;
+    this.firmReadRepository = firmReadRepository;
+    this.foreignParticipantPolicy = foreignParticipantPolicy;
   }
 
   /**
-   * Sucht nach aktiven Benutzern des angegebenen Mandanten.
+   * Sucht nach aktiven Benutzern des eigenen Mandanten oder einer zulaessigen fremden Firma.
    *
-   * <p>q blank/null = kein LIKE-Filter; q vorhanden = LIKE-Pattern {@code "%" + escape(q) + "%"}
-   * (escape fuer {@code %}, {@code _}, {@code [}). Limit-Clamp: [1, 100] (Default 50).
-   * First-Page vs. Keyset-Folgeseite anhand des {@code cursor}-Parameters.
+   * <p>Ohne {@code firmId} oder mit der UUID des eigenen Mandanten laeuft die Suche wie bisher im
+   * Request-Mandanten. Sonst wird die Firma unter {@code runAsSystem} per {@link
+   * FirmReadRepository#findTenantIdByUuid} aufgeloest und gegen {@link
+   * ForeignParticipantPolicy#mayAdmit} geprueft (dieselbe Regel wie beim Aufnehmen); unbekannt oder
+   * nicht zulaessig ergibt 400. Die Seitenlogik laeuft dann ueber {@link FirmTenantScope} unter dem
+   * Mandanten der Firma. Jeder Eintrag traegt die UUID seiner Firma.
    *
-   * @param tenantId interne Mandanten-ID (aus Security-Context)
-   * @param q        Suchbegriff (null/blank = kein Filter)
-   * @param cursor   opaker Cursor (null/blank = erste Seite)
-   * @param limit    Seitengroesse (wird geclampt)
+   * @param owner Request-Mandant (vor jedem Wechsel gelesen)
+   * @param firmId optionale UUID der Firma, deren Benutzer gesucht werden
+   * @param q Suchbegriff (null/blank = kein Filter)
+   * @param cursor opaker Cursor (null/blank = erste Seite)
+   * @param limit Seitengroesse (wird geclampt)
    * @return Seite der Teilnehmer-Zusammenfassungen
+   * @throws EntityValidationException die Firma ist unbekannt oder nicht zulaessig (400)
    */
   public ParticipantPage search(
-      final long tenantId,
+      final TenantInfo owner,
+      final UUID firmId,
       final String q,
       final String cursor,
       final int limit) {
+    if (firmId == null || firmId.equals(owner.uuid())) {
+      return searchPage(owner.uuid(), q, cursor, limit);
+    }
+    final long firmTenantId =
+        TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmId))
+            .filter(id -> foreignParticipantPolicy.mayAdmit(owner.id(), id))
+            .orElseThrow(
+                () -> {
+                  log.debug(
+                      "Kandidatensuche: Firma {} fuer Mandant {} unbekannt oder nicht zulaessig",
+                      firmId,
+                      owner.id());
+                  return new EntityValidationException(FIRM_NOT_ADMITTED);
+                });
+    return FirmTenantScope.call(firmId, firmTenantId, () -> searchPage(firmId, q, cursor, limit));
+  }
+
+  /**
+   * Seitenlogik im aktuell gesetzten Mandanten.
+   *
+   * <p>q blank/null = kein LIKE-Filter; q vorhanden = LIKE-Pattern {@code "%" + escape(q) + "%"}
+   * (escape fuer {@code %}, {@code _}, {@code [}). Limit-Clamp: [1, 100] (Default 50). First-Page
+   * vs. Keyset-Folgeseite anhand des {@code cursor}-Parameters.
+   *
+   * @param firmUuid UUID der Firma der gelesenen Benutzer (in jedem Eintrag)
+   * @param q Suchbegriff (null/blank = kein Filter)
+   * @param cursor opaker Cursor (null/blank = erste Seite)
+   * @param limit Seitengroesse (wird geclampt)
+   * @return Seite der Teilnehmer-Zusammenfassungen
+   */
+  private ParticipantPage searchPage(
+      final UUID firmUuid, final String q, final String cursor, final int limit) {
 
     // Limit clampen (R-PART-KEYSET): geclampt auf [1, 100]
     final int effectiveLimit = Math.max(MIN_LIMIT, Math.min(MAX_LIMIT, limit));
@@ -100,7 +151,7 @@ public class ParticipantSearchService {
     // Entities mappen
     final List<ParticipantSummary> items = new ArrayList<>();
     for (final User u : page) {
-      items.add(new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName()));
+      items.add(new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName(), firmUuid));
     }
 
     return new ParticipantPage(items, nextCursor, hasMore);
@@ -109,16 +160,13 @@ public class ParticipantSearchService {
   /**
    * Escaped Sonderzeichen fuer MSSQL-LIKE-Queries.
    *
-   * <p>Escaped {@code %}, {@code _} und {@code [} durch Einklammern in eckige Klammern,
-   * um unbeabsichtigte Wildcard-Interpretationen zu vermeiden.
+   * <p>Escaped {@code %}, {@code _} und {@code [} durch Einklammern in eckige Klammern, um
+   * unbeabsichtigte Wildcard-Interpretationen zu vermeiden.
    *
    * @param value der zu escapende Suchbegriff
    * @return der escapte Suchbegriff
    */
   static String escapeLike(final String value) {
-    return value
-        .replace("[", "[[]")
-        .replace("%", "[%]")
-        .replace("_", "[_]");
+    return value.replace("[", "[[]").replace("%", "[%]").replace("_", "[_]");
   }
 }

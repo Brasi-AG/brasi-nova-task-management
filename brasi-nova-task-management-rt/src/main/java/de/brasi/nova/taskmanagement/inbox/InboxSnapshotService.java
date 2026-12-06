@@ -952,7 +952,8 @@ public class InboxSnapshotService {
     final Map<UUID, ParticipantSummary> byRef = new LinkedHashMap<>();
     for (final User u : users) {
       byRef.putIfAbsent(
-          u.getUuid(), new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName()));
+          u.getUuid(),
+          new ParticipantSummary(u.getUuid(), u.getLoginName(), u.getFullName(), null));
     }
     return List.copyOf(byRef.values());
   }

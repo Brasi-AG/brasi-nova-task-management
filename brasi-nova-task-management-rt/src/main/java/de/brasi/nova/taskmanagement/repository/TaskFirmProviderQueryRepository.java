@@ -52,4 +52,30 @@ public interface TaskFirmProviderQueryRepository extends BaseTaskFirmProviderRep
           "SELECT * FROM [dbo].[TASK_FIRMA_DIENSTLEISTER] WHERE FIRMA_REF = :firmRef"
               + " AND ENTITY_STATUS = 'ACTIVE' ORDER BY BEGINN, ID")
   List<TaskFirmProvider> findPeriodsOfFirm(@Param("firmRef") UUID firmRef);
+
+  /**
+   * Alle aktiven Dienstleister-Zeitraeume der Firmen, die {@code providerRef} je als Dienstleister
+   * hatten, in allen Mandanten (Aufzaehlung der aktuell betreuten Firmen, Thema {@code
+   * tm-foreign-participant-picker}). Je Firma kommt ihr ganzer Verlauf, auch Zeilen anderer
+   * Dienstleister, damit der Aufrufer dieselbe Auswahl wie bei {@link #findPeriodsOfFirm} trifft.
+   *
+   * @param providerRef UUID des Dienstleisters in application
+   * @return die Zeitraeume, nach Firma, Beginn und ID sortiert
+   */
+  @GlobalQuery(
+      reason =
+          "Dienstleister-Lesen: die betreuten Firmen liegen in fremden Mandanten; liefert nur den"
+              + " Verlauf der Firmen, die der angefragte Dienstleister je betreut hat.")
+  @NovaQuery(
+      value =
+          "SELECT * FROM TASK_FIRMA_DIENSTLEISTER WHERE ENTITY_STATUS = 'ACTIVE'"
+              + " AND FIRMA_REF IN (SELECT FIRMA_REF FROM TASK_FIRMA_DIENSTLEISTER"
+              + " WHERE DIENSTLEISTER_REF = :providerRef AND ENTITY_STATUS = 'ACTIVE')"
+              + " ORDER BY FIRMA_REF, BEGINN, ID",
+      mssql =
+          "SELECT * FROM [dbo].[TASK_FIRMA_DIENSTLEISTER] WHERE ENTITY_STATUS = 'ACTIVE'"
+              + " AND FIRMA_REF IN (SELECT FIRMA_REF FROM [dbo].[TASK_FIRMA_DIENSTLEISTER]"
+              + " WHERE DIENSTLEISTER_REF = :providerRef AND ENTITY_STATUS = 'ACTIVE')"
+              + " ORDER BY FIRMA_REF, BEGINN, ID")
+  List<TaskFirmProvider> findPeriodsOfFirmsServedBy(@Param("providerRef") UUID providerRef);
 }

@@ -3,7 +3,10 @@ package de.brasi.nova.taskmanagement.participant;
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import io.keel.framework.api.security.tenant.TenantContextHolder;
+import java.util.Collections;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.annotation.Order;
@@ -65,6 +68,29 @@ public class ProviderAdmissionRule implements ForeignAdmissionRule {
       return false;
     }
     return readService.isCurrentProvider(providerRef.get(), firmRef.get());
+  }
+
+  /**
+   * Firmen, deren Dienstleister jetzt {@code ownerTenantId} ist; dieselbe Projektion wie {@link
+   * #admits}.
+   *
+   * @param ownerTenantId moeglicher Dienstleister (interne Firmen-ID)
+   * @return UUIDs der betreuten Firmen ohne den Eigentuemer; fail-closed leer ohne Projektion oder
+   *     bei unbekannter Firma
+   */
+  @Override
+  public Set<UUID> admittedFirmRefs(final long ownerTenantId) {
+    final FirmRelationReadService readService = readServiceProvider.getIfAvailable();
+    if (readService == null) {
+      return Set.of();
+    }
+    final Optional<UUID> providerRef = uuidOf(ownerTenantId);
+    if (providerRef.isEmpty()) {
+      return Set.of();
+    }
+    final Set<UUID> served = new TreeSet<>(readService.currentlyServedFirms(providerRef.get()));
+    served.remove(providerRef.get());
+    return Collections.unmodifiableSet(served);
   }
 
   private Optional<UUID> uuidOf(final long firmId) {

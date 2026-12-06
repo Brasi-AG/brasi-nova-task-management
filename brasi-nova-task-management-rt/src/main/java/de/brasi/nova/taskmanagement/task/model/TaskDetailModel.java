@@ -52,6 +52,10 @@ import lombok.experimental.Accessors;
  * Kommentar-Anhaenge) in Hochlade-Reihenfolge, je mit Abruf-Links und {@code removable} fuer den
  * Anfrager; gesetzt ueber den fluent-Setter, der Voll-Konstruktor bleibt unveraendert.
  *
+ * <p>Thema {@code tm-foreign-participant-picker}, Teil B (additiv): {@code memberships} nennt je
+ * Beteiligungszeile Person, Firma und Zustaendigkeit ({@link TaskMembershipModel}); gesetzt ueber
+ * den fluent-Setter. Das Modell gehoert nur dem Detail, Snapshot und Inbox nutzen eigene Modelle.
+ *
  * <p>Die fluent-Accessoren ({@code @Accessors(fluent = true)}) erhalten die record-stilige Lese-API
  * ({@code title()}, {@code isPinned()}, {@code source()}, ...), sodass bestehende Java-Konsumenten
  * (z.B. {@code TaskDetailServiceTest}) unveraendert weiterlaufen.
@@ -198,6 +202,24 @@ public class TaskDetailModel extends BaseModel<TaskDetailModel> {
   @JsonProperty("attachments")
   @Schema(description = "Anhänge der Aufgabe (ohne Kommentar-Anhänge), chronologisch.")
   private List<AttachmentModel> attachments;
+
+  @JsonProperty("memberships")
+  @ArraySchema(
+      schema =
+          @Schema(
+              implementation = TaskMembershipModel.class,
+              description = "Beteiligung einer Person ueber genau eine Firma."))
+  @Schema(
+      description =
+          "Beteiligungen je Person und Firma: ein Eintrag je aktiver Beteiligungszeile (ohne"
+              + " Austritt), mit Zustaendigen und Ersteller. Enthaelt jede aktive Zeile im"
+              + " Mandanten der Aufgabe und jede fremde Zeile (Nutzer betreuter oder verbundener"
+              + " Firmen), auch die des Anfragers ueber weitere Firmen; eine Person, die ueber"
+              + " zwei Firmen beteiligt ist, hat zwei Eintraege. firmId ist der Wert fuer DELETE"
+              + " /api/v1/tasks/{id}/participants/{userId}?firmId=. Sortierung: Mandant der"
+              + " Aufgabe zuerst, dann Firmenname, Firmen-UUID und userRef. Eigentuemer- und"
+              + " Fremdsicht liefern dieselbe Liste.")
+  private List<TaskMembershipModel> memberships;
 
   /** Parameterloser Konstruktor (Jackson/Framework). */
   public TaskDetailModel() {

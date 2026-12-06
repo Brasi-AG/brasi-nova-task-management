@@ -386,6 +386,46 @@ class CorporateGroupGraphTest {
     assertThat(index.topParents(GRANDCHILD)).isSameAs(index.topParents(GRANDCHILD));
   }
 
+  @Test
+  @DisplayName("Aufzaehlung: Firmen mit gemeinsamer oberster Mutter, ohne die Firma selbst")
+  void firms_sharing_top_parent_enumerates_group_without_self() {
+    final LocalDate end = LocalDate.of(2026, 12, 31);
+    final CorporateGroupGraph graph =
+        CorporateGroupGraph.of(
+            List.of(
+                edge(EDGE_1, GRAND, MOTHER, null, null),
+                edge(EDGE_2, MOTHER, GRANDCHILD, null, null),
+                edge(EDGE_3, OTHER_MOTHER, GRANDCHILD, null, end)));
+    final List<UUID> firms = List.of(GRAND, MOTHER, GRANDCHILD, OTHER_MOTHER, LONELY);
+
+    assertThat(graph.firmsSharingTopParent(MOTHER, DAY))
+        .containsExactlyInAnyOrder(GRAND, GRANDCHILD);
+    assertThat(graph.firmsSharingTopParent(OTHER_MOTHER, DAY))
+        .as("zwei Konzernmuetter: die Verbuende teilen nichts untereinander")
+        .containsExactly(GRANDCHILD);
+    assertThat(graph.firmsSharingTopParent(GRANDCHILD, DAY))
+        .containsExactlyInAnyOrder(GRAND, MOTHER, OTHER_MOTHER);
+    assertThat(graph.firmsSharingTopParent(LONELY, DAY)).isEmpty();
+    assertThat(graph.firmsSharingTopParent(OTHER_MOTHER, end.plusDays(1)))
+        .as("nach Ablauf der Kante kein Verbund mehr")
+        .isEmpty();
+
+    for (final LocalDate day : List.of(DAY, end, end.plusDays(1))) {
+      for (final UUID firm : firms) {
+        final Set<UUID> expected = new java.util.TreeSet<>();
+        for (final UUID other : firms) {
+          if (!other.equals(firm) && graph.shareTopParent(firm, other, day)) {
+            expected.add(other);
+          }
+        }
+        assertThat(graph.firmsSharingTopParent(firm, day))
+            .as(firm + " am " + day)
+            .isEqualTo(expected)
+            .doesNotContain(firm);
+      }
+    }
+  }
+
   private static Edge edge(
       final UUID edgeRef,
       final UUID parent,

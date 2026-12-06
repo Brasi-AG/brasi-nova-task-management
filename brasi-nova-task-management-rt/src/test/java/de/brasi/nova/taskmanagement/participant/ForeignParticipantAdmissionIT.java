@@ -1,6 +1,7 @@
 package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -45,6 +46,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -395,6 +397,143 @@ class ForeignParticipantAdmissionIT {
         .isEqualTo(TENANT_D_ID);
   }
 
+  // ---- Thema tm-foreign-participant-picker: zulaessige Firmen -------------------------------
+
+  @Test
+  @DisplayName(
+      "participant_firms_liefert_betreute_firma: Token D -> X mit PROVIDER, nicht D, Y oder Z")
+  void participant_firms_liefert_betreute_firma() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String tokenD = actorToken(TENANT_D_UUID, ACTOR_D_REF, ACTOR_D_LOGIN);
+
+    final String body =
+        mvc.perform(
+                get("/api/v1/tasks/participant-firms").header("Authorization", "Bearer " + tokenD))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    final JsonNode list = new ObjectMapper().readTree(body);
+    assertThat(list.isArray()).isTrue();
+    final Map<String, JsonNode> byFirm = new HashMap<>();
+    for (final JsonNode entry : list) {
+      byFirm.put(entry.get("firmId").asText(), entry);
+    }
+    assertThat(byFirm).containsKey(TENANT_X_UUID.toString());
+    final JsonNode x = byFirm.get(TENANT_X_UUID.toString());
+    assertThat(x.get("reasons").size()).isEqualTo(1);
+    assertThat(x.get("reasons").get(0).asText()).isEqualTo("PROVIDER");
+    assertThat(byFirm)
+        .doesNotContainKeys(
+            TENANT_D_UUID.toString(), TENANT_Y_UUID.toString(), TENANT_Z_UUID.toString());
+  }
+
+  @Test
+  @DisplayName(
+      "kandidatensuche_mit_firmId_liefert_nutzer_der_betreuten_firma: firmId=X -> USER_X und"
+          + " USER_X2 mit firmId X; ohne firmId firmId D")
+  void kandidatensuche_mit_firmId_liefert_nutzer_der_betreuten_firma() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String tokenD = actorToken(TENANT_D_UUID, ACTOR_D_REF, ACTOR_D_LOGIN);
+
+    final JsonNode foreign =
+        searchCandidates(mvc, tokenD, TENANT_X_UUID.toString(), "foreign-it-user-x")
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8)
+            .transform(ForeignParticipantAdmissionIT::readJson);
+    final Map<String, String> firmByUser = new HashMap<>();
+    for (final JsonNode item : foreign.get("items")) {
+      firmByUser.put(item.get("userRef").asText(), item.get("firmId").asText());
+    }
+    assertThat(firmByUser)
+        .containsEntry(USER_X_REF.toString(), TENANT_X_UUID.toString())
+        .containsEntry(USER_X2_REF.toString(), TENANT_X_UUID.toString());
+    assertThat(firmByUser.values()).containsOnly(TENANT_X_UUID.toString());
+
+    final JsonNode own =
+        searchCandidates(mvc, tokenD, null, "foreign-it-actor-d")
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8)
+            .transform(ForeignParticipantAdmissionIT::readJson);
+    assertThat(own.get("items").size()).isEqualTo(1);
+    assertThat(own.get("items").get(0).get("userRef").asText()).isEqualTo(ACTOR_D_REF.toString());
+    assertThat(own.get("items").get(0).get("firmId").asText()).isEqualTo(TENANT_D_UUID.toString());
+  }
+
+  @Test
+  @DisplayName(
+      "kandidatensuche_mit_unzulaessiger_oder_unbekannter_firma_400: firmId=Y und Zufalls-UUID"
+          + " -> 400 NOVA_VALIDATION_FAILED")
+  void kandidatensuche_mit_unzulaessiger_oder_unbekannter_firma_400() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String tokenD = actorToken(TENANT_D_UUID, ACTOR_D_REF, ACTOR_D_LOGIN);
+
+    for (final UUID firm : List.of(TENANT_Y_UUID, UUID.randomUUID())) {
+      final JsonNode error =
+          searchCandidates(mvc, tokenD, firm.toString(), null)
+              .andExpect(status().isBadRequest())
+              .andReturn()
+              .getResponse()
+              .getContentAsString(StandardCharsets.UTF_8)
+              .transform(ForeignParticipantAdmissionIT::readJson);
+      assertThat(error.get("errorKey").asText()).isEqualTo("NOVA_VALIDATION_FAILED");
+      assertThat(error.get("message").asText())
+          .isEqualTo("Diese Firma kann nicht beteiligt werden.");
+    }
+  }
+
+  @Test
+  @DisplayName("kandidatensuche_mit_ungueltiger_uuid_400: firmId=abc -> 400 NOVA_TYPE_MISMATCH")
+  void kandidatensuche_mit_ungueltiger_uuid_400() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String tokenD = actorToken(TENANT_D_UUID, ACTOR_D_REF, ACTOR_D_LOGIN);
+
+    final JsonNode error =
+        searchCandidates(mvc, tokenD, "abc", null)
+            .andExpect(status().isBadRequest())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8)
+            .transform(ForeignParticipantAdmissionIT::readJson);
+    assertThat(error.get("errorKey").asText()).isEqualTo("NOVA_TYPE_MISMATCH");
+    assertThat(error.get("message").asText()).contains("firmId");
+  }
+
+  @Test
+  @DisplayName(
+      "gefundener_kandidat_wird_mit_firmenangabe_aufgenommen: Suche firmId=X, dann POST"
+          + " participants mit participantFirms -> 204")
+  void gefundener_kandidat_wird_mit_firmenangabe_aufgenommen() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String tokenD = actorToken(TENANT_D_UUID, ACTOR_D_REF, ACTOR_D_LOGIN);
+    final UUID taskId = createTask(mvc, tokenD, "Foreign-IT-Picker-X2");
+
+    final JsonNode page =
+        searchCandidates(mvc, tokenD, TENANT_X_UUID.toString(), USER_X2_LOGIN)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8)
+            .transform(ForeignParticipantAdmissionIT::readJson);
+    assertThat(page.get("items").size()).isEqualTo(1);
+    final JsonNode candidate = page.get("items").get(0);
+    final UUID userRef = UUID.fromString(candidate.get("userRef").asText());
+    final UUID firm = UUID.fromString(candidate.get("firmId").asText());
+    assertThat(userRef).isEqualTo(USER_X2_REF);
+
+    addParticipants(mvc, tokenD, taskId, userRef, firm).andExpect(status().isNoContent());
+
+    final List<Map<String, Object>> rows = participantRows(taskId, USER_X2_REF);
+    assertThat(rows).hasSize(1);
+    assertThat(((Number) rows.get(0).get("PARTICIPANT_TENANT_ID")).longValue())
+        .isEqualTo(TENANT_X_ID);
+  }
+
   // ---- Hilfsmethoden -------------------------------------------------------------------------
 
   private MockMvc buildMvc() {
@@ -440,6 +579,29 @@ class ForeignParticipantAdmissionIT {
             .header("Authorization", "Bearer " + token)
             .contentType(MediaType.APPLICATION_JSON)
             .content(om.writeValueAsString(body)));
+  }
+
+  /** GET /participants mit optionalem firmId und q (Rohwerte, auch ungueltige). */
+  private static ResultActions searchCandidates(
+      final MockMvc mvc, final String token, final String firmId, final String q) throws Exception {
+    final MockHttpServletRequestBuilder request =
+        get("/api/v1/tasks/participants").header("Authorization", "Bearer " + token);
+    if (firmId != null) {
+      request.param("firmId", firmId);
+    }
+    if (q != null) {
+      request.param("q", q);
+    }
+    return mvc.perform(request);
+  }
+
+  /** Liest einen JSON-Antwortrumpf. */
+  private static JsonNode readJson(final String body) {
+    try {
+      return new ObjectMapper().readTree(body);
+    } catch (final IOException e) {
+      throw new IllegalStateException("Antwort ist kein JSON: " + body, e);
+    }
   }
 
   /** Interne TASK.ID zur externen UUID. */
