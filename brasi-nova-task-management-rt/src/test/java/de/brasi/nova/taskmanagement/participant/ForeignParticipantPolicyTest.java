@@ -1,11 +1,17 @@
 package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -160,5 +166,70 @@ class ForeignParticipantPolicyTest {
     assertThat(empty.mayAdmit(SERVED_ID, SERVED_ID)).isTrue();
     assertThat(empty.mayAdmit(BRASI_ID, SERVED_ID)).isFalse();
     assertThat(empty.currentReason(BRASI_ID, SERVED_ID)).isEmpty();
+  }
+
+  // ---- Thema tm-group-participants: Dienstleister- und Konzernregel zusammen ---------------
+
+  private static final LocalDate GROUP_DAY = LocalDate.of(2026, 12, 6);
+  private static final Clock GROUP_CLOCK =
+      Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneId.of("Europe/Berlin"));
+
+  /** Policy wie in Spring: Dienstleister ({@code @Order(10)}) vor Konzern ({@code @Order(20)}). */
+  private ForeignParticipantPolicy providerAndGroupPolicy() {
+    return new ForeignParticipantPolicy(
+        List.of(
+            new ProviderAdmissionRule(readServiceProvider, firms),
+            new GroupAdmissionRule(readServiceProvider, firms, GROUP_CLOCK)));
+  }
+
+  /** Konzern-Projektion: nur BRASI und SERVED teilen (je nach {@code shared}) eine Mutter. */
+  private void stubGroup(final boolean shared) {
+    when(readService.shareTopParent(any(UUID.class), any(UUID.class), eq(GROUP_DAY)))
+        .thenReturn(false);
+    when(readService.shareTopParent(BRASI_UUID, SERVED_UUID, GROUP_DAY)).thenReturn(shared);
+  }
+
+  @Test
+  @DisplayName("Dienstleister und Konzern zugleich: Grund PROVIDER (erste Regel)")
+  void providerAndGroupYieldsProvider() {
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(true);
+    stubGroup(true);
+    final ForeignParticipantPolicy both = providerAndGroupPolicy();
+
+    assertThat(both.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(both.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.PROVIDER);
+  }
+
+  @Test
+  @DisplayName("Nur gemeinsamer Konzern: zugelassen mit Grund GROUP")
+  void groupOnlyYieldsGroup() {
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(false);
+    when(readService.isCurrentProvider(BRASI_UUID, NOT_SERVED_UUID)).thenReturn(false);
+    stubGroup(true);
+    final ForeignParticipantPolicy both = providerAndGroupPolicy();
+
+    assertThat(both.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(both.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.GROUP);
+    assertThat(both.mayAdmit(BRASI_ID, NOT_SERVED_ID))
+        .as("weder Konzern noch Dienstleister")
+        .isFalse();
+  }
+
+  @Test
+  @DisplayName("Endet ein Grund, genuegt der andere (Konzern beendet und umgekehrt)")
+  void oneEndedReasonKeepsAdmissionThroughTheOther() {
+    final ForeignParticipantPolicy both = providerAndGroupPolicy();
+
+    // Konzern beendet, Dienstleister laeuft weiter.
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(true);
+    stubGroup(false);
+    assertThat(both.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(both.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.PROVIDER);
+
+    // Dienstleister beendet, Konzern besteht weiter.
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(false);
+    stubGroup(true);
+    assertThat(both.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(both.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.GROUP);
   }
 }

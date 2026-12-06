@@ -1,7 +1,9 @@
 package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -9,7 +11,13 @@ import static org.mockito.Mockito.when;
 import de.brasi.nova.taskmanagement.entity.TaskParticipant;
 import de.brasi.nova.taskmanagement.entity.enums.ExitKind;
 import de.brasi.nova.taskmanagement.entity.enums.ParticipantKind;
+import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
+import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.repository.TaskParticipantQueryRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -242,6 +250,74 @@ class ForeignParticipationServiceTest {
 
     assertThat(service.writableFirms(TASK_ID, PROVIDER_ID, USER)).isEmpty();
     verify(policy, never()).currentReason(anyLong(), anyLong());
+  }
+
+  // ---- Thema tm-group-participants: echte Policy mit Konzernregel ---------------------------
+
+  private static final LocalDate GROUP_DAY = LocalDate.of(2026, 12, 6);
+  private static final Clock GROUP_CLOCK =
+      Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneId.of("Europe/Berlin"));
+  private static final UUID PROVIDER_UUID = new UUID(0L, PROVIDER_ID);
+  private static final UUID SERVED_UUID = new UUID(0L, SERVED_ID);
+
+  @Mock private FirmRelationReadService readService;
+  @Mock private FirmReadRepository firms;
+  @Mock private ObjectProvider<FirmRelationReadService> readServiceProvider;
+
+  /**
+   * Dienst mit echter Policy aus Dienstleister- und Konzernregel; D ist nie Dienstleister von X,
+   * die Konzern-Projektion beantwortet {@code shareTopParent} je nach Stub.
+   */
+  private ForeignParticipationService groupService() {
+    when(readServiceProvider.getIfAvailable()).thenReturn(readService);
+    when(firms.findUuidByTenantId(PROVIDER_ID)).thenReturn(Optional.of(PROVIDER_UUID));
+    when(firms.findUuidByTenantId(SERVED_ID)).thenReturn(Optional.of(SERVED_UUID));
+    when(readService.isCurrentProvider(any(UUID.class), any(UUID.class))).thenReturn(false);
+    when(participants.findForeignPersonRows(TASK_ID, USER))
+        .thenReturn(List.of(row(PROVIDER_ID, SERVED_ID, null)));
+    return new ForeignParticipationService(
+        participants,
+        new ForeignParticipantPolicy(
+            List.of(
+                new ProviderAdmissionRule(readServiceProvider, firms),
+                new GroupAdmissionRule(readServiceProvider, firms, GROUP_CLOCK))));
+  }
+
+  @Test
+  @DisplayName("Konzernschwester als Teilnehmer: ACTIVE mit Grund GROUP, Lesen und Bearbeiten")
+  void groupSisterIsActiveWithReasonGroup() {
+    final ForeignParticipationService groupAware = groupService();
+    when(readService.shareTopParent(PROVIDER_UUID, SERVED_UUID, GROUP_DAY)).thenReturn(true);
+
+    final ForeignParticipation result = groupAware.check(TASK_ID, PROVIDER_ID, USER);
+
+    assertThat(result.status()).isEqualTo(ForeignParticipationStatus.ACTIVE);
+    assertThat(result.reason()).isEqualTo(AdmissionReason.GROUP);
+    assertThat(result.firmTenantId()).isEqualTo(SERVED_ID);
+    assertThat(result.mayRead()).isTrue();
+    assertThat(result.mayWrite()).isTrue();
+  }
+
+  @Test
+  @DisplayName("Konzernaustritt: danach ENDED, Lesen ja, Bearbeiten nein (ohne neues Ereignis)")
+  void groupExitTurnsParticipationEnded() {
+    final ForeignParticipationService groupAware = groupService();
+    when(readService.shareTopParent(PROVIDER_UUID, SERVED_UUID, GROUP_DAY)).thenReturn(true);
+    assertThat(groupAware.check(TASK_ID, PROVIDER_ID, USER).status())
+        .as("vor dem Austritt")
+        .isEqualTo(ForeignParticipationStatus.ACTIVE);
+
+    // Austritt: keine wirksame Kante mehr, keine gemeinsame oberste Mutter.
+    when(readService.shareTopParent(any(UUID.class), any(UUID.class), eq(GROUP_DAY)))
+        .thenReturn(false);
+
+    final ForeignParticipation result = groupAware.check(TASK_ID, PROVIDER_ID, USER);
+
+    assertThat(result.status()).isEqualTo(ForeignParticipationStatus.ENDED);
+    assertThat(result.reason()).isNull();
+    assertThat(result.firmTenantId()).isEqualTo(SERVED_ID);
+    assertThat(result.mayRead()).isTrue();
+    assertThat(result.mayWrite()).isFalse();
   }
 
   private static TaskParticipant row(
