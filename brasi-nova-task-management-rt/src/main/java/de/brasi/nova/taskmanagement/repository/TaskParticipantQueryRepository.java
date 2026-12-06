@@ -507,9 +507,8 @@ public interface TaskParticipantQueryRepository extends BaseTaskParticipantRepos
    * <p>Die Inbox ruft sie fuer die eigenen Aufgaben im Kontext-Mandanten auf (der Eigentuemer D
    * sieht die Beteiligten aus X) und fuer fremde Aufgaben unter dem Mandanten D. Zeilen des
    * Anfragers aus anderen Firmen als seinem Kontext-Mandanten filtert der Aufrufer heraus (wie das
-   * Detail); im eigenen Pfad fallen damit alle fremden Zeilen seiner UUID weg.
-   * {@code taskIds} nie leer (MSSQL {@code IN ()}); {@code :tenantId} bindet der KSF aus dem
-   * Kontext.
+   * Detail); im eigenen Pfad fallen damit alle fremden Zeilen seiner UUID weg. {@code taskIds} nie
+   * leer (MSSQL {@code IN ()}); {@code :tenantId} bindet der KSF aus dem Kontext.
    *
    * @param taskIds interne Aufgaben-IDs der Seite im Mandanten D (nicht leer)
    * @return fremde Zeilen dieser Aufgaben

@@ -114,11 +114,10 @@ public interface UserReadRepository extends NovaRepository<User> {
    * ausgetretene Teilnehmer ({@code EXIT_KIND IS NULL}, {@code ENTITY_STATUS='ACTIVE'}). {@code
    * :tenantId} wird automatisch gebunden (beide Tabellen tenant-scoped; 1a: PERSON im selben
    * Mandanten). <b>Tenant-Scope-Sweep (Auflage 8/B2):</b> zusaetzlich {@code
-   * p.PARTICIPANT_TENANT_ID = :tenantId} und {@code p.PARTICIPANT_KIND = 'PERSON'}, damit
-   * Zeilen mit fremdem Teilnehmer-Mandanten hier nicht mit dem Benutzerstamm des Kontexts
-   * verbunden werden. Fremde Personen (Intake #153) liefert {@link
-   * #findActiveForeignParticipantsForTasks} aus dem Benutzerstamm ihrer Firma; der Snapshot ruft
-   * beide fuer jede Mandanten-Gruppe auf.
+   * p.PARTICIPANT_TENANT_ID = :tenantId} und {@code p.PARTICIPANT_KIND = 'PERSON'}, damit Zeilen
+   * mit fremdem Teilnehmer-Mandanten hier nicht mit dem Benutzerstamm des Kontexts verbunden
+   * werden. Fremde Personen (Intake #153) liefert {@link #findActiveForeignParticipantsForTasks}
+   * aus dem Benutzerstamm ihrer Firma; der Snapshot ruft beide fuer jede Mandanten-Gruppe auf.
    *
    * <p><b>Pflicht des Aufrufers:</b> {@code taskIds} nie leer uebergeben - MSSQL {@code IN ()} ist
    * ein Syntaxfehler. Der Service ueberspringt leere Mengen und liefert eine leere Liste. Die

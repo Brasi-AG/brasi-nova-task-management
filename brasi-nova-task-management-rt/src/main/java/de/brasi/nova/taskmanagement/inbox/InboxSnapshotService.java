@@ -591,11 +591,10 @@ public class InboxSnapshotService {
    * eigenen und fremden Zeilen, damit der Eigentuemer D die Beteiligten aus X unter Assignees und
    * Beteiligten sieht ({@link #addForeignRows}: eine fremde Zeile mit der UUID des Anfragers zaehlt
    * hier nicht). Je fremdem Mandanten D laufen Teilnehmer (eigene und fremde Zeilen), Tags (Sicht
-   * von X auf eine
-   * Aufgabe in D, Thema 6) und Uebergabeziele unter {@code runWithTenant(D)}, denn diese Daten
-   * gehoeren D. Der persoenliche State gehoert X und wird mit EINER Abfrage ueber alle Seiten-IDs
-   * ausserhalb des D-Scopes gelesen. Query-Zahl je Seite = konstant x Zahl der Mandanten (kein N+1
-   * je Aufgabe).
+   * von X auf eine Aufgabe in D, Thema 6) und Uebergabeziele unter {@code runWithTenant(D)}, denn
+   * diese Daten gehoeren D. Der persoenliche State gehoert X und wird mit EINER Abfrage ueber alle
+   * Seiten-IDs ausserhalb des D-Scopes gelesen. Query-Zahl je Seite = konstant x Zahl der Mandanten
+   * (kein N+1 je Aufgabe).
    */
   private Map<Long, TaskEnrichment> enrich(
       final List<Task> pageTasks, final UUID userRef, final LocalDateTime asOf) {
@@ -637,8 +636,9 @@ public class InboxSnapshotService {
   /**
    * Liest die Anreicherung der Aufgaben EINES fremden Mandanten D unter {@code runWithTenant(D)}.
    * Fremde Zeilen des Anfragers zaehlen nur aus seiner Firma im Kontext (X), wie im Detail; seine
-   * Zeilen in anderen Firmen bleiben aussen vor ({@link #addForeignRows}). Ist D nicht (mehr) als aktive Firma aufloesbar,
-   * bleibt die Gruppe ohne Anreicherung (fail-closed, kein Fehler fuer die ganze Seite).
+   * Zeilen in anderen Firmen bleiben aussen vor ({@link #addForeignRows}). Ist D nicht (mehr) als
+   * aktive Firma aufloesbar, bleibt die Gruppe ohne Anreicherung (fail-closed, kein Fehler fuer die
+   * ganze Seite).
    */
   private void readForeignGroup(
       final long taskTenantId,

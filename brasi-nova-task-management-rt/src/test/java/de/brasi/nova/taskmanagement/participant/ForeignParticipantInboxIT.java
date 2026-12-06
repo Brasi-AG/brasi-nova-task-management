@@ -77,8 +77,8 @@ import org.springframework.web.context.WebApplicationContext;
  *       von D mit Erwaehnung ergibt je Firma genau ein REPLY und keine MENTION; nach dem Ende der
  *       Beziehung zu Y erreicht eine Erwaehnung nur noch X; die Erwaehnung nimmt niemanden auf
  *   <li>(8) die Inbox des Eigentuemers D (Snapshot und {@code GET /api/v1/tasks}) zeigt die fremden
- *       Personen aus X mit Namen in {@code participantSummaries} und in {@code
- *       assigneeIds}/{@code participantIds}; eine ausgetretene fremde Zeile erscheint dort nicht
+ *       Personen aus X mit Namen in {@code participantSummaries} und in {@code assigneeIds}/{@code
+ *       participantIds}; eine ausgetretene fremde Zeile erscheint dort nicht
  * </ul>
  *
  * <p>Jedes Szenario nutzt eine eigene Person, damit Zaehler und Listen unabhaengig von der
@@ -705,8 +705,7 @@ class ForeignParticipantInboxIT {
     assertThat(listItem).as("Aufgabe in GET /tasks von D. Body=" + page).isNotNull();
     assertThat(textsOf(listItem.path("assigneeIds")))
         .containsExactlyInAnyOrder(ACTOR_D_REF.toString(), USER_X6_REF.toString());
-    assertThat(textsOf(listItem.path("participantIds")))
-        .containsExactly(USER_X7_REF.toString());
+    assertThat(textsOf(listItem.path("participantIds"))).containsExactly(USER_X7_REF.toString());
   }
 
   // ---- Hilfsmethoden -------------------------------------------------------------------------
@@ -820,8 +819,8 @@ class ForeignParticipantInboxIT {
   }
 
   /**
-   * Ausgetretene fremde Teilnehmerzeile (PERSON, ACTIVE, {@code EXIT_KIND = UNSUBSCRIBED} seit einer
-   * Minute, ohne Assignee-Flag) im Mandanten der Aufgabe D.
+   * Ausgetretene fremde Teilnehmerzeile (PERSON, ACTIVE, {@code EXIT_KIND = UNSUBSCRIBED} seit
+   * einer Minute, ohne Assignee-Flag) im Mandanten der Aufgabe D.
    */
   private void insertExitedForeignParticipant(
       final long partId, final long taskDbId, final UUID ref, final long firmTenantId) {
