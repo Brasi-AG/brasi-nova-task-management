@@ -20,6 +20,7 @@ public final class QTaskReminderReceipt extends QNovaEntity {
 
     public final DateProperty occurrenceDate = NovaPropertyFactory.createDate("occurrenceDate");
     public final UUIDProperty recipientRef = NovaPropertyFactory.createUUID("recipientRef");
+    public final LongProperty recipientTenantId = NovaPropertyFactory.createLong("recipientTenantId");
     public final LongProperty taskId = NovaPropertyFactory.createLong("taskId");
 
 
