@@ -2490,7 +2490,7 @@ class TaskCommandServiceTest {
             eq(taskId),
             eq(TENANT_ID),
             eq(USER_REF),
-            org.mockito.ArgumentMatchers.isNull(),
+            eq(Set.of()),
             eq(List.of(memberRef)),
             eq(List.of(divisionRef)));
     verify(mentionRecipientService).admit(mentionCandidates);
