@@ -10,10 +10,14 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,14 +111,35 @@ public class FirmRelationReadService {
     Objects.requireNonNull(at, "at");
     final List<TaskFirmProvider> periods =
         TenantContextHolder.runAsSystem(() -> providers.findPeriodsOfFirm(firmRef));
-    UUID provider = null;
-    // Sortiert nach BEGINN: bei unerwarteter Ueberlappung gilt der juengste Zeitraum.
-    for (final TaskFirmProvider period : periods) {
-      if (covers(period, at)) {
-        provider = period.getProviderRef();
+    return providerOf(periods, at);
+  }
+
+  /**
+   * Firmen, deren Dienstleister jetzt {@code providerRef} ist (Aufzaehlung zu {@link
+   * #isCurrentProvider}, Thema {@code tm-foreign-participant-picker}). Liest den Verlauf aller
+   * Firmen, die {@code providerRef} je betreut hat, einmal und waehlt je Firma denselben
+   * Dienstleister wie {@link #providerAt}.
+   *
+   * @param providerRef UUID des Dienstleisters
+   * @return die aktuell betreuten Firmen, sortiert, leer ohne Beziehung
+   */
+  public Set<UUID> currentlyServedFirms(final UUID providerRef) {
+    Objects.requireNonNull(providerRef, "providerRef");
+    final LocalDateTime now = LocalDateTime.now(clock);
+    final List<TaskFirmProvider> rows =
+        TenantContextHolder.runAsSystem(() -> providers.findPeriodsOfFirmsServedBy(providerRef));
+    // Je Firma gruppieren; die Reihenfolge der Abfrage (BEGINN, ID) bleibt je Firma erhalten.
+    final Map<UUID, List<TaskFirmProvider>> periodsByFirm = new LinkedHashMap<>();
+    for (final TaskFirmProvider row : rows) {
+      periodsByFirm.computeIfAbsent(row.getFirmRef(), key -> new ArrayList<>()).add(row);
+    }
+    final Set<UUID> served = new TreeSet<>();
+    for (final Map.Entry<UUID, List<TaskFirmProvider>> entry : periodsByFirm.entrySet()) {
+      if (providerOf(entry.getValue(), now).filter(providerRef::equals).isPresent()) {
+        served.add(entry.getKey());
       }
     }
-    return Optional.ofNullable(provider);
+    return Collections.unmodifiableSet(served);
   }
 
   /**
@@ -143,6 +168,26 @@ public class FirmRelationReadService {
       graphEdges.add(CorporateGroupGraph.Edge.from(row));
     }
     return CorporateGroupGraph.of(graphEdges);
+  }
+
+  /**
+   * Dienstleister zum Zeitpunkt aus den Zeitraeumen einer Firma; die einzige Auswahlregel fuer
+   * {@link #providerAt} und {@link #currentlyServedFirms}.
+   *
+   * @param periods Zeitraeume einer Firma, nach Beginn und ID sortiert
+   * @param at Zeitpunkt in der Persistenz-Zone
+   * @return der Dienstleister, leer ohne laufenden Zeitraum
+   */
+  private static Optional<UUID> providerOf(
+      final List<TaskFirmProvider> periods, final LocalDateTime at) {
+    UUID provider = null;
+    // Sortiert nach BEGINN: bei unerwarteter Ueberlappung gilt der juengste Zeitraum.
+    for (final TaskFirmProvider period : periods) {
+      if (covers(period, at)) {
+        provider = period.getProviderRef();
+      }
+    }
+    return Optional.ofNullable(provider);
   }
 
   private static boolean covers(final TaskFirmProvider period, final LocalDateTime at) {

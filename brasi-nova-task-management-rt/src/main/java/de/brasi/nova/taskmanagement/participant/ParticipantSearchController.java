@@ -1,17 +1,22 @@
 package de.brasi.nova.taskmanagement.participant;
 
+import de.brasi.nova.taskmanagement.inbox.model.ArchiveSearchPageSchema;
+import de.brasi.nova.taskmanagement.participant.model.ParticipantFirmSummary;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantPage;
 import de.brasi.nova.taskmanagement.security.CurrentActor;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import io.keel.framework.api.security.permission.RequiresPermission;
 import io.keel.framework.api.security.user.UserAccessor;
+import io.keel.framework.web.exception.ApiError;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -32,12 +37,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class ParticipantSearchController {
 
   private final ParticipantSearchService searchService;
+  private final ParticipantFirmService firmService;
   private final UserAccessor userAccessor;
 
   /** Konstruktor-Injektion aller Abhaengigkeiten. */
   public ParticipantSearchController(
-      final ParticipantSearchService searchService, final UserAccessor userAccessor) {
+      final ParticipantSearchService searchService,
+      final ParticipantFirmService firmService,
+      final UserAccessor userAccessor) {
     this.searchService = searchService;
+    this.firmService = firmService;
     this.userAccessor = userAccessor;
   }
 
@@ -200,5 +209,70 @@ public class ParticipantSearchController {
     final CurrentActor actor = CurrentActor.require(userAccessor);
     final ParticipantPage page = searchService.search(actor.tenant().id(), q, cursor, limit);
     return ResponseEntity.ok(page);
+  }
+
+  /**
+   * Listet die fremden Firmen, deren aktive Benutzer der eigene Mandant jetzt an Aufgaben
+   * beteiligen darf (Intake #153, Thema {@code tm-foreign-participant-picker}). Liefert nie 404;
+   * ohne zulaessige Firma ist die Antwort eine leere Liste.
+   *
+   * @return 200 OK mit den zulaessigen Firmen, nach Name und UUID sortiert
+   */
+  @Operation(
+      operationId = "listParticipantFirms",
+      summary = "Zulässige fremde Firmen für Beteiligte auflisten",
+      description =
+          """
+          Liefert die FREMDEN FIRMEN, deren aktive Benutzer der eigene Mandant (Mandant aus dem \
+          JWT) jetzt als Beteiligte oder Zuständige seiner Aufgaben aufnehmen darf. Grundlage ist \
+          dieselbe Aufnahme-Regel wie beim Aufnehmen: PROVIDER (der eigene Mandant ist gerade \
+          Dienstleister der Firma) und GROUP (gemeinsame oberste Konzernmutter am heutigen Tag). \
+          Je Firma stehen alle zutreffenden Gründe in reasons (PROVIDER vor GROUP).
+
+          Der eigene Mandant ist nie enthalten. Firmen ohne aktiven Stammsatz fehlen. Die Liste \
+          ist nach Name (ohne Groß-/Kleinschreibung, Firmen ohne Namen zuletzt) und dann nach \
+          firmId sortiert. Es gibt keine Seiten; ohne zulässige Firma ist die Antwort eine leere \
+          Liste (200). Die Gültigkeit wird bei jedem Aufruf neu ausgewertet, ohne Cache.""")
+  @ApiResponses({
+    @ApiResponse(
+        responseCode = "200",
+        description = "Zulässige fremde Firmen; leer, wenn der Mandant keine beteiligen darf.",
+        content =
+            @Content(
+                mediaType = "application/json",
+                array =
+                    @ArraySchema(schema = @Schema(implementation = ParticipantFirmSummary.class)),
+                examples = {
+                  @ExampleObject(
+                      name = "firmen",
+                      summary = "Zwei zulässige Firmen, eine aus beiden Gründen",
+                      value = ParticipantFirmApiExamples.FIRMS),
+                  @ExampleObject(
+                      name = "leer",
+                      summary = "Keine zulässige Firma",
+                      value = ParticipantFirmApiExamples.EMPTY)
+                })),
+    @ApiResponse(
+        responseCode = "401",
+        description = "Kein oder ungültiges JWT.",
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ArchiveSearchPageSchema.Problem.class),
+                examples = @ExampleObject(value = ParticipantFirmApiExamples.UNAUTHORIZED))),
+    @ApiResponse(
+        responseCode = "403",
+        description = "Fehlende Berechtigung task-management:TASK_READ.",
+        content =
+            @Content(
+                mediaType = "application/json",
+                schema = @Schema(implementation = ApiError.class),
+                examples = @ExampleObject(value = ParticipantFirmApiExamples.FORBIDDEN)))
+  })
+  @GetMapping("/participant-firms")
+  @RequiresPermission(TaskManagementPermissions.TASK_READ)
+  public ResponseEntity<List<ParticipantFirmSummary>> listParticipantFirms() {
+    final CurrentActor actor = CurrentActor.require(userAccessor);
+    return ResponseEntity.ok(firmService.list(actor.tenant().id()));
   }
 }

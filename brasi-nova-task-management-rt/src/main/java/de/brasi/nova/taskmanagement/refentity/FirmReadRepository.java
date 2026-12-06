@@ -3,6 +3,8 @@ package de.brasi.nova.taskmanagement.refentity;
 import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import io.keel.framework.api.repository.NovaRepository;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.repository.query.Param;
@@ -52,4 +54,24 @@ public interface FirmReadRepository extends NovaRepository<Firm> {
           "SELECT EXTERNALID FROM [dbo].[PROD_FIRMA] WHERE ID = :firmId"
               + " AND ENTITY_STATUS = 'ACTIVE'")
   Optional<UUID> findUuidByTenantId(@Param("firmId") Long firmId);
+
+  /**
+   * Aktive Firmen zu ihren UUIDs ({@code PROD_FIRMA.EXTERNALID}). Nur unter {@code runAsSystem}:
+   * die Liste der zulaessigen Firmen (Thema {@code tm-foreign-participant-picker}) braucht Namen
+   * von Firmen fremder Mandanten. Nur mit nicht leerer Liste aufrufen ({@code IN ()} ist ein
+   * Syntaxfehler) und in Bloecken zu hoechstens 1000 (Parametergrenze von SQL Server).
+   *
+   * @param uuids UUIDs der Firmen (nicht leer)
+   * @return die davon aktiven Firmen, unbekannte oder inaktive fehlen
+   */
+  @GlobalQuery(
+      reason =
+          "Zulaessige Firmen: Namen der Firmen, an die der Mandant Aufgaben geben darf; die Firmen"
+              + " liegen in fremden Mandanten; liefert nur die angefragten Firmen.")
+  @NovaQuery(
+      value = "SELECT * FROM PROD_FIRMA WHERE EXTERNALID IN (:uuids) AND ENTITY_STATUS = 'ACTIVE'",
+      mssql =
+          "SELECT * FROM [dbo].[PROD_FIRMA] WHERE EXTERNALID IN (:uuids)"
+              + " AND ENTITY_STATUS = 'ACTIVE'")
+  List<Firm> findActiveFirmsByUuids(@Param("uuids") Collection<UUID> uuids);
 }

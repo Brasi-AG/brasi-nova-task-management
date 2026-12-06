@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import de.brasi.nova.taskmanagement.firmrelation.CorporateGroupGraph;
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import java.time.Clock;
@@ -13,7 +14,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -148,6 +151,11 @@ class ForeignParticipantPolicyTest {
           public boolean admits(final long ownerTenantId, final long firmTenantId) {
             return ownerTenantId == BRASI_ID && firmTenantId == NOT_SERVED_ID;
           }
+
+          @Override
+          public Set<UUID> admittedFirmRefs(final long ownerTenantId) {
+            return ownerTenantId == BRASI_ID ? Set.of(NOT_SERVED_UUID) : Set.of();
+          }
         };
     final ForeignParticipantPolicy extended =
         new ForeignParticipantPolicy(
@@ -231,5 +239,106 @@ class ForeignParticipantPolicyTest {
     stubGroup(true);
     assertThat(both.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
     assertThat(both.currentReason(BRASI_ID, SERVED_ID)).contains(AdmissionReason.GROUP);
+  }
+
+  // ---- Thema tm-foreign-participant-picker: zulaessige Firmen aufzaehlen ---------------------
+
+  /** Konzern-Projektion als echter Graph: {@code parent} ist Mutter von {@code child}. */
+  private void stubGraph(final UUID parent, final UUID child) {
+    final List<CorporateGroupGraph.Edge> edges =
+        parent == null
+            ? List.of()
+            : List.of(
+                new CorporateGroupGraph.Edge(
+                    UUID.fromString("00000153-0000-0000-eeee-0000000000e1"),
+                    parent,
+                    child,
+                    true,
+                    "ACTIVE",
+                    null,
+                    null,
+                    1,
+                    null,
+                    1L,
+                    null));
+    when(readService.graph()).thenReturn(CorporateGroupGraph.of(edges));
+  }
+
+  @Test
+  @DisplayName("Aufzaehlung: nur Dienstleister liefert PROVIDER")
+  void admittedFirmsProviderOnly() {
+    when(readService.currentlyServedFirms(BRASI_UUID)).thenReturn(Set.of(SERVED_UUID));
+    stubGraph(null, null);
+
+    assertThat(providerAndGroupPolicy().admittedFirms(BRASI_ID))
+        .containsExactly(Map.entry(SERVED_UUID, Set.of(AdmissionReason.PROVIDER)));
+  }
+
+  @Test
+  @DisplayName("Aufzaehlung: nur Konzern liefert GROUP")
+  void admittedFirmsGroupOnly() {
+    when(readService.currentlyServedFirms(BRASI_UUID)).thenReturn(Set.of());
+    stubGraph(BRASI_UUID, NOT_SERVED_UUID);
+
+    assertThat(providerAndGroupPolicy().admittedFirms(BRASI_ID))
+        .containsExactly(Map.entry(NOT_SERVED_UUID, Set.of(AdmissionReason.GROUP)));
+  }
+
+  @Test
+  @DisplayName("Aufzaehlung: Dienstleister und Konzern zugleich liefert beide Gruende")
+  void admittedFirmsBothReasons() {
+    when(readService.currentlyServedFirms(BRASI_UUID)).thenReturn(Set.of(SERVED_UUID));
+    stubGraph(BRASI_UUID, SERVED_UUID);
+
+    final Map<UUID, Set<AdmissionReason>> admitted =
+        providerAndGroupPolicy().admittedFirms(BRASI_ID);
+
+    assertThat(admitted).containsOnlyKeys(SERVED_UUID);
+    assertThat(admitted.get(SERVED_UUID))
+        .containsExactly(AdmissionReason.PROVIDER, AdmissionReason.GROUP);
+  }
+
+  @Test
+  @DisplayName("Aufzaehlung: keine Beziehung, keine Projektion oder unbekannter Mandant: leer")
+  void admittedFirmsEmptyWithoutBasis() {
+    when(readService.currentlyServedFirms(BRASI_UUID)).thenReturn(Set.of());
+    stubGraph(null, null);
+    assertThat(providerAndGroupPolicy().admittedFirms(BRASI_ID)).isEmpty();
+    assertThat(providerAndGroupPolicy().admittedFirms(UNKNOWN_ID)).isEmpty();
+    assertThat(new ForeignParticipantPolicy(List.of()).admittedFirms(BRASI_ID)).isEmpty();
+
+    when(readServiceProvider.getIfAvailable()).thenReturn(null);
+    assertThat(providerAndGroupPolicy().admittedFirms(BRASI_ID)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Aufzaehlung: der Eigentuemer-Mandant selbst ist nie enthalten")
+  void admittedFirmsNeverContainOwner() {
+    when(readService.currentlyServedFirms(BRASI_UUID))
+        .thenReturn(Set.of(BRASI_UUID, SERVED_UUID));
+    stubGraph(NOT_SERVED_UUID, BRASI_UUID);
+
+    final Map<UUID, Set<AdmissionReason>> admitted =
+        providerAndGroupPolicy().admittedFirms(BRASI_ID);
+
+    assertThat(admitted)
+        .containsOnlyKeys(SERVED_UUID, NOT_SERVED_UUID)
+        .doesNotContainKey(BRASI_UUID);
+    assertThat(admitted.get(NOT_SERVED_UUID)).containsExactly(AdmissionReason.GROUP);
+  }
+
+  @Test
+  @DisplayName("Aufzaehlung und Einzelpruefung stimmen ueberein")
+  void admittedFirmsMatchMayAdmit() {
+    when(readService.currentlyServedFirms(BRASI_UUID)).thenReturn(Set.of(SERVED_UUID));
+    when(readService.isCurrentProvider(BRASI_UUID, SERVED_UUID)).thenReturn(true);
+    when(readService.isCurrentProvider(BRASI_UUID, NOT_SERVED_UUID)).thenReturn(false);
+    stubGroup(false);
+    stubGraph(null, null);
+    final ForeignParticipantPolicy both = providerAndGroupPolicy();
+
+    assertThat(both.admittedFirms(BRASI_ID).keySet()).containsExactly(SERVED_UUID);
+    assertThat(both.mayAdmit(BRASI_ID, SERVED_ID)).isTrue();
+    assertThat(both.mayAdmit(BRASI_ID, NOT_SERVED_ID)).isFalse();
   }
 }

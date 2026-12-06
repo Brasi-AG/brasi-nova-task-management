@@ -147,6 +147,18 @@ public final class CorporateGroupGraph {
   }
 
   /**
+   * Alle Firmen, die am Stichtag mindestens eine oberste Mutter mit {@code firmRef} teilen, ohne
+   * die Firma selbst (Aufzaehlung zu {@link #shareTopParent}).
+   *
+   * @param firmRef UUID der Firma
+   * @param day Stichtag
+   * @return die Verbundfirmen, sortiert, leer ohne Verbund
+   */
+  public Set<UUID> firmsSharingTopParent(final UUID firmRef, final LocalDate day) {
+    return topParentIndex(day).firmsSharingTopParentWith(firmRef);
+  }
+
+  /**
    * Baut die Zuordnung Tochter -> wirksame Muetter fuer einen Stichtag einmal auf. Aufrufer mit
    * vielen Pruefungen am selben Stichtag (Listen) fragen den Index wiederholt, statt die Kanten je
    * Pruefung neu zuzuordnen; die Regeln sind dieselben wie bei {@link #topParents} und {@link
@@ -211,6 +223,32 @@ public final class CorporateGroupGraph {
         }
       }
       return false;
+    }
+
+    /**
+     * Alle Firmen, die mit {@code firmRef} mindestens eine oberste Mutter teilen, ohne die Firma
+     * selbst. Kandidaten sind die Firmen der wirksamen Kanten (Toechter und Muetter); eine Firma
+     * ohne wirksame Kante ist nur ihre eigene oberste Mutter und teilt mit niemandem. Jeder
+     * Kandidat wird mit {@link #shareTopParent} geprueft, also nach derselben Regel wie die
+     * Einzelpruefung.
+     *
+     * @param firmRef UUID der Firma
+     * @return die Verbundfirmen, sortiert, nie {@code null}
+     */
+    public Set<UUID> firmsSharingTopParentWith(final UUID firmRef) {
+      Objects.requireNonNull(firmRef, "firmRef");
+      final Set<UUID> candidates = new TreeSet<>(parentsByChild.keySet());
+      for (final List<UUID> parents : parentsByChild.values()) {
+        candidates.addAll(parents);
+      }
+      candidates.remove(firmRef);
+      final Set<UUID> sharing = new TreeSet<>();
+      for (final UUID candidate : candidates) {
+        if (shareTopParent(firmRef, candidate)) {
+          sharing.add(candidate);
+        }
+      }
+      return Collections.unmodifiableSet(sharing);
     }
 
     private Set<UUID> searchTopParents(final UUID firmRef) {

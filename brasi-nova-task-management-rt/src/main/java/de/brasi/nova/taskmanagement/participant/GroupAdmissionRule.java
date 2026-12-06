@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -100,6 +101,27 @@ public class GroupAdmissionRule implements ForeignAdmissionRule {
       return false;
     }
     return readService.shareTopParent(ownerRef.get(), firmRef.get(), today());
+  }
+
+  /**
+   * Firmen, die heute eine gemeinsame oberste Konzernmutter mit {@code ownerTenantId} haben;
+   * dieselbe Projektion und derselbe Stichtag wie {@link #admits}. Der Graph wird einmal gelesen.
+   *
+   * @param ownerTenantId Mandant der Aufgabe (interne Firmen-ID)
+   * @return UUIDs der Verbundfirmen ohne den Eigentuemer; fail-closed leer ohne Projektion oder bei
+   *     unbekannter Firma
+   */
+  @Override
+  public Set<UUID> admittedFirmRefs(final long ownerTenantId) {
+    final FirmRelationReadService readService = readServiceProvider.getIfAvailable();
+    if (readService == null) {
+      return Set.of();
+    }
+    final Optional<UUID> ownerRef = uuidOf(ownerTenantId);
+    if (ownerRef.isEmpty()) {
+      return Set.of();
+    }
+    return readService.graph().firmsSharingTopParent(ownerRef.get(), today());
   }
 
   private Optional<UUID> uuidOf(final long firmId) {

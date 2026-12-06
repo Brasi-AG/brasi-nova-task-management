@@ -1,7 +1,13 @@
 package de.brasi.nova.taskmanagement.participant;
 
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
@@ -59,5 +65,28 @@ public class ForeignParticipantPolicy {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * Alle fremden Firmen, die jetzt an Aufgaben des Mandanten {@code ownerTenantId} teilnehmen
+   * duerfen, je mit allen zulassenden Gruenden (Thema {@code tm-foreign-participant-picker}).
+   * Vereinigung der Aufzaehlungen aller Regeln ({@link ForeignAdmissionRule#admittedFirmRefs}),
+   * also dieselbe Grundlage wie {@link #mayAdmit}; keine zweite Regel. Der Eigentuemer-Mandant
+   * selbst ist nie enthalten: jede Regel laesst ihn laut Vertrag weg.
+   *
+   * @param ownerTenantId Mandant der Aufgabe (Eigentuemer)
+   * @return Firmen-UUID ({@code PROD_FIRMA.EXTERNALID}) auf Gruende in Enum-Reihenfolge, nach UUID
+   *     sortiert; leer ohne zulaessige Firma
+   */
+  public Map<UUID, Set<AdmissionReason>> admittedFirms(final long ownerTenantId) {
+    final Map<UUID, Set<AdmissionReason>> admitted = new TreeMap<>();
+    for (final ForeignAdmissionRule rule : rules) {
+      for (final UUID firmRef : rule.admittedFirmRefs(ownerTenantId)) {
+        admitted
+            .computeIfAbsent(firmRef, key -> EnumSet.noneOf(AdmissionReason.class))
+            .add(rule.reason());
+      }
+    }
+    return Collections.unmodifiableMap(admitted);
   }
 }

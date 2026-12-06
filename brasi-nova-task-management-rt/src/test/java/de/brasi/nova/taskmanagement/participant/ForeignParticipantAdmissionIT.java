@@ -1,6 +1,7 @@
 package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -393,6 +394,39 @@ class ForeignParticipantAdmissionIT {
     assertThat(((Number) rows.get(0).get("TENANT_ID")).longValue()).isEqualTo(TENANT_D_ID);
     assertThat(((Number) rows.get(0).get("PARTICIPANT_TENANT_ID")).longValue())
         .isEqualTo(TENANT_D_ID);
+  }
+
+  // ---- Thema tm-foreign-participant-picker: zulaessige Firmen -------------------------------
+
+  @Test
+  @DisplayName(
+      "participant_firms_liefert_betreute_firma: Token D -> X mit PROVIDER, nicht D, Y oder Z")
+  void participant_firms_liefert_betreute_firma() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final String tokenD = actorToken(TENANT_D_UUID, ACTOR_D_REF, ACTOR_D_LOGIN);
+
+    final String body =
+        mvc.perform(
+                get("/api/v1/tasks/participant-firms")
+                    .header("Authorization", "Bearer " + tokenD))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    final JsonNode list = new ObjectMapper().readTree(body);
+    assertThat(list.isArray()).isTrue();
+    final Map<String, JsonNode> byFirm = new HashMap<>();
+    for (final JsonNode entry : list) {
+      byFirm.put(entry.get("firmId").asText(), entry);
+    }
+    assertThat(byFirm).containsKey(TENANT_X_UUID.toString());
+    final JsonNode x = byFirm.get(TENANT_X_UUID.toString());
+    assertThat(x.get("reasons").size()).isEqualTo(1);
+    assertThat(x.get("reasons").get(0).asText()).isEqualTo("PROVIDER");
+    assertThat(byFirm)
+        .doesNotContainKeys(
+            TENANT_D_UUID.toString(), TENANT_Y_UUID.toString(), TENANT_Z_UUID.toString());
   }
 
   // ---- Hilfsmethoden -------------------------------------------------------------------------
