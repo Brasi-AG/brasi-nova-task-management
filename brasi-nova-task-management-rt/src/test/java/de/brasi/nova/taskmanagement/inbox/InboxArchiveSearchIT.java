@@ -466,8 +466,7 @@ class InboxArchiveSearchIT {
     seedFirmaIfAbsent(jt, TENANT_Y_ID, TENANT_Y_UUID);
     seedBenutzer(jt, 556L, USER_K_REF, USER_K_LOGIN, "Konrad Kontextsucher", TENANT_X_ID);
     seedBenutzer(jt, 557L, USER_K_REF, USER_K_LOGIN, "Konrad Drittfirmenname", TENANT_Y_ID);
-    seedBenutzer(
-        jt, 558L, USER_DG_REF, "user-dg-search@brasi.de", "Gundula Mitwirkend", TENANT_ID);
+    seedBenutzer(jt, 558L, USER_DG_REF, "user-dg-search@brasi.de", "Gundula Mitwirkend", TENANT_ID);
     seedTask(jt, ID_BASE + 34, T_D_FOREIGN_BRANCH, done, base.plusMinutes(74), "Zweigprobe", null);
     seedParticipant(jt, ID_BASE + 134, ID_BASE + 34, USER_DG_REF, true, true, true, null);
     seedUserState(jt, ID_BASE + 234, ID_BASE + 34, USER_DG_REF, null);
