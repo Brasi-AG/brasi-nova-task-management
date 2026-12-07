@@ -87,11 +87,11 @@ import org.springframework.web.context.WebApplicationContext;
  * von X; ausgetretene fremde Teilnehmer treffen nicht, ausgenommen der Ersteller ({@code
  * CREATOR_FLAG = 1}), auch ein ausgetretener fremder Ersteller trifft ueber seinen Namen; im
  * eigenen Suchzweig ({@code OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des Anfragers nicht,
- * der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht); jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden woertlich
- * gesucht; nur eigene Archivaufgaben (Mitgliedschaft hart, keine aktiven, keine fremden, kein
- * verwaister State); Filter {@code done}/{@code left}/{@code all}; Paging ueber den Cursor ohne
- * Luecke und Dublette; 410 nach Generation-Bump; 400/401 bei ungueltiger Eingabe bzw. ohne
- * Anmeldung.
+ * der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht); jede Aufgabe hoechstens
+ * einmal; {@code %}, {@code _} und {@code [} werden woertlich gesucht; nur eigene Archivaufgaben
+ * (Mitgliedschaft hart, keine aktiven, keine fremden, kein verwaister State); Filter {@code
+ * done}/{@code left}/{@code all}; Paging ueber den Cursor ohne Luecke und Dublette; 410 nach
+ * Generation-Bump; 400/401 bei ungueltiger Eingabe bzw. ohne Anmeldung.
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
  */

@@ -235,15 +235,15 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * wird vom Service ermittelt, nicht in SQL) oder {@code VOLLER_NAME} eines aktiven
    * PERSON-Teilnehmers der Aufgabe, auch eines fremden aus einer anderen Firma (Name aus dem
    * Benutzerstamm seiner Firma {@code PARTICIPANT_TENANT_ID}). Ausgetretene Teilnehmer treffen
-   * nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}), der auch nach dem Austritt trifft,
-   * ein fremder Ersteller ebenso (Zugewiesene/Beteiligte nur ohne Austritt - wie {@code
+   * nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}), der auch nach dem Austritt
+   * trifft, ein fremder Ersteller ebenso (Zugewiesene/Beteiligte nur ohne Austritt - wie {@code
    * createdById}/{@code assigneeIds}/{@code participantIds} der Anreicherung). Nur im eigenen
-   * Suchzweig ({@code TaskKeysetSql.OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des
-   * Anfragers nicht; der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht. Tags
-   * und Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens
-   * einmal erscheint und {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im
-   * Service). Vergleich case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit
-   * {@code !} escapte Muster ({@code ESCAPE '!'}).
+   * Suchzweig ({@code TaskKeysetSql.OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des Anfragers
+   * nicht; der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht. Tags und
+   * Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens einmal erscheint und
+   * {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im Service). Vergleich
+   * case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit {@code !} escapte
+   * Muster ({@code ESCAPE '!'}).
    *
    * <p><b>Konsistenzgrenze (bewusst):</b> Titel und Beschreibung sind an das Wasserzeichen
    * gebunden: jede Aenderung per Patch setzt {@code LAST_ACTIVITY_AT} neu (faellt aus {@code <=
