@@ -84,8 +84,10 @@ import org.springframework.web.context.WebApplicationContext;
  *
  * <p>Beweist: Treffer ueber Titel, Beschreibung, Tag-Bezeichnung und Anzeigename aktiver Teilnehmer
  * (case-insensitiv), auch fremder Teilnehmer aus einer anderen Firma X (Name aus dem Benutzerstamm
- * von X; ausgetretene fremde Teilnehmer und fremde Zeilen mit der UUID des Anfragers treffen
- * nicht); jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden woertlich
+ * von X; ausgetretene fremde Teilnehmer treffen nicht, ausgenommen der Ersteller ({@code
+ * CREATOR_FLAG = 1}), auch ein ausgetretener fremder Ersteller trifft ueber seinen Namen; im
+ * eigenen Suchzweig ({@code OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des Anfragers nicht,
+ * der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht); jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden woertlich
  * gesucht; nur eigene Archivaufgaben (Mitgliedschaft hart, keine aktiven, keine fremden, kein
  * verwaister State); Filter {@code done}/{@code left}/{@code all}; Paging ueber den Cursor ohne
  * Luecke und Dublette; 410 nach Generation-Bump; 400/401 bei ungueltiger Eingabe bzw. ohne
@@ -444,12 +446,14 @@ class InboxArchiveSearchIT {
   void fremde_teilnehmer_treffen_ueber_den_namen_aus_ihrer_firma() throws Exception {
     // (a) Name eines aktiven fremden Teilnehmers aus X trifft die Aufgabe von D.
     assertThat(search(userS(), "auswaertig", null)).containsExactly(T_X_ACTIVE.toString());
-    // (b) ausgetretener fremder Teilnehmer (kein Ersteller) trifft nicht.
+    // (b) ausgetretener fremder Teilnehmer (kein Ersteller) trifft nicht; ein ausgetretener
+    // Ersteller (auch fremd) trifft weiterhin.
     assertThat(search(userS(), "ausgetreten", null)).isEmpty();
     // (c) der Name kommt aus dem Benutzerstamm von X, nicht vom D-Benutzer derselben UUID.
     assertThat(search(userS(), "grenzgaengerin", null)).containsExactly(T_X_SAME_UUID.toString());
     assertThat(search(userS(), "doppelgaenger", null)).isEmpty();
-    // (d) eine fremde Zeile mit der UUID des Anfragers zaehlt nicht; seine eigene Zeile schon.
+    // (d) im eigenen Suchzweig zaehlt eine fremde Zeile mit der UUID des Anfragers nicht; seine
+    // eigene Zeile schon.
     final String tokenF = jwt(USER_F_REF, USER_F_LOGIN);
     assertThat(search(tokenF, "spiegelname", null)).isEmpty();
     assertThat(search(tokenF, "fernsucher", null)).containsExactly(T_X_REQUESTER.toString());
