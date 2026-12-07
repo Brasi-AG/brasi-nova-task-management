@@ -152,4 +152,141 @@ class ParticipantAddInputTest {
         .isInstanceOf(EntityValidationException.class)
         .hasMessageContaining("assigneeFirms");
   }
+
+  // ---- Thema tm-multi-firm-participation: Paare (Person, Firma) ----
+
+  @Test
+  @DisplayName("participantMemberships: null und Zwei-Argument-Konstruktor ergeben leere Liste")
+  void memberships_null_becomes_empty_list() {
+    final UUID ref = UUID.randomUUID();
+    assertThat(new ParticipantAddInput(List.of(ref)).participantMemberships()).isEmpty();
+    assertThat(new ParticipantAddInput(List.of(ref), null).participantMemberships()).isEmpty();
+    assertThat(new ParticipantAddInput(List.of(ref), null, null).participantMemberships())
+        .isEmpty();
+    assertThat(new AssigneeUpdateInput(Set.of(ref)).assigneeMemberships()).isEmpty();
+    assertThat(new AssigneeUpdateInput(Set.of(ref), null).assigneeMemberships()).isEmpty();
+    assertThat(new AssigneeUpdateInput(Set.of(ref), null, null).assigneeMemberships()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("participantMemberships: zwei Firmen derselben Person, Duplikat entfernt")
+  void memberships_two_firms_same_person_deduplicated_in_request_order() {
+    final UUID ref = UUID.randomUUID();
+    final UUID own = UUID.randomUUID();
+    final UUID foreign = UUID.randomUUID();
+    final List<MembershipTarget> pairs =
+        List.of(
+            new MembershipTarget(ref, own),
+            new MembershipTarget(ref, foreign),
+            new MembershipTarget(ref, own));
+    final ParticipantAddInput input = new ParticipantAddInput(List.of(ref), null, pairs);
+    assertThat(input.participantMemberships())
+        .containsExactly(new MembershipTarget(ref, own), new MembershipTarget(ref, foreign));
+    final AssigneeUpdateInput update = new AssigneeUpdateInput(Set.of(ref), null, pairs);
+    assertThat(update.assigneeMemberships())
+        .containsExactly(new MembershipTarget(ref, own), new MembershipTarget(ref, foreign));
+  }
+
+  @Test
+  @DisplayName("participantMemberships: Ergebnis ist unveraenderlich")
+  void memberships_result_is_immutable() {
+    final UUID ref = UUID.randomUUID();
+    final List<MembershipTarget> pairs = new ArrayList<>();
+    pairs.add(new MembershipTarget(ref, UUID.randomUUID()));
+    final ParticipantAddInput input = new ParticipantAddInput(List.of(ref), null, pairs);
+    pairs.clear();
+    assertThat(input.participantMemberships()).hasSize(1);
+    assertThatThrownBy(() -> input.participantMemberships().clear())
+        .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  @DisplayName("participantMemberships: null-Element wirft 400")
+  void memberships_null_element_rejected() {
+    final UUID ref = UUID.randomUUID();
+    final List<MembershipTarget> pairs =
+        Arrays.asList(new MembershipTarget(ref, UUID.randomUUID()), null);
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), null, pairs))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("participantMemberships")
+        .hasMessageContaining("darf keine null-Elemente und keine null-Felder enthalten.");
+    assertThatThrownBy(() -> new AssigneeUpdateInput(Set.of(ref), null, pairs))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("assigneeMemberships")
+        .hasMessageContaining("darf keine null-Elemente und keine null-Felder enthalten.");
+  }
+
+  @Test
+  @DisplayName("participantMemberships: null-Feld (userRef oder firmId) wirft 400")
+  void memberships_null_field_rejected() {
+    final UUID ref = UUID.randomUUID();
+    final List<MembershipTarget> nullFirm = List.of(new MembershipTarget(ref, null));
+    final List<MembershipTarget> nullUser = List.of(new MembershipTarget(null, UUID.randomUUID()));
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), null, nullFirm))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("darf keine null-Elemente und keine null-Felder enthalten.");
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), null, nullUser))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("darf keine null-Elemente und keine null-Felder enthalten.");
+    assertThatThrownBy(() -> new AssigneeUpdateInput(Set.of(ref), null, nullFirm))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("assigneeMemberships");
+  }
+
+  @Test
+  @DisplayName("participantMemberships: 101 Eintraege (auch Duplikate) werfen 400, 100 nicht")
+  void memberships_raw_length_limit() {
+    final UUID ref = UUID.randomUUID();
+    final MembershipTarget same = new MembershipTarget(ref, UUID.randomUUID());
+    final List<MembershipTarget> duplicates = new ArrayList<>();
+    for (int i = 0; i < 101; i++) {
+      duplicates.add(same);
+    }
+    // Rohe Laenge zaehlt: 101 gleiche Paare umgehen die Grenze nicht ueber die Deduplizierung.
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), null, duplicates))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("participantMemberships")
+        .hasMessageContaining("darf hoechstens 100 Eintraege enthalten.");
+    assertThatThrownBy(() -> new AssigneeUpdateInput(Set.of(ref), null, duplicates))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("assigneeMemberships")
+        .hasMessageContaining("darf hoechstens 100 Eintraege enthalten.");
+    final List<MembershipTarget> exactly100 = new ArrayList<>();
+    for (int i = 0; i < 100; i++) {
+      exactly100.add(new MembershipTarget(ref, UUID.randomUUID()));
+    }
+    assertThat(new ParticipantAddInput(List.of(ref), null, exactly100).participantMemberships())
+        .hasSize(100);
+  }
+
+  @Test
+  @DisplayName("participantMemberships: Person nicht in der Anfrage genannt wirft 400")
+  void memberships_user_not_named_rejected() {
+    final UUID ref = UUID.randomUUID();
+    final List<MembershipTarget> pairs =
+        List.of(new MembershipTarget(UUID.randomUUID(), UUID.randomUUID()));
+    assertThatThrownBy(() -> new ParticipantAddInput(List.of(ref), null, pairs))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("participantMemberships")
+        .hasMessageContaining(
+            "darf nur Firmen fuer Benutzer enthalten, die in derselben Anfrage genannt sind.");
+    assertThatThrownBy(() -> new AssigneeUpdateInput(Set.of(ref), null, pairs))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining("assigneeMemberships")
+        .hasMessageContaining(
+            "darf nur Firmen fuer Benutzer enthalten, die in derselben Anfrage genannt sind.");
+  }
+
+  @Test
+  @DisplayName("Firmenfeld und Paare bleiben nebeneinander erhalten")
+  void firm_map_and_memberships_coexist() {
+    final UUID ref = UUID.randomUUID();
+    final UUID firmA = UUID.randomUUID();
+    final UUID firmB = UUID.randomUUID();
+    final ParticipantAddInput input =
+        new ParticipantAddInput(
+            List.of(ref), Map.of(ref, firmA), List.of(new MembershipTarget(ref, firmB)));
+    assertThat(input.participantFirms()).containsExactly(Map.entry(ref, firmA));
+    assertThat(input.participantMemberships()).containsExactly(new MembershipTarget(ref, firmB));
+  }
 }

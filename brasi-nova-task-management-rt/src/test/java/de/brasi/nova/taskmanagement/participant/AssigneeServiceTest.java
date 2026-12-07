@@ -25,6 +25,7 @@ import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
+import de.brasi.nova.taskmanagement.participant.model.MembershipTarget;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
@@ -5351,6 +5352,357 @@ class AssigneeServiceTest {
             inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, FIRM_Y_ID));
     assertNothingPersonalIn(calls, FOREIGN_REF, TENANT_ID);
     verify(personalScope).bumpAndSignal(any());
+  }
+
+  // ---- Thema tm-multi-firm-participation: eine Person ueber mehrere Firmen ----
+
+  /** Name der Person FOREIGN_REF im Benutzerstamm des Mandanten der Aufgabe. */
+  private static final String MULTI_OWN_NAME = "Frieda Eigen";
+
+  /**
+   * Benutzerstamm fuer eine Person ueber zwei Firmen: {@code FOREIGN_REF} ist im Mandanten der
+   * Aufgabe (Name {@link #MULTI_OWN_NAME}) UND in Firma X (Name {@link #FOREIGN_NAME}) aktiv, alle
+   * anderen Personen nur im Mandanten der Aufgabe. Haelt je Abfrage den Mandanten des Kontexts
+   * fest.
+   *
+   * @return die Mandanten-IDs der Abfragen in Aufrufreihenfolge
+   */
+  private List<Long> stubUserDirectoryOwnAndX() {
+    final List<Long> tenants = new ArrayList<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              final Collection<UUID> requested = inv.getArgument(0);
+              final Long tenant = contextTenant();
+              tenants.add(tenant);
+              final boolean inTask = Long.valueOf(TENANT_ID).equals(tenant);
+              final boolean inX = Long.valueOf(FIRM_X_ID).equals(tenant);
+              final List<User> users = new ArrayList<>();
+              for (final UUID ref : requested) {
+                final boolean multi = FOREIGN_REF.equals(ref);
+                if (inTask || (multi && inX)) {
+                  final User u = org.mockito.Mockito.mock(User.class);
+                  when(u.getUuid()).thenReturn(ref);
+                  when(u.getFullName())
+                      .thenReturn(multi ? (inX ? FOREIGN_NAME : MULTI_OWN_NAME) : null);
+                  users.add(u);
+                }
+              }
+              return users;
+            })
+        .when(userReadRepository)
+        .findActiveByUuids(any());
+    return tenants;
+  }
+
+  /** Der Mandant der Aufgabe ist als Firma bekannt (beide Richtungen der UUID-/ID-Abbildung). */
+  private void givenTaskTenantAsFirm() {
+    when(firmReadRepository.findTenantIdByUuid(TENANT_UUID)).thenReturn(Optional.of(TENANT_ID));
+    when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+  }
+
+  /** Paare (FOREIGN_REF, Mandant der Aufgabe) und (FOREIGN_REF, Firma X). */
+  private static List<MembershipTarget> ownAndXPairs() {
+    return List.of(
+        new MembershipTarget(FOREIGN_REF, FIRM_X_UUID),
+        new MembershipTarget(FOREIGN_REF, TENANT_UUID));
+  }
+
+  /** Mandanten-IDs (PARTICIPANT_TENANT_ID) der gespeicherten Zeilen von FOREIGN_REF. */
+  private static List<Long> firmsOfSavedRows(final ArgumentCaptor<TaskParticipant> saved) {
+    return saved.getAllValues().stream()
+        .filter(row -> FOREIGN_REF.equals(row.getParticipantRef()))
+        .map(TaskParticipant::getParticipantTenantId)
+        .toList();
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_requested_firms: Firmenfeld und Paare werden je Person vereinigt, doppelte"
+          + " Firmen fallen zusammen, Personen ohne Firmenangabe fehlen")
+  void multi_firm_requested_firms_unites_map_and_pairs() {
+    final UUID other = UUID.fromString("00000153-0005-4000-8000-000000000b02");
+
+    final Map<UUID, Set<UUID>> requested =
+        AssigneeService.requestedFirms(
+            Map.of(FOREIGN_REF, FIRM_X_UUID, other, FIRM_Y_UUID),
+            List.of(
+                new MembershipTarget(FOREIGN_REF, TENANT_UUID),
+                new MembershipTarget(FOREIGN_REF, FIRM_X_UUID),
+                new MembershipTarget(OWN_REF, FIRM_Y_UUID)));
+
+    assertThat(requested).containsOnlyKeys(FOREIGN_REF, other, OWN_REF);
+    assertThat(requested.get(FOREIGN_REF)).containsExactlyInAnyOrder(FIRM_X_UUID, TENANT_UUID);
+    assertThat(requested.get(other)).containsExactly(FIRM_Y_UUID);
+    assertThat(requested.get(OWN_REF)).containsExactly(FIRM_Y_UUID);
+    assertThat(AssigneeService.requestedFirms(Map.of(), List.of())).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_post_eigen_und_x: ein POST mit Paaren eigen + X nimmt die Person zweimal auf"
+          + " (Zeile je Firma, nach Firma geordnet), Verlauf je Paar mit dem Namen der Firma,"
+          + " PARTICIPANT im Mandanten ueber notificationService und in X ueber den Fremdpfad")
+  void multi_firm_post_admits_person_in_own_tenant_and_firm_x() {
+    final Long taskId = 15331L;
+    final Task task = foreignStubTask(taskId, true);
+    givenTaskTenantAsFirm();
+    final List<Long> lookupTenants = stubUserDirectoryOwnAndX();
+    final List<String> calls = recordPersonalCalls();
+
+    service.addParticipants(
+        task.getUuid(), new ParticipantAddInput(List.of(FOREIGN_REF), null, ownAndXPairs()));
+
+    final ArgumentCaptor<TaskParticipant> saved = ArgumentCaptor.forClass(TaskParticipant.class);
+    verify(participantQueryRepository, times(2)).save(saved.capture());
+    assertThat(firmsOfSavedRows(saved))
+        .as("je Firma eine Zeile, Schreibfolge nach Firma")
+        .containsExactly(TENANT_ID, FIRM_X_ID);
+    assertThat(saved.getAllValues())
+        .allSatisfy(
+            row -> {
+              assertThat(row.getTenantId()).isEqualTo(TENANT_ID);
+              assertThat(row.isParticipantFlag()).isTrue();
+              assertThat(row.isAssigneeFlag()).isFalse();
+            });
+    verify(participantQueryRepository).findRowByUniqueKey(taskId, FOREIGN_REF);
+    verify(participantQueryRepository).findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF);
+    verify(foreignParticipantPolicy, never()).mayAdmit(TENANT_ID, TENANT_ID);
+    assertThat(lookupTenants)
+        .as("eigene Person im Mandanten, dieselbe Person zusaetzlich unter Firma X gesucht")
+        .containsOnly(TENANT_ID, FIRM_X_ID);
+    verify(taskHistoryService)
+        .record(
+            taskId,
+            TENANT_ID,
+            ACTOR_REF,
+            AssigneeService.HISTORY_PARTICIPANT_ADDED,
+            MULTI_OWN_NAME);
+    verify(taskHistoryService)
+        .record(
+            taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_PARTICIPANT_ADDED, FOREIGN_NAME);
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .containsExactly(
+            inCtx("emit:" + NotificationTypeCodes.PARTICIPANT, FOREIGN_REF, TENANT_ID),
+            inCtx("emit:" + NotificationTypeCodes.PARTICIPANT, FOREIGN_REF, FIRM_X_ID));
+    assertThat(calls)
+        .contains(
+            at("state.ensure", FOREIGN_REF, TENANT_ID),
+            at("state.ensure", FOREIGN_REF, FIRM_X_ID),
+            at("bump", FOREIGN_REF, TENANT_ID),
+            at("bump", FOREIGN_REF, FIRM_X_ID));
+    // Eigene Firma direkt ueber notificationService, Firma X ueber den Fremdpfad (PersonalScope).
+    verify(personalScope)
+        .emit(
+            eq(FIRM_X_ID),
+            eq(FOREIGN_REF),
+            eq(taskId),
+            eq(NotificationTypeCodes.PARTICIPANT),
+            eq(NotificationSeverityCodes.INFO),
+            any(),
+            eq("Testtitel"),
+            eq(ACTOR_REF));
+    verify(personalScope, never())
+        .emit(eq(TENANT_ID), any(), any(), any(), any(), any(), any(), any());
+    verify(taskRepository).save(task);
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_post_akteur: der Akteur nimmt sich selbst ueber eigen + X auf -> beide Zeilen,"
+          + " beide Verlaufseintraege, aber kein PARTICIPANT in irgendeiner Firma")
+  void multi_firm_post_actor_admitting_self_in_two_firms_gets_no_participant() {
+    when(userAccessor.requireCurrentUser())
+        .thenReturn(new AuthUser(FOREIGN_REF, "foreign@brasi.de"));
+    final Long taskId = 15332L;
+    final Task task = foreignStubTask(taskId, true);
+    givenTaskTenantAsFirm();
+    stubUserDirectoryOwnAndX();
+    final List<String> calls = recordPersonalCalls();
+
+    service.addParticipants(
+        task.getUuid(), new ParticipantAddInput(List.of(FOREIGN_REF), null, ownAndXPairs()));
+
+    verify(participantQueryRepository, times(2)).save(any(TaskParticipant.class));
+    verify(taskHistoryService, times(2))
+        .record(
+            eq(taskId),
+            eq(TENANT_ID),
+            eq(FOREIGN_REF),
+            eq(AssigneeService.HISTORY_PARTICIPANT_ADDED),
+            any());
+    verify(notificationService, never()).emit(any(), any(), any(), any(), any(), any(), any());
+    assertThat(calls).noneMatch(c -> c.startsWith("emit:"));
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_post_unzulaessige_firma: eigen + nicht zugelassene Firma Y in den Paaren -> 400"
+          + " Unbekannte oder nicht zugelassene Teilnehmer-Benutzer, ohne jede Schreibung")
+  void multi_firm_post_with_one_not_admitted_firm_rejected_without_mutation() {
+    final Task task = foreignStubTask(15333L, true);
+    givenTaskTenantAsFirm();
+    stubUserDirectoryOwnAndX();
+    when(firmReadRepository.findTenantIdByUuid(FIRM_Y_UUID)).thenReturn(Optional.of(FIRM_Y_ID));
+    when(foreignParticipantPolicy.mayAdmit(TENANT_ID, FIRM_Y_ID)).thenReturn(false);
+    final List<MembershipTarget> pairs =
+        List.of(
+            new MembershipTarget(FOREIGN_REF, TENANT_UUID),
+            new MembershipTarget(FOREIGN_REF, FIRM_Y_UUID));
+
+    assertThatThrownBy(
+            () ->
+                service.addParticipants(
+                    task.getUuid(), new ParticipantAddInput(List.of(FOREIGN_REF), null, pairs)))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(AssigneeService.UNKNOWN_PARTICIPANTS_MESSAGE)
+        .hasMessageContaining(FOREIGN_REF.toString());
+
+    verify(foreignParticipantPolicy).mayAdmit(TENANT_ID, FIRM_Y_ID);
+    assertNoAdmissionMutation();
+    verify(userStateQueryRepository, never()).save(any(TaskUserState.class));
+    verify(inboxGenerationService, never()).bump(anyLong(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_put_unzulaessige_firma: PUT mit Paaren eigen + nicht zugelassene Firma Y -> 400"
+          + " Unbekannte oder nicht zugelassene Assignee-Benutzer, ohne jede Schreibung")
+  void multi_firm_put_with_one_not_admitted_firm_rejected_without_mutation() {
+    final Task task = foreignStubTask(15334L, true);
+    givenTaskTenantAsFirm();
+    stubUserDirectoryOwnAndX();
+    when(firmReadRepository.findTenantIdByUuid(FIRM_Y_UUID)).thenReturn(Optional.of(FIRM_Y_ID));
+    when(foreignParticipantPolicy.mayAdmit(TENANT_ID, FIRM_Y_ID)).thenReturn(false);
+    final List<MembershipTarget> pairs =
+        List.of(
+            new MembershipTarget(FOREIGN_REF, TENANT_UUID),
+            new MembershipTarget(FOREIGN_REF, FIRM_Y_UUID));
+
+    assertThatThrownBy(
+            () ->
+                service.updateAssignees(
+                    task.getUuid(), new AssigneeUpdateInput(Set.of(FOREIGN_REF), null, pairs)))
+        .isInstanceOf(EntityValidationException.class)
+        .hasMessageContaining(AssigneeService.UNKNOWN_ASSIGNEES_MESSAGE)
+        .hasMessageContaining(FOREIGN_REF.toString());
+
+    assertNoAdmissionMutation();
+    verify(userStateQueryRepository, never()).save(any(TaskUserState.class));
+    verify(inboxGenerationService, never()).bump(anyLong(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_put_eigen_und_x: PUT mit Paaren eigen + X -> zwei Assignee-Zeilen (nach Firma"
+          + " geordnet), Verlauf je Paar, ASSIGN im Mandanten und in X")
+  void multi_firm_put_assigns_person_in_own_tenant_and_firm_x() {
+    final Long taskId = 15335L;
+    final Task task = foreignStubTask(taskId, true);
+    givenTaskTenantAsFirm();
+    stubUserDirectoryOwnAndX();
+    givenRelationActive(FIRM_X_ID);
+    final List<String> calls = recordPersonalCalls();
+
+    service.updateAssignees(
+        task.getUuid(), new AssigneeUpdateInput(Set.of(FOREIGN_REF), null, ownAndXPairs()));
+
+    final ArgumentCaptor<TaskParticipant> saved = ArgumentCaptor.forClass(TaskParticipant.class);
+    verify(participantQueryRepository, times(2)).save(saved.capture());
+    assertThat(firmsOfSavedRows(saved)).containsExactly(TENANT_ID, FIRM_X_ID);
+    assertThat(saved.getAllValues()).allMatch(TaskParticipant::isAssigneeFlag);
+    verify(participantQueryRepository).findForeignRowByUniqueKey(taskId, FIRM_X_ID, FOREIGN_REF);
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_ASSIGNED, MULTI_OWN_NAME);
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_ASSIGNED, FOREIGN_NAME);
+    verify(taskHistoryService, never())
+        .record(any(), any(), any(), eq(AssigneeService.HISTORY_UNASSIGNED), any());
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .containsExactlyInAnyOrder(
+            inCtx("emit:" + NotificationTypeCodes.ASSIGN, FOREIGN_REF, TENANT_ID),
+            inCtx("emit:" + NotificationTypeCodes.ASSIGN, FOREIGN_REF, FIRM_X_ID));
+    assertThat(calls)
+        .contains(at("bump", FOREIGN_REF, TENANT_ID), at("bump", FOREIGN_REF, FIRM_X_ID));
+    verify(taskRepository).save(task);
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_put_nur_x: Person mit Zeilen eigen und X, PUT nur mit Paar X -> nur die eigene"
+          + " Zeile wird abgewaehlt (UNASSIGN nur im Mandanten), die Zeile in X bleibt")
+  void multi_firm_put_with_only_pair_x_unassigns_only_own_row() {
+    final Long taskId = 15336L;
+    final Task task = foreignStubTask(taskId, true);
+    givenTaskTenantAsFirm();
+    stubUserDirectoryOwnAndX();
+    givenRelationActive(FIRM_X_ID);
+    final List<String> calls = recordPersonalCalls();
+    final TaskParticipant ownRow = activeAssignee(taskId, FOREIGN_REF, false);
+    ownRow.setParticipantTenantId(TENANT_ID);
+    ownRow.setEntityState(EntityState.ACTIVE);
+    final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(ownRow));
+    when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
+        .thenReturn(List.of(rowX));
+
+    service.updateAssignees(
+        task.getUuid(),
+        new AssigneeUpdateInput(
+            Set.of(FOREIGN_REF), null, List.of(new MembershipTarget(FOREIGN_REF, FIRM_X_UUID))));
+
+    assertThat(ownRow.isAssigneeFlag()).as("eigene Zeile abgewaehlt").isFalse();
+    assertThat(ownRow.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    assertThat(rowX.isAssigneeFlag()).as("Zeile in X bleibt").isTrue();
+    assertThat(rowX.getExitKind()).isNull();
+    verify(participantQueryRepository).save(ownRow);
+    verify(participantQueryRepository, never()).save(rowX);
+    verify(participantQueryRepository, times(1)).save(any(TaskParticipant.class));
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, MULTI_OWN_NAME);
+    verify(taskHistoryService, times(1)).record(any(), any(), any(), any(), any());
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .containsExactly(inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, TENANT_ID));
+    assertNothingPersonalIn(calls, FOREIGN_REF, FIRM_X_ID);
+  }
+
+  @Test
+  @DisplayName(
+      "multi_firm_map_allein_firmenwechsel: Person mit eigener Zeile, PUT nur mit Firmenfeld X"
+          + " (ohne Paare) -> Firmenwechsel: eigene Zeile abgewaehlt, Zeile in X zugewiesen")
+  void multi_firm_map_entry_alone_still_changes_firm() {
+    final Long taskId = 15337L;
+    final Task task = foreignStubTask(taskId, true);
+    givenTaskTenantAsFirm();
+    stubUserDirectoryOwnAndX();
+    givenRelationActive(FIRM_X_ID);
+    final List<String> calls = recordPersonalCalls();
+    final TaskParticipant ownRow = activeAssignee(taskId, FOREIGN_REF, false);
+    ownRow.setParticipantTenantId(TENANT_ID);
+    ownRow.setEntityState(EntityState.ACTIVE);
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(ownRow));
+
+    service.updateAssignees(
+        task.getUuid(),
+        new AssigneeUpdateInput(Set.of(FOREIGN_REF), Map.of(FOREIGN_REF, FIRM_X_UUID)));
+
+    assertThat(ownRow.isAssigneeFlag()).as("eigene Zeile abgewaehlt").isFalse();
+    assertThat(ownRow.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    final ArgumentCaptor<TaskParticipant> saved = ArgumentCaptor.forClass(TaskParticipant.class);
+    verify(participantQueryRepository, times(2)).save(saved.capture());
+    assertThat(saved.getAllValues().get(0)).as("zuerst die abgewaehlte Zeile").isSameAs(ownRow);
+    final TaskParticipant added = saved.getAllValues().get(1);
+    assertThat(added.getParticipantTenantId()).isEqualTo(FIRM_X_ID);
+    assertThat(added.isAssigneeFlag()).isTrue();
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_UNASSIGNED, MULTI_OWN_NAME);
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, AssigneeService.HISTORY_ASSIGNED, FOREIGN_NAME);
+    assertThat(calls.stream().filter(c -> c.startsWith("emit:")).toList())
+        .containsExactlyInAnyOrder(
+            inCtx("emit:" + NotificationTypeCodes.UNASSIGN, FOREIGN_REF, TENANT_ID),
+            inCtx("emit:" + NotificationTypeCodes.ASSIGN, FOREIGN_REF, FIRM_X_ID));
   }
 
   @Test
