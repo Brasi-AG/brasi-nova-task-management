@@ -73,9 +73,9 @@ final class ParticipantApiExamples {
           + "\"}]";
 
   /**
-   * Anfrage {@code PUT /assignees} mit Paaren (Thema {@code tm-multi-firm-participation}):
-   * Benutzer A eigener Mandant, Benutzer B zugleich ueber den Mandanten der Aufgabe und ueber die
-   * betreute Firma {@link #FIRM_REF} zustaendig.
+   * Anfrage {@code PUT /assignees} mit Paaren (Thema {@code tm-multi-firm-participation}): Benutzer
+   * A eigener Mandant, Benutzer B zugleich ueber den Mandanten der Aufgabe und ueber die betreute
+   * Firma {@link #FIRM_REF} zustaendig.
    */
   static final String ASSIGNEES_WITH_MEMBERSHIPS =
       "{\"assignees\":[\""

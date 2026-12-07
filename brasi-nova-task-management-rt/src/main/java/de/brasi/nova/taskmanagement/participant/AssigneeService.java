@@ -219,14 +219,14 @@ public class AssigneeService {
    *   <li>Fremde Assignees (Intake #153, Thema 5): eine neu zuzuweisende Person mit Firmenangabe
    *       einer anderen Firma muss eine bekannte Firma haben, die die Aufnahme-Regel ({@link
    *       ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder gemeinsamer Konzern)
-   *       zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor jeder Mutation (je
-   *       Paar aus Person und Firma geprueft). Ihre Zeile je Firma liegt im
-   *       Mandanten der Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees
-   *       (hinzukommend oder abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung
-   *       (Teil 2) liegen UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal
-   *       in ihrer Firma X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine
-   *       persoenliche Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene
-   *       und fremde) werden in einem Aufruf gebumpt.
+   *       zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor jeder Mutation (je Paar
+   *       aus Person und Firma geprueft). Ihre Zeile je Firma liegt im Mandanten der Aufgabe mit
+   *       {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder abgewaehlt)
+   *       bekommen Zeile und Verlauf in D; bei laufender Beziehung (Teil 2) liegen UserState,
+   *       Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal in ihrer Firma X, nie in
+   *       D. Bei beendeter Beziehung bleibt es bei der Zeile: keine persoenliche Schreibung, keine
+   *       Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene und fremde) werden in einem
+   *       Aufruf gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -1089,11 +1089,7 @@ public class AssigneeService {
       }
     }
     taskHistoryService.record(
-        taskId,
-        tenantId,
-        actorRef,
-        "hat einen Beteiligten entfernt",
-        pairDetail(namePair, names));
+        taskId, tenantId, actorRef, "hat einen Beteiligten entfernt", pairDetail(namePair, names));
 
     // REMOVED in jeder Firma X mit laufender Beziehung, Mandanten aufsteigend.
     for (final long firm : statesByFirm.keySet()) {
@@ -2912,7 +2908,8 @@ public class AssigneeService {
    * einer zugelassenen Firma werden in EINER Abfrage unter dem Mandanten der Firma ({@link
    * FirmTenantScope}) im Benutzerstamm gesucht ({@code findActiveByUuids}), der Anzeigename kommt
    * von dort. Nicht zugelassene oder nicht gefundene Paare fehlen in {@link
-   * ForeignTargets#names()}; der Aufrufer meldet sie mit 400. Alle Reads stehen vor der ersten Schreibung des Aufrufers.
+   * ForeignTargets#names()}; der Aufrufer meldet sie mit 400. Alle Reads stehen vor der ersten
+   * Schreibung des Aufrufers.
    *
    * @param requested Firmen-UUIDs je Person ({@link #requestedFirms}), nie null
    * @param tenantId Mandant der Aufgabe
@@ -2997,11 +2994,11 @@ public class AssigneeService {
 
   /**
    * Detail eines Verlaufseintrags zu einer Beteiligung (Intake #180; je Firma seit Thema {@code
-   * tm-multi-firm-participation}): der Name der Person aus dem Namen-Snapshot ihrer Firma. Fehlt
-   * er dort (die Person ist in dieser Firma nicht mehr aktiv), gilt ihr Name aus einer anderen
-   * Firma, wie vor der Umstellung auf Paare, als der Snapshot je UUID galt (kleinste Firma zuerst,
-   * damit der Verlauf stabil bleibt). Ohne jeden Namen steht ihre UUID da. Gekuerzt auf die
-   * Spaltenbreite von {@code CHANGE_DETAIL}.
+   * tm-multi-firm-participation}): der Name der Person aus dem Namen-Snapshot ihrer Firma. Fehlt er
+   * dort (die Person ist in dieser Firma nicht mehr aktiv), gilt ihr Name aus einer anderen Firma,
+   * wie vor der Umstellung auf Paare, als der Snapshot je UUID galt (kleinste Firma zuerst, damit
+   * der Verlauf stabil bleibt). Ohne jeden Namen steht ihre UUID da. Gekuerzt auf die Spaltenbreite
+   * von {@code CHANGE_DETAIL}.
    *
    * @param pair Beteiligung (Firma, Person)
    * @param names Namen-Snapshot je Beteiligung
