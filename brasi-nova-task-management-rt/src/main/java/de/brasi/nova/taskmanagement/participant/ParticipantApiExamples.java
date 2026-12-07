@@ -54,6 +54,52 @@ final class ParticipantApiExamples {
           + FIRM_REF
           + "\"}}";
 
+  /**
+   * Beispiel-UUID des Mandanten der Aufgabe (FIRMA.EXTERNALID), Thema {@code
+   * tm-multi-firm-participation}.
+   */
+  static final String OWN_FIRM_REF = "770e8400-e29b-41d4-a716-446655440020";
+
+  /** Paarliste: Benutzer B ueber den Mandanten der Aufgabe und die Firma {@link #FIRM_REF}. */
+  private static final String MEMBERSHIPS_B_OWN_AND_FIRM =
+      "[{\"userRef\":\""
+          + USER_REF_B
+          + "\",\"firmId\":\""
+          + OWN_FIRM_REF
+          + "\"},{\"userRef\":\""
+          + USER_REF_B
+          + "\",\"firmId\":\""
+          + FIRM_REF
+          + "\"}]";
+
+  /**
+   * Anfrage {@code PUT /assignees} mit Paaren (Thema {@code tm-multi-firm-participation}):
+   * Benutzer A eigener Mandant, Benutzer B zugleich ueber den Mandanten der Aufgabe und ueber die
+   * betreute Firma {@link #FIRM_REF} zustaendig.
+   */
+  static final String ASSIGNEES_WITH_MEMBERSHIPS =
+      "{\"assignees\":[\""
+          + USER_REF_A
+          + "\",\""
+          + USER_REF_B
+          + "\"],\"assigneeMemberships\":"
+          + MEMBERSHIPS_B_OWN_AND_FIRM
+          + "}";
+
+  /**
+   * Anfrage {@code POST /participants} mit Paaren (Thema {@code tm-multi-firm-participation}):
+   * Benutzer A eigener Mandant, Benutzer B zugleich ueber den Mandanten der Aufgabe und ueber die
+   * betreute Firma {@link #FIRM_REF}.
+   */
+  static final String PARTICIPANTS_WITH_MEMBERSHIPS =
+      "{\"participantIds\":[\""
+          + USER_REF_A
+          + "\",\""
+          + USER_REF_B
+          + "\"],\"participantMemberships\":"
+          + MEMBERSHIPS_B_OWN_AND_FIRM
+          + "}";
+
   /** Pfad von {@code PUT /api/v1/tasks/{id}/mute} in den Fehlerbeispielen. */
   private static final String PATH_MUTE = "/api/v1/tasks/3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b/mute";
 
