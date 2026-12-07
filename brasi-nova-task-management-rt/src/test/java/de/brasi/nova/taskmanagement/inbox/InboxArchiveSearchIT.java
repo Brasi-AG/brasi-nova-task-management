@@ -85,9 +85,9 @@ import org.springframework.web.context.WebApplicationContext;
  * <p>Beweist: Treffer ueber Titel, Beschreibung, Tag-Bezeichnung und Anzeigename aktiver Teilnehmer
  * (case-insensitiv), auch fremder Teilnehmer aus einer anderen Firma X (Name aus dem Benutzerstamm
  * von X; ausgetretene fremde Teilnehmer treffen nicht, ausgenommen der Ersteller ({@code
- * CREATOR_FLAG = 1}), auch ein ausgetretener fremder Ersteller trifft ueber seinen Namen; im
- * eigenen Suchzweig ({@code OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des Anfragers nicht,
- * der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht); jede Aufgabe hoechstens
+ * CREATOR_FLAG = 1}), auch ein ausgetretener fremder Ersteller trifft ueber seinen Namen; in beiden
+ * Suchzweigen ({@code OWN_MATCH} und {@code FOREIGN_MATCH}) zaehlt eine Zeile mit der UUID des
+ * Anfragers aus einer anderen Firma als seinem Kontext-Mandanten nicht); jede Aufgabe hoechstens
  * einmal; {@code %}, {@code _} und {@code [} werden woertlich gesucht; nur eigene Archivaufgaben
  * (Mitgliedschaft hart, keine aktiven, keine fremden, kein verwaister State); Filter {@code
  * done}/{@code left}/{@code all}; Paging ueber den Cursor ohne Luecke und Dublette; 410 nach
@@ -208,6 +208,25 @@ class InboxArchiveSearchIT {
   private static final UUID T_X_EXITED = UUID.randomUUID();
   private static final UUID T_X_SAME_UUID = UUID.randomUUID();
   private static final UUID T_X_REQUESTER = UUID.randomUUID();
+
+  /** Dritte Firma Y: traegt eine Teilnehmerzeile mit der UUID des Anfragers K aus X. */
+  private static final long TENANT_Y_ID = 561L;
+
+  private static final UUID TENANT_Y_UUID = UUID.randomUUID();
+
+  /**
+   * Anfrager K im Kontext-Mandanten X, fremder Teilnehmer an einer Aufgabe von D (Suche laeuft im
+   * fremden Zweig); seine UUID hat in Y einen Benutzer mit anderem Namen.
+   */
+  private static final UUID USER_K_REF = UUID.randomUUID();
+
+  private static final String USER_K_LOGIN = "user-k-search@brasi.de";
+
+  /** Ersteller in D der Aufgabe {@link #T_D_FOREIGN_BRANCH} (echter Mitteilnehmer fuer K). */
+  private static final UUID USER_DG_REF = UUID.randomUUID();
+
+  /** Aufgabe von D, die K nur ueber den fremden Zweig sieht (Beziehung D-X beendet). */
+  private static final UUID T_D_FOREIGN_BRANCH = UUID.randomUUID();
 
   /**
    * ID-Block: Aufgaben +1..+14 und +300.., Ersteller-Zeilen von S +100+n, States +200+n, weitere
@@ -439,6 +458,41 @@ class InboxArchiveSearchIT {
     seedUserState(jt, ID_BASE + 233, ID_BASE + 33, USER_F_REF, null);
     seedParticipant(
         jt, ID_BASE + 633, ID_BASE + 33, USER_F_REF, false, true, true, null, TENANT_X_ID);
+
+    // (e) Fremder Zweig: K sucht im Kontext-Mandanten X nach einer Aufgabe von D. Ohne zulassende
+    // Regel ist die Beziehung D-X beendet, D steht in endedOwnerIds; die Aufgabe trifft ueber
+    // ENDED (Filter all) und FOREIGN_READ_MEMBER (aktive Zeile von K mit PARTICIPANT_TENANT_ID =
+    // X). Dieselbe Aufgabe traegt eine aktive Zeile mit der UUID von K aus der dritten Firma Y.
+    seedFirmaIfAbsent(jt, TENANT_Y_ID, TENANT_Y_UUID);
+    seedBenutzer(jt, 556L, USER_K_REF, USER_K_LOGIN, "Konrad Kontextsucher", TENANT_X_ID);
+    seedBenutzer(jt, 557L, USER_K_REF, USER_K_LOGIN, "Konrad Drittfirmenname", TENANT_Y_ID);
+    seedBenutzer(
+        jt, 558L, USER_DG_REF, "user-dg-search@brasi.de", "Gundula Mitwirkend", TENANT_ID);
+    seedTask(jt, ID_BASE + 34, T_D_FOREIGN_BRANCH, done, base.plusMinutes(74), "Zweigprobe", null);
+    seedParticipant(jt, ID_BASE + 134, ID_BASE + 34, USER_DG_REF, true, true, true, null);
+    seedUserState(jt, ID_BASE + 234, ID_BASE + 34, USER_DG_REF, null);
+    seedParticipant(
+        jt, ID_BASE + 634, ID_BASE + 34, USER_K_REF, false, false, true, null, TENANT_X_ID);
+    seedParticipant(
+        jt, ID_BASE + 635, ID_BASE + 34, USER_K_REF, false, true, true, null, TENANT_Y_ID);
+  }
+
+  /**
+   * Fremder Zweig ({@code FOREIGN_MATCH}) mit demselben Anfrager-Filter wie {@code OWN_MATCH} und
+   * {@code InboxSnapshotService#addForeignRows}: eine aktive Zeile mit der UUID des Anfragers aus
+   * einer dritten Firma Y (nicht sein Kontext-Mandant X) trifft nicht ueber ihren Namen aus dem
+   * Stamm von Y; der Name eines echten Mitteilnehmers aus D und der eigene Name aus X treffen.
+   */
+  @Test
+  @DisplayName("fremder_zweig_ignoriert_anfrager_zeile_aus_dritter_firma")
+  void fremder_zweig_ignoriert_anfrager_zeile_aus_dritter_firma() throws Exception {
+    final String tokenK = jwt(USER_K_REF, USER_K_LOGIN, TENANT_X_UUID);
+    // Kontrolle: die Aufgabe ist fuer K im fremden Zweig sichtbar und trifft ueber Mitteilnehmer.
+    assertThat(search(tokenK, "mitwirkend", null)).containsExactly(T_D_FOREIGN_BRANCH.toString());
+    assertThat(search(tokenK, "kontextsucher", null))
+        .containsExactly(T_D_FOREIGN_BRANCH.toString());
+    // Die Zeile mit der UUID von K aus Y zaehlt nicht.
+    assertThat(search(tokenK, "drittfirmenname", null)).isEmpty();
   }
 
   @Test
@@ -1013,6 +1067,11 @@ class InboxArchiveSearchIT {
   }
 
   private static String jwt(final UUID userUuid, final String loginName) {
+    return jwt(userUuid, loginName, TENANT_UUID);
+  }
+
+  /** Wie {@link #jwt(UUID, String)}, aber mit dem angegebenen Kontext-Mandanten. */
+  private static String jwt(final UUID userUuid, final String loginName, final UUID tenantUuid) {
     final String profileJson =
         "{\"userId\":\""
             + userUuid
@@ -1028,7 +1087,7 @@ class InboxArchiveSearchIT {
         .subject(loginName)
         .issuedAt(Date.from(now.minusSeconds(60)))
         .expiration(Date.from(now.plusSeconds(600)))
-        .claim("lastActiveTenantId", TENANT_UUID.toString())
+        .claim("lastActiveTenantId", tenantUuid.toString())
         .claim("profile", profileJson)
         .claim("authorities", List.of())
         .claim("global", List.of())

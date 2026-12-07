@@ -30,10 +30,10 @@ package de.brasi.nova.taskmanagement.repository;
  * kommt aus dem Benutzerstamm der Firma des Teilnehmers ({@code b.TENANT_ID =
  * sp.PARTICIPANT_TENANT_ID}, wie {@code UserReadRepository#findActiveForeignParticipantsForTasks}).
  * Ausgetretene Teilnehmer treffen nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}),
- * auch ein ausgetretener fremder Ersteller trifft weiterhin ueber seinen Namen. Nur im eigenen
- * Zweig ({@code OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des Anfragers nicht, nur seine
- * Zeile aus dem Kontext-Mandanten (wie {@code InboxSnapshotService#addForeignRows}); der fremde
- * Zweig ({@code FOREIGN_MATCH}) hat dieses Praedikat nicht.
+ * auch ein ausgetretener fremder Ersteller trifft weiterhin ueber seinen Namen. In beiden Zweigen
+ * ({@code OWN_MATCH} und {@code FOREIGN_MATCH}) zaehlt eine Zeile mit der UUID des Anfragers aus
+ * einer anderen Firma als seinem Kontext-Mandanten nicht, nur seine Zeile aus dem Kontext-Mandanten
+ * (wie {@code InboxSnapshotService#addForeignRows}).
  *
  * <p>{@link Std} und {@link Ms} sind textgleich bis auf die Tabellennamen ({@code [dbo].[...]} in
  * {@link Ms}); {@code TaskKeysetSqlTest} prueft das. Wer einen Baustein aendert, aendert beide.
@@ -177,6 +177,7 @@ final class TaskKeysetSql {
             + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
+            + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
             + " AND sp.ENTITY_STATUS = 'ACTIVE' AND (sp.EXIT_KIND IS NULL OR sp.CREATOR_FLAG = 1)"
             + " AND LOWER(b.VOLLER_NAME) LIKE :pattern ESCAPE '!'))";
     static final String KEYSET =
@@ -435,6 +436,7 @@ final class TaskKeysetSql {
             + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
+            + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
             + " AND sp.ENTITY_STATUS = 'ACTIVE' AND (sp.EXIT_KIND IS NULL OR sp.CREATOR_FLAG = 1)"
             + " AND LOWER(b.VOLLER_NAME) LIKE :pattern ESCAPE '!'))";
     static final String KEYSET =
