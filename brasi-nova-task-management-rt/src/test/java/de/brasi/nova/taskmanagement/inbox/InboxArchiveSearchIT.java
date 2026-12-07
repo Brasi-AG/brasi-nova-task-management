@@ -83,7 +83,9 @@ import org.springframework.web.context.WebApplicationContext;
  * (Wegwerf-DB), Nachbar von {@link InboxSnapshotControllerIT} mit demselben Kontext-Aufbau.
  *
  * <p>Beweist: Treffer ueber Titel, Beschreibung, Tag-Bezeichnung und Anzeigename aktiver Teilnehmer
- * (case-insensitiv); jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden
+ * (case-insensitiv), auch fremder Teilnehmer aus einer anderen Firma X (Name aus dem Benutzerstamm
+ * von X; ausgetretene fremde Teilnehmer und fremde Zeilen mit der UUID des Anfragers treffen nicht);
+ * jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden
  * woertlich gesucht; nur eigene Archivaufgaben (Mitgliedschaft hart, keine aktiven, keine fremden,
  * kein verwaister State); Filter {@code done}/{@code left}/{@code all}; Paging ueber den Cursor
  * ohne Luecke und Dublette; 410 nach Generation-Bump; 400/401 bei ungueltiger Eingabe bzw. ohne
@@ -178,6 +180,32 @@ class InboxArchiveSearchIT {
   private static final UUID T166_A = UUID.randomUUID();
 
   private static final UUID T166_B = UUID.randomUUID();
+
+  /** Fremde Firma X: ihre Personen nehmen als fremde Teilnehmer an Aufgaben von D teil. */
+  private static final long TENANT_X_ID = 560L;
+
+  private static final UUID TENANT_X_UUID = UUID.randomUUID();
+
+  /** Aktiver fremder Teilnehmer aus X (Name nur im Benutzerstamm von X). */
+  private static final UUID USER_XA_REF = UUID.randomUUID();
+
+  /** Ausgetretener fremder Teilnehmer aus X (kein Ersteller). */
+  private static final UUID USER_XE_REF = UUID.randomUUID();
+
+  /** Fremder Teilnehmer aus X, dessen UUID auch einen Benutzer in D mit anderem Namen hat. */
+  private static final UUID USER_XD_REF = UUID.randomUUID();
+
+  /** Anfrager F in D, dessen UUID zusaetzlich als fremde Zeile aus X an seiner Aufgabe haengt. */
+  private static final UUID USER_F_REF = UUID.randomUUID();
+
+  private static final String USER_F_LOGIN = "user-f-search@brasi.de";
+
+  /** Erledigte Aufgaben von D mit fremden Teilnehmern aus X. */
+  private static final UUID T_X_ACTIVE = UUID.randomUUID();
+
+  private static final UUID T_X_EXITED = UUID.randomUUID();
+  private static final UUID T_X_SAME_UUID = UUID.randomUUID();
+  private static final UUID T_X_REQUESTER = UUID.randomUUID();
 
   /**
    * ID-Block: Aufgaben +1..+14 und +300.., Ersteller-Zeilen von S +100+n, States +200+n, weitere
@@ -370,6 +398,60 @@ class InboxArchiveSearchIT {
           jt, ID_BASE + 702 + 3 * i, taskId, USER_R166_REF, false, false, true, "UNSUBSCRIBED");
       seedUserState(jt, ID_BASE + 722 + 3 * i, taskId, USER_R166_REF, base.plusMinutes(30));
     }
+
+    // Fremde Teilnehmer aus X an erledigten Aufgaben von D (Zeile in D, PARTICIPANT_TENANT_ID = X).
+    seedFirmaIfAbsent(jt, TENANT_X_ID, TENANT_X_UUID);
+    seedBenutzer(jt, 550L, USER_XA_REF, "user-xa-search@brasi.de", "Ximena Auswaertig", TENANT_X_ID);
+    seedBenutzer(jt, 551L, USER_XE_REF, "user-xe-search@brasi.de", "Xeno Ausgetreten", TENANT_X_ID);
+    // Dieselbe UUID in D und X mit verschiedenen Namen: der Name kommt aus dem Stamm von X.
+    seedBenutzer(jt, 552L, USER_XD_REF, "user-xd-search@brasi.de", "Dirk Doppelgaenger", TENANT_ID);
+    seedBenutzer(
+        jt, 553L, USER_XD_REF, "user-xd-search@brasi.de", "Xandra Grenzgaengerin", TENANT_X_ID);
+    // Anfrager F: Benutzer in D und (mit anderem Namen) in X.
+    seedBenutzer(jt, 554L, USER_F_REF, USER_F_LOGIN, "Frieda Fernsucher", TENANT_ID);
+    seedBenutzer(jt, 555L, USER_F_REF, USER_F_LOGIN, "Frieda Spiegelname", TENANT_X_ID);
+    // (a) aktiver fremder Teilnehmer.
+    archivedFor(jt, 30, T_X_ACTIVE, done, base.plusMinutes(70), "Fremdname eins", null);
+    seedParticipant(
+        jt, ID_BASE + 630, ID_BASE + 30, USER_XA_REF, false, true, true, null, TENANT_X_ID);
+    // (b) ausgetretener fremder Teilnehmer (kein Ersteller).
+    archivedFor(jt, 31, T_X_EXITED, done, base.plusMinutes(71), "Fremdname zwei", null);
+    seedParticipant(
+        jt,
+        ID_BASE + 631,
+        ID_BASE + 31,
+        USER_XE_REF,
+        false,
+        true,
+        true,
+        "UNSUBSCRIBED",
+        TENANT_X_ID);
+    // (c) fremder Teilnehmer, dessen UUID auch in D einen (anderen) Benutzer hat.
+    archivedFor(jt, 32, T_X_SAME_UUID, done, base.plusMinutes(72), "Fremdname drei", null);
+    seedParticipant(
+        jt, ID_BASE + 632, ID_BASE + 32, USER_XD_REF, false, true, true, null, TENANT_X_ID);
+    // (d) Aufgabe von F mit einer fremden Zeile derselben UUID aus X.
+    seedTask(jt, ID_BASE + 33, T_X_REQUESTER, done, base.plusMinutes(73), "Fremdname vier", null);
+    seedParticipant(jt, ID_BASE + 133, ID_BASE + 33, USER_F_REF, true, true, true, null);
+    seedUserState(jt, ID_BASE + 233, ID_BASE + 33, USER_F_REF, null);
+    seedParticipant(
+        jt, ID_BASE + 633, ID_BASE + 33, USER_F_REF, false, true, true, null, TENANT_X_ID);
+  }
+
+  @Test
+  @DisplayName("fremde_teilnehmer_treffen_ueber_den_namen_aus_ihrer_firma")
+  void fremde_teilnehmer_treffen_ueber_den_namen_aus_ihrer_firma() throws Exception {
+    // (a) Name eines aktiven fremden Teilnehmers aus X trifft die Aufgabe von D.
+    assertThat(search(userS(), "auswaertig", null)).containsExactly(T_X_ACTIVE.toString());
+    // (b) ausgetretener fremder Teilnehmer (kein Ersteller) trifft nicht.
+    assertThat(search(userS(), "ausgetreten", null)).isEmpty();
+    // (c) der Name kommt aus dem Benutzerstamm von X, nicht vom D-Benutzer derselben UUID.
+    assertThat(search(userS(), "grenzgaengerin", null)).containsExactly(T_X_SAME_UUID.toString());
+    assertThat(search(userS(), "doppelgaenger", null)).isEmpty();
+    // (d) eine fremde Zeile mit der UUID des Anfragers zaehlt nicht; seine eigene Zeile schon.
+    final String tokenF = jwt(USER_F_REF, USER_F_LOGIN);
+    assertThat(search(tokenF, "spiegelname", null)).isEmpty();
+    assertThat(search(tokenF, "fernsucher", null)).containsExactly(T_X_REQUESTER.toString());
   }
 
   @Test
@@ -832,6 +914,21 @@ class InboxArchiveSearchIT {
       final boolean assignee,
       final boolean participant,
       final String exitKind) {
+    seedParticipant(
+        jt, id, taskId, participantRef, creator, assignee, participant, exitKind, TENANT_ID);
+  }
+
+  /** Teilnehmerzeile in D mit dem angegebenen Teilnehmer-Mandanten (fremd: X). */
+  private static void seedParticipant(
+      final JdbcTemplate jt,
+      final long id,
+      final long taskId,
+      final UUID participantRef,
+      final boolean creator,
+      final boolean assignee,
+      final boolean participant,
+      final String exitKind,
+      final long participantTenantId) {
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[TASK_PARTICIPANT] WHERE ID = ?) "
             + "INSERT INTO [dbo].[TASK_PARTICIPANT] "
@@ -846,7 +943,7 @@ class InboxArchiveSearchIT {
         TENANT_ID,
         taskId,
         participantRef,
-        TENANT_ID,
+        participantTenantId,
         creator ? 1 : 0,
         assignee ? 1 : 0,
         participant ? 1 : 0,
@@ -981,6 +1078,17 @@ class InboxArchiveSearchIT {
       final UUID externalId,
       final String loginName,
       final String fullName) {
+    seedBenutzer(jt, id, externalId, loginName, fullName, TENANT_ID);
+  }
+
+  /** Benutzer im Stamm des angegebenen Mandanten (fremd: X). */
+  private static void seedBenutzer(
+      final JdbcTemplate jt,
+      final long id,
+      final UUID externalId,
+      final String loginName,
+      final String fullName,
+      final long tenantId) {
     jt.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[PROD_BENUTZER] WHERE ID = ?) "
             + "INSERT INTO [dbo].[PROD_BENUTZER] "
@@ -989,7 +1097,7 @@ class InboxArchiveSearchIT {
         id,
         id,
         externalId,
-        TENANT_ID,
+        tenantId,
         loginName,
         fullName);
   }

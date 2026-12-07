@@ -233,7 +233,9 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * Anreicherung {@code tagIds}; globale Tags und Verbund-Tags, deren Eigentuemer fuer den aktiven
    * Mandanten sichtbar ist, siehe {@code visibleTagOwnerIds}; die Sichtbarkeit ist graphbasiert und
    * wird vom Service ermittelt, nicht in SQL) oder {@code VOLLER_NAME} eines aktiven
-   * PERSON-Teilnehmers des Mandanten (Ersteller unabhaengig vom Austritt, Zugewiesene/Beteiligte
+   * PERSON-Teilnehmers der Aufgabe, auch eines fremden aus einer anderen Firma (Name aus dem
+   * Benutzerstamm seiner Firma {@code PARTICIPANT_TENANT_ID}; eine fremde Zeile mit der UUID des
+   * Anfragers zaehlt nicht) (Ersteller unabhaengig vom Austritt, Zugewiesene/Beteiligte
    * nur ohne Austritt - wie {@code createdById}/{@code assigneeIds}/{@code participantIds} der
    * Anreicherung). Tags und Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens
    * einmal erscheint und {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im
