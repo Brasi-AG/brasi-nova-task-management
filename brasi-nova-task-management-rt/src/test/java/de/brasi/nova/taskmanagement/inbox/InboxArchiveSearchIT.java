@@ -84,11 +84,11 @@ import org.springframework.web.context.WebApplicationContext;
  *
  * <p>Beweist: Treffer ueber Titel, Beschreibung, Tag-Bezeichnung und Anzeigename aktiver Teilnehmer
  * (case-insensitiv), auch fremder Teilnehmer aus einer anderen Firma X (Name aus dem Benutzerstamm
- * von X; ausgetretene fremde Teilnehmer und fremde Zeilen mit der UUID des Anfragers treffen nicht);
- * jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden
- * woertlich gesucht; nur eigene Archivaufgaben (Mitgliedschaft hart, keine aktiven, keine fremden,
- * kein verwaister State); Filter {@code done}/{@code left}/{@code all}; Paging ueber den Cursor
- * ohne Luecke und Dublette; 410 nach Generation-Bump; 400/401 bei ungueltiger Eingabe bzw. ohne
+ * von X; ausgetretene fremde Teilnehmer und fremde Zeilen mit der UUID des Anfragers treffen
+ * nicht); jede Aufgabe hoechstens einmal; {@code %}, {@code _} und {@code [} werden woertlich
+ * gesucht; nur eigene Archivaufgaben (Mitgliedschaft hart, keine aktiven, keine fremden, kein
+ * verwaister State); Filter {@code done}/{@code left}/{@code all}; Paging ueber den Cursor ohne
+ * Luecke und Dublette; 410 nach Generation-Bump; 400/401 bei ungueltiger Eingabe bzw. ohne
  * Anmeldung.
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
@@ -401,7 +401,8 @@ class InboxArchiveSearchIT {
 
     // Fremde Teilnehmer aus X an erledigten Aufgaben von D (Zeile in D, PARTICIPANT_TENANT_ID = X).
     seedFirmaIfAbsent(jt, TENANT_X_ID, TENANT_X_UUID);
-    seedBenutzer(jt, 550L, USER_XA_REF, "user-xa-search@brasi.de", "Ximena Auswaertig", TENANT_X_ID);
+    seedBenutzer(
+        jt, 550L, USER_XA_REF, "user-xa-search@brasi.de", "Ximena Auswaertig", TENANT_X_ID);
     seedBenutzer(jt, 551L, USER_XE_REF, "user-xe-search@brasi.de", "Xeno Ausgetreten", TENANT_X_ID);
     // Dieselbe UUID in D und X mit verschiedenen Namen: der Name kommt aus dem Stamm von X.
     seedBenutzer(jt, 552L, USER_XD_REF, "user-xd-search@brasi.de", "Dirk Doppelgaenger", TENANT_ID);

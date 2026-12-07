@@ -26,11 +26,11 @@ package de.brasi.nova.taskmanagement.repository;
  * :taskTenantOwnerPairs}, Strings {@code "D:Eigentuemer"}, leer Sentinel {@code '-1:-1'}). Der
  * eigene Zweig bleibt bei {@code :visibleTagOwnerIds} (Betrachter gleich Aufgaben-Mandant).
  *
- * <p>Namenssuche: in beiden Zweigen treffen eigene und fremde Teilnehmer der Aufgabe; der Name kommt
- * aus dem Benutzerstamm der Firma des Teilnehmers ({@code b.TENANT_ID = sp.PARTICIPANT_TENANT_ID},
- * wie {@code UserReadRepository#findActiveForeignParticipantsForTasks}). Im eigenen Zweig zaehlt
- * eine fremde Zeile mit der UUID des Anfragers nicht, nur seine Zeile aus dem Kontext-Mandanten
- * (wie {@code InboxSnapshotService#addForeignRows}).
+ * <p>Namenssuche: in beiden Zweigen treffen eigene und fremde Teilnehmer der Aufgabe; der Name
+ * kommt aus dem Benutzerstamm der Firma des Teilnehmers ({@code b.TENANT_ID =
+ * sp.PARTICIPANT_TENANT_ID}, wie {@code UserReadRepository#findActiveForeignParticipantsForTasks}).
+ * Im eigenen Zweig zaehlt eine fremde Zeile mit der UUID des Anfragers nicht, nur seine Zeile aus
+ * dem Kontext-Mandanten (wie {@code InboxSnapshotService#addForeignRows}).
  *
  * <p>{@link Std} und {@link Ms} sind textgleich bis auf die Tabellennamen ({@code [dbo].[...]} in
  * {@link Ms}); {@code TaskKeysetSqlTest} prueft das. Wer einen Baustein aendert, aendert beide.
