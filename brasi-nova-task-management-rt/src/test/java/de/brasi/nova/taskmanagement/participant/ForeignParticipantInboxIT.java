@@ -76,6 +76,9 @@ import org.springframework.web.context.WebApplicationContext;
  *   <li>(7) dieselbe UUID ist fremde Beteiligte in X und Y (Entscheid #153 Punkt 24): eine Antwort
  *       von D mit Erwaehnung ergibt je Firma genau ein REPLY und keine MENTION; nach dem Ende der
  *       Beziehung zu Y erreicht eine Erwaehnung nur noch X; die Erwaehnung nimmt niemanden auf
+ *   <li>(8) die Inbox des Eigentuemers D (Snapshot und {@code GET /api/v1/tasks}) zeigt die fremden
+ *       Personen aus X mit Namen in {@code participantSummaries} und in {@code assigneeIds}/{@code
+ *       participantIds}; eine ausgetretene fremde Zeile erscheint dort nicht
  * </ul>
  *
  * <p>Jedes Szenario nutzt eine eigene Person, damit Zaehler und Listen unabhaengig von der
@@ -201,6 +204,33 @@ class ForeignParticipantInboxIT {
   /** TASK_PARTICIPANT.ID der per JDBC angelegten Zeile (Y, u); weit ueber generierten IDs. */
   private static final long PARTICIPANT_U_IN_Y_ROW_ID = 8_230_000_001L;
 
+  /** Szenario 8: fremde Assignee aus X in der Inbox von D. */
+  private static final UUID USER_X6_REF = UUID.randomUUID();
+
+  private static final String USER_X6_LOGIN = "foreign-inbox-user-x6@brasi.de";
+  private static final String USER_X6_NAME = "Xaver Sechs";
+  private static final long USER_X6_DB_ID = 1628L;
+
+  /** Szenario 8: fremde Beteiligte aus X ohne Assignee-Flag (per JDBC). */
+  private static final UUID USER_X7_REF = UUID.randomUUID();
+
+  private static final String USER_X7_LOGIN = "foreign-inbox-user-x7@brasi.de";
+  private static final String USER_X7_NAME = "Xenia Sieben";
+  private static final long USER_X7_DB_ID = 1629L;
+
+  /** Szenario 8: ausgetretene fremde Beteiligte aus X (per JDBC). */
+  private static final UUID USER_X8_REF = UUID.randomUUID();
+
+  private static final String USER_X8_LOGIN = "foreign-inbox-user-x8@brasi.de";
+  private static final String USER_X8_NAME = "Xaver Acht";
+  private static final long USER_X8_DB_ID = 1630L;
+
+  /** TASK_PARTICIPANT.ID der Zeile (X, x7) in Szenario 8. */
+  private static final long PARTICIPANT_X7_ROW_ID = 8_230_000_002L;
+
+  /** TASK_PARTICIPANT.ID der ausgetretenen Zeile (X, x8) in Szenario 8. */
+  private static final long PARTICIPANT_X8_ROW_ID = 8_230_000_003L;
+
   /** Globaler Katalog-Tag, den D an die Aufgaben haengt. */
   private static final long TAG_DB_ID = 1690L;
 
@@ -286,6 +316,9 @@ class ForeignParticipantInboxIT {
     seedBenutzerIfAbsent(jt, USER_X5_DB_ID, USER_X5_REF, USER_X5_LOGIN, USER_X5_NAME, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_W_DB_ID, USER_W_REF, USER_W_LOGIN, USER_W_NAME, TENANT_W_ID);
     seedBenutzerIfAbsent(jt, USER_U_DB_ID, USER_U_REF, USER_U_LOGIN, USER_U_NAME, TENANT_X_ID);
+    seedBenutzerIfAbsent(jt, USER_X6_DB_ID, USER_X6_REF, USER_X6_LOGIN, USER_X6_NAME, TENANT_X_ID);
+    seedBenutzerIfAbsent(jt, USER_X7_DB_ID, USER_X7_REF, USER_X7_LOGIN, USER_X7_NAME, TENANT_X_ID);
+    seedBenutzerIfAbsent(jt, USER_X8_DB_ID, USER_X8_REF, USER_X8_LOGIN, USER_X8_NAME, TENANT_X_ID);
     tagRef = seedGlobalTag(jt, TAG_DB_ID, "Foreign-Inbox-IT-Tag");
   }
 
@@ -500,6 +533,9 @@ class ForeignParticipantInboxIT {
     assertThat(itemAfter.path("isMuted").asBoolean()).isFalse();
     assertThat(textsOf(itemAfter.path("assigneeIds")))
         .containsExactlyInAnyOrderElementsOf(textsOf(itemBefore.path("assigneeIds")));
+    // Die fremde Assignee aus X steht auch in der Inbox von D (Szenario 8).
+    assertThat(textsOf(itemAfter.path("assigneeIds")))
+        .containsExactlyInAnyOrder(ACTOR_D_REF.toString(), USER_X4_REF.toString());
     assertThat(snapshotAfter.path("archiveTotals")).isEqualTo(snapshotBefore.path("archiveTotals"));
     assertThat(generation(ACTOR_D_REF, TENANT_D_ID)).isEqualTo(generationD);
     assertThat(userStateRows(taskDbId, ACTOR_D_REF, TENANT_D_ID)).isEqualTo(stateRowsD);
@@ -627,6 +663,51 @@ class ForeignParticipantInboxIT {
         .isEqualTo(participantRowsBefore);
   }
 
+  // ---- (8) Inbox des Eigentuemers D zeigt fremde Teilnehmer ----------------------------------
+
+  @Test
+  @DisplayName(
+      "provider_snapshot_shows_foreign_participants: Snapshot und GET /tasks von D zeigen die"
+          + " fremden Personen aus X mit Namen und in assigneeIds/participantIds, eine ausgetretene"
+          + " fremde Zeile erscheint nicht")
+  void provider_snapshot_shows_foreign_participants() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createAssignedTask(mvc, "Foreign-Inbox-D-Snapshot", USER_X6_REF);
+    final long taskDbId = taskDbId(taskId);
+    insertForeignParticipant(PARTICIPANT_X7_ROW_ID, taskDbId, USER_X7_REF, TENANT_X_ID);
+    insertExitedForeignParticipant(PARTICIPANT_X8_ROW_ID, taskDbId, USER_X8_REF, TENANT_X_ID);
+    final String tokenD = tokenD();
+
+    final JsonNode snapshot = getJson(mvc, tokenD, "/api/v1/tasks/snapshot");
+    final JsonNode item = findById(snapshot.path("tasks").path("items"), taskId);
+    assertThat(item).as("Aufgabe in der D-Inbox. Body=" + snapshot).isNotNull();
+    assertThat(item.path("createdById").asText()).isEqualTo(ACTOR_D_REF.toString());
+    assertThat(textsOf(item.path("assigneeIds")))
+        .as("fremde Assignee aus X. Body=" + item)
+        .containsExactlyInAnyOrder(ACTOR_D_REF.toString(), USER_X6_REF.toString());
+    assertThat(textsOf(item.path("participantIds")))
+        .as("fremde Beteiligte aus X, ohne ausgetretene Zeile. Body=" + item)
+        .containsExactly(USER_X7_REF.toString());
+    final JsonNode summaries = snapshot.path("participantSummaries");
+    assertThat(fullNameOf(summaries, ACTOR_D_REF)).isEqualTo(ACTOR_D_NAME);
+    assertThat(fullNameOf(summaries, USER_X6_REF))
+        .as("Name der fremden Assignee aus PROD_BENUTZER in X. Body=" + summaries)
+        .isEqualTo(USER_X6_NAME);
+    assertThat(fullNameOf(summaries, USER_X7_REF))
+        .as("Name der fremden Beteiligten. Body=" + summaries)
+        .isEqualTo(USER_X7_NAME);
+    assertThat(fullNameOf(summaries, USER_X8_REF))
+        .as("ausgetretene fremde Person nicht in den Summaries. Body=" + summaries)
+        .isNull();
+
+    final JsonNode page = getJson(mvc, tokenD, "/api/v1/tasks");
+    final JsonNode listItem = findById(itemsOf(page, "tasks"), taskId);
+    assertThat(listItem).as("Aufgabe in GET /tasks von D. Body=" + page).isNotNull();
+    assertThat(textsOf(listItem.path("assigneeIds")))
+        .containsExactlyInAnyOrder(ACTOR_D_REF.toString(), USER_X6_REF.toString());
+    assertThat(textsOf(listItem.path("participantIds"))).containsExactly(USER_X7_REF.toString());
+  }
+
   // ---- Hilfsmethoden -------------------------------------------------------------------------
 
   private MockMvc buildMvc() {
@@ -730,6 +811,26 @@ class ForeignParticipantInboxIT {
             + " ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT) "
             + "VALUES (?, 'ACTIVE', 'it', GETDATE(), NEWID(), 1, ?, ?, ?, 'PERSON', ?, 0, 0, 1,"
             + " NULL, NULL)",
+        partId,
+        TENANT_D_ID,
+        taskDbId,
+        ref,
+        firmTenantId);
+  }
+
+  /**
+   * Ausgetretene fremde Teilnehmerzeile (PERSON, ACTIVE, {@code EXIT_KIND = UNSUBSCRIBED} seit
+   * einer Minute, ohne Assignee-Flag) im Mandanten der Aufgabe D.
+   */
+  private void insertExitedForeignParticipant(
+      final long partId, final long taskDbId, final UUID ref, final long firmTenantId) {
+    jdbcTemplate.update(
+        "INSERT INTO [dbo].[TASK_PARTICIPANT] "
+            + "(ID, ENTITY_STATUS, ANGELEGT_VON, ANGELEGT_AM, EXTERNALID, VERSION, TENANT_ID,"
+            + " TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND, PARTICIPANT_TENANT_ID, CREATOR_FLAG,"
+            + " ASSIGNEE_FLAG, PARTICIPANT_FLAG, EXIT_KIND, EXIT_AT) "
+            + "VALUES (?, 'ACTIVE', 'it', DATEADD(minute, -2, GETDATE()), NEWID(), 1, ?, ?, ?,"
+            + " 'PERSON', ?, 0, 0, 1, 'UNSUBSCRIBED', DATEADD(minute, -1, GETDATE()))",
         partId,
         TENANT_D_ID,
         taskDbId,
