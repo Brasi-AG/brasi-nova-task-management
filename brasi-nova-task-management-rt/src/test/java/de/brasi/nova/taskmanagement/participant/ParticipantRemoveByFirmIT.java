@@ -2,6 +2,7 @@ package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -22,6 +23,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -57,6 +59,11 @@ import org.springframework.web.context.WebApplicationContext;
  * ASSIGNEE_FLAG=0}; aktiv beteiligt ist eine Zeile mit {@code EXIT_KIND IS NULL}. Mit {@code
  * firmId} entstehen State-Abmeldung und REMOVED-Benachrichtigung von u nur in der gewaehlten Firma
  * (Vorher/Nachher je Firma per JDBC).
+ *
+ * <p>Thema {@code tm-multi-firm-participation}: Paare aus Person und Firma ({@code
+ * participantMemberships} beim POST, {@code assigneeMemberships} beim PUT) beteiligen u in einem
+ * Aufruf in D und X; ein Paar einer nicht zugelassenen oder unbekannten Firma lehnt den ganzen
+ * Aufruf mit 400 ab. Belegt ueber {@code memberships} im Detail der Aufgabe.
  *
  * <p>Uebersprungen, wenn kein MSSQL-Zugang konfiguriert ist ({@link RefSchemaItEnabled}).
  */
@@ -301,6 +308,67 @@ class ParticipantRemoveByFirmIT {
     assertThat(activeFirms(taskId)).containsExactly(TENANT_D_ID, TENANT_X_ID, TENANT_Y_ID);
   }
 
+  // ---- Thema tm-multi-firm-participation: Paare aus Person und Firma --------------------------
+
+  @Test
+  @DisplayName("POST mit participantMemberships D und X in einem Aufruf: zwei Beteiligungen von u")
+  void post_memberships_adds_person_in_two_firms() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createTask(mvc, "Remove-By-Firm-Paare-POST");
+
+    perform(mvc, membershipAddRequest(taskId, TENANT_D_UUID, TENANT_X_UUID));
+
+    final List<JsonNode> all = detailMemberships(mvc, taskId);
+    assertThat(firmIdsOf(all, USER_U_REF))
+        .as("memberships=" + all)
+        .containsExactlyInAnyOrder(TENANT_D_UUID.toString(), TENANT_X_UUID.toString());
+    assertThat(activeFirms(taskId)).containsExactly(TENANT_D_ID, TENANT_X_ID);
+  }
+
+  @Test
+  @DisplayName("PUT mit assigneeMemberships D und X: u ist in beiden Firmen zustaendig")
+  void put_memberships_assigns_person_in_two_firms() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createTask(mvc, "Remove-By-Firm-Paare-PUT");
+
+    perform(mvc, membershipAssigneeRequest(taskId, TENANT_D_UUID, TENANT_X_UUID));
+
+    final List<JsonNode> all = detailMemberships(mvc, taskId);
+    final List<JsonNode> assigned =
+        all.stream().filter(m -> m.path("assignee").asBoolean()).toList();
+    assertThat(assigned).as("memberships=" + all).hasSize(2);
+    // Beide zustaendigen Eintraege gehoeren u, je einer in D und X.
+    assertThat(firmIdsOf(assigned, USER_U_REF))
+        .as("memberships=" + all)
+        .containsExactlyInAnyOrder(TENANT_D_UUID.toString(), TENANT_X_UUID.toString());
+  }
+
+  @Test
+  @DisplayName(
+      "POST mit Paar einer nicht zugelassenen oder unbekannten Firma neben gueltigem Paar: 400,"
+          + " memberships unveraendert")
+  void post_memberships_with_invalid_firm_changes_nothing() throws Exception {
+    final MockMvc mvc = buildMvc();
+    final UUID taskId = createTask(mvc, "Remove-By-Firm-Paare-400");
+    // Ausgangslage: u ist bereits in D beteiligt.
+    perform(mvc, addRequest(taskId, null));
+    final List<JsonNode> before = detailMemberships(mvc, taskId);
+    final Map<Long, Map<String, Object>> rowsBefore = rowsByFirm(taskId);
+
+    // Z: ohne Dienstleister-Beziehung zu D; Zufalls-UUID: unbekannte Firma.
+    for (final UUID firm : List.of(TENANT_Z_UUID, UUID.randomUUID())) {
+      mvc.perform(
+              membershipAddRequest(taskId, TENANT_X_UUID, firm)
+                  .header("Authorization", "Bearer " + actorToken()))
+          .andExpect(status().isBadRequest());
+
+      assertThat(detailMemberships(mvc, taskId))
+          .as("memberships nach Firma " + firm)
+          .isEqualTo(before);
+      assertThat(rowsByFirm(taskId)).as("Zeilen nach Firma " + firm).isEqualTo(rowsBefore);
+    }
+  }
+
   // ---- Hilfsmethoden -------------------------------------------------------------------------
 
   private MockMvc buildMvc() {
@@ -366,6 +434,62 @@ class ParticipantRemoveByFirmIT {
     return put("/api/v1/tasks/" + taskId + "/assignees")
         .contentType(MediaType.APPLICATION_JSON)
         .content(new ObjectMapper().writeValueAsString(body));
+  }
+
+  /** POST /participants fuer u mit je einem Paar (u, Firma) in {@code participantMemberships}. */
+  private static MockHttpServletRequestBuilder membershipAddRequest(
+      final UUID taskId, final UUID... firms) throws Exception {
+    final Map<String, Object> body = new HashMap<>();
+    body.put("participantIds", List.of(USER_U_REF.toString()));
+    body.put("participantMemberships", pairs(firms));
+    return post("/api/v1/tasks/" + taskId + "/participants")
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(new ObjectMapper().writeValueAsString(body));
+  }
+
+  /** PUT /assignees mit u als Zustaendigem und je einem Paar (u, Firma) als Zielmenge. */
+  private static MockHttpServletRequestBuilder membershipAssigneeRequest(
+      final UUID taskId, final UUID... firms) throws Exception {
+    final Map<String, Object> body = new HashMap<>();
+    body.put("assignees", List.of(USER_U_REF.toString()));
+    body.put("assigneeMemberships", pairs(firms));
+    return put("/api/v1/tasks/" + taskId + "/assignees")
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(new ObjectMapper().writeValueAsString(body));
+  }
+
+  /** Paare (u, Firma) in der Form von {@code MembershipTarget}. */
+  private static List<Map<String, String>> pairs(final UUID... firms) {
+    final List<Map<String, String>> result = new ArrayList<>();
+    for (final UUID firm : firms) {
+      result.add(Map.of("userRef", USER_U_REF.toString(), "firmId", firm.toString()));
+    }
+    return result;
+  }
+
+  /** Liest {@code memberships} aus dem Detail der Aufgabe (GET mit dem Token des Akteurs). */
+  private static List<JsonNode> detailMemberships(final MockMvc mvc, final UUID taskId)
+      throws Exception {
+    final String body =
+        mvc.perform(
+                get("/api/v1/tasks/" + taskId).header("Authorization", "Bearer " + actorToken()))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    final JsonNode memberships = new ObjectMapper().readTree(body).path("memberships");
+    assertThat(memberships.isArray()).as("memberships. Body=" + body).isTrue();
+    final List<JsonNode> result = new ArrayList<>();
+    memberships.forEach(result::add);
+    return result;
+  }
+
+  /** Firmen-UUIDs der memberships-Eintraege einer Person, in Antwortreihenfolge. */
+  private static List<String> firmIdsOf(final List<JsonNode> memberships, final UUID userRef) {
+    return memberships.stream()
+        .filter(m -> userRef.toString().equals(m.path("userRef").asText()))
+        .map(m -> m.path("firmId").asText())
+        .toList();
   }
 
   /** DELETE /participants/{u}, mit {@code firmId} oder ({@code firm == null}) ohne. */

@@ -31,14 +31,21 @@ import java.util.UUID;
  *       zaehlen).
  *   <li>{@code participantFirms} ist optional ({@code null} -> leere Map). Jeder Schluessel muss in
  *       {@code participantIds} stehen; weder Schluessel noch Wert duerfen {@code null} sein.
+ *   <li>{@code participantMemberships} ist optional ({@code null} -> leere Liste). Hoechstens 100
+ *       Eintraege (roh); kein {@code null}-Element, kein {@code null}-Feld; jede Person muss in
+ *       {@code participantIds} stehen.
  * </ul>
  *
  * @param participantIds hinzuzufuegende Teilnehmer-UUIDs (darf leer sein [{@code []}], aber nicht
  *     null; kein null-Element; rohe Laenge hoechstens {@link #MAX_PARTICIPANTS})
  * @param participantFirms Firma je Nutzer (Nutzer-UUID -> Firmen-UUID, Intake #153, Thema 5); nicht
  *     genannte Nutzer gehoeren zum Mandanten der Aufgabe; nach der Pruefung nie {@code null}
+ * @param participantMemberships Paare (Nutzer, Firma) fuer die Aufnahme ueber mehrere Firmen (Thema
+ *     {@code tm-multi-firm-participation}); werden mit {@code participantFirms} vereinigt; nach der
+ *     Pruefung nie {@code null}, dedupliziert
  * @throws EntityValidationException wenn {@code participantIds} null ist, ein null-Element enthaelt
- *     oder die Obergrenze (roh) ueberschreitet, oder wenn {@code participantFirms} ungueltig ist
+ *     oder die Obergrenze (roh) ueberschreitet, oder wenn {@code participantFirms} oder {@code
+ *     participantMemberships} ungueltig ist
  */
 public record ParticipantAddInput(
     @ArraySchema(
@@ -56,14 +63,24 @@ public record ParticipantAddInput(
     @Schema(
             description =
                 "Optionale Firma je Benutzer: Benutzer-UUID -> Firmen-UUID (FIRMA.EXTERNALID)."
-                    + " Nur fuer Benutzer aus participantIds; nicht genannte Benutzer gehoeren"
-                    + " zum Mandanten der Aufgabe. Ein Benutzer einer fremden Firma wird nur"
-                    + " aufgenommen, wenn eine Aufnahme-Regel zulaesst (derzeit: Dienstleister"
-                    + " oder gemeinsamer Konzern).",
+                    + " Nur fuer Benutzer aus participantIds; Benutzer ohne Firmenangabe (weder"
+                    + " hier noch in participantMemberships) gehoeren zum Mandanten der Aufgabe."
+                    + " Ein Benutzer einer fremden Firma wird nur aufgenommen, wenn eine"
+                    + " Aufnahme-Regel zulaesst (derzeit: Dienstleister oder gemeinsamer"
+                    + " Konzern). Ein Eintrag hier und Paare in participantMemberships werden"
+                    + " vereinigt. Der POST fuegt nur hinzu und waehlt nie ab.",
             example =
                 "{\"550e8400-e29b-41d4-a716-446655440000\":"
                     + "\"9b2d4f6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e\"}")
-        Map<UUID, UUID> participantFirms) {
+        Map<UUID, UUID> participantFirms,
+    @Schema(
+            description =
+                "Optionale Paare (Benutzer, Firma), um eine Person in einem Aufruf ueber mehrere"
+                    + " Firmen aufzunehmen. Nur fuer Benutzer aus participantIds; der Mandant der"
+                    + " Aufgabe ist als Firma erlaubt. Die Firmen einer Person sind die"
+                    + " Vereinigung aus ihren Paaren und ihrem Eintrag in participantFirms. Der"
+                    + " POST fuegt nur hinzu und waehlt nie ab; hoechstens 100 Eintraege.")
+        List<MembershipTarget> participantMemberships) {
 
   /**
    * Obergrenze fuer die Anzahl in EINEM Aufruf hinzuzufuegender Teilnehmer. Begrenzt die
@@ -98,6 +115,20 @@ public record ParticipantAddInput(
     }
     participantFirms =
         ParticipantFirms.validFirms(participantFirms, participantIds, "participantFirms");
+    participantMemberships =
+        ParticipantFirms.validMemberships(
+            participantMemberships, participantIds, "participantMemberships");
+  }
+
+  /**
+   * Konstruktor ohne Paarliste: Firmen nur ueber {@code participantFirms}.
+   *
+   * @param participantIds hinzuzufuegende Teilnehmer-UUIDs (Regeln wie im kanonischen Konstruktor)
+   * @param participantFirms Firma je Nutzer, darf {@code null} sein
+   */
+  public ParticipantAddInput(
+      final List<UUID> participantIds, final Map<UUID, UUID> participantFirms) {
+    this(participantIds, participantFirms, null);
   }
 
   /**
@@ -106,6 +137,6 @@ public record ParticipantAddInput(
    * @param participantIds hinzuzufuegende Teilnehmer-UUIDs (Regeln wie im kanonischen Konstruktor)
    */
   public ParticipantAddInput(final List<UUID> participantIds) {
-    this(participantIds, null);
+    this(participantIds, null, null);
   }
 }

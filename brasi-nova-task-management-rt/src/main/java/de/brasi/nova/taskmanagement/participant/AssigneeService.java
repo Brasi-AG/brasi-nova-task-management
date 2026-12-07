@@ -14,6 +14,7 @@ import de.brasi.nova.taskmanagement.notification.ForeignRecipientReader;
 import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.participant.model.AssigneeUpdateInput;
 import de.brasi.nova.taskmanagement.participant.model.ExitInput;
+import de.brasi.nova.taskmanagement.participant.model.MembershipTarget;
 import de.brasi.nova.taskmanagement.participant.model.ParticipantAddInput;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
@@ -206,22 +207,26 @@ public class AssigneeService {
    *   <li>Aktuelle Assignees laden (mandantengleiche und fremde, Intake #153, Thema 5) und je
    *       (Nutzer-UUID, Firma) mit der Ziel-Menge vergleichen: steht die UUID nicht in {@code
    *       assignees}, werden ALLE ihre Assignee-Zeilen abgewaehlt (jede Firma). Steht sie dort mit
-   *       einem Eintrag in {@code assigneeFirms}, ist das Ziel genau (UUID, Firma): Zeilen anderer
-   *       Firmen derselben UUID werden abgewaehlt, die Zeile der genannten Firma wird zugewiesen
-   *       (ein Firmenwechsel waehlt also die alte Zeile ab und weist die neue zu, im Verlauf je ein
-   *       Eintrag). Steht sie ohne Eintrag in {@code assigneeFirms} dort, bleiben ihre bestehenden
-   *       Zeilen (auch fremde) unveraendert; hat sie keine, gilt der Mandant der Aufgabe.
-   *   <li>Fremde Assignees (Intake #153, Thema 5): eine neu zuzuweisende Person mit Firmenfeld
-   *       ({@code assigneeFirms}) einer anderen Firma muss eine bekannte Firma haben, die die
-   *       Aufnahme-Regel ({@link ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder
-   *       gemeinsamer Konzern) zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor
-   *       jeder Mutation. Eine Person ist aus genau einer Firma zustaendig. Ihre Zeile liegt im
-   *       Mandanten der Aufgabe mit {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees
-   *       (hinzukommend oder abgewaehlt) bekommen Zeile und Verlauf in D; bei laufender Beziehung
-   *       (Teil 2) liegen UserState, Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal
-   *       in ihrer Firma X, nie in D. Bei beendeter Beziehung bleibt es bei der Zeile: keine
-   *       persoenliche Schreibung, keine Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene
-   *       und fremde) werden in einem Aufruf gebumpt.
+   *       Firmenangabe, ist das Ziel genau die Menge ihrer Firmen: die Vereinigung aus ihrem
+   *       Eintrag in {@code assigneeFirms} und ihren Paaren in {@code assigneeMemberships} (Thema
+   *       {@code tm-multi-firm-participation}). Zeilen anderer Firmen derselben UUID werden
+   *       abgewaehlt, fehlende Zeilen der Zielfirmen zugewiesen. Ein Eintrag in {@code
+   *       assigneeFirms} allein wechselt also die Firma (die alte Zeile wird abgewaehlt, die neue
+   *       zugewiesen, im Verlauf je ein Eintrag); Paare, auch zusammen mit einem Eintrag, machen
+   *       die Person ueber genau diese Firmen zustaendig. Steht sie ohne jede Firmenangabe dort,
+   *       bleiben ihre bestehenden Zeilen (auch fremde) unveraendert; hat sie keine, gilt der
+   *       Mandant der Aufgabe.
+   *   <li>Fremde Assignees (Intake #153, Thema 5): eine neu zuzuweisende Person mit Firmenangabe
+   *       einer anderen Firma muss eine bekannte Firma haben, die die Aufnahme-Regel ({@link
+   *       ForeignParticipantPolicy#mayAdmit}, heute: Dienstleister oder gemeinsamer Konzern)
+   *       zulaesst, und aktiver Benutzer dieser Firma sein, sonst 400 vor jeder Mutation (je Paar
+   *       aus Person und Firma geprueft). Ihre Zeile je Firma liegt im Mandanten der Aufgabe mit
+   *       {@code PARTICIPANT_TENANT_ID} = Firma. Fremde Assignees (hinzukommend oder abgewaehlt)
+   *       bekommen Zeile und Verlauf in D; bei laufender Beziehung (Teil 2) liegen UserState,
+   *       Benachrichtigung (ASSIGN/UNASSIGN), Generation-Bump und Signal in ihrer Firma X, nie in
+   *       D. Bei beendeter Beziehung bleibt es bei der Zeile: keine persoenliche Schreibung, keine
+   *       Benachrichtigung, kein Bump. Die Leser der Aufgabe (eigene und fremde) werden in einem
+   *       Aufruf gebumpt.
    *   <li>Neu zugewiesene Assignees (in der Ziel-Menge, aber noch kein aktiver Assignee), nach UUID
    *       aufsteigend: die Zeile Unique-Key-exakt suchen ({@link #findPersonRowByUniqueKey}, findet
    *       auch ausgetretene und DEACTIVE-Zeilen, Intake #163) und voll als Assignee reaktivieren
@@ -327,11 +332,13 @@ public class AssigneeService {
     // fremd, die Aufloesung steht in foreignAdd); ohne Eintrag bleiben bestehende Zeilen der UUID
     // unveraendert (auch fremde), nur eine UUID ohne jede Zeile wird im Mandanten der Aufgabe neu
     // zugewiesen.
-    final List<UUID> firmRefs =
-        desiredRefs.stream().filter(input.assigneeFirms()::containsKey).sorted().toList();
-    final ForeignTargets foreignAdd =
-        resolveForeignTargets(firmRefs, input.assigneeFirms(), tenantId);
-    final Map<UUID, Long> addFirms = new HashMap<>();
+    // Thema tm-multi-firm-participation: die Zielfirmen einer UUID sind die Vereinigung aus ihrem
+    // Eintrag in assigneeFirms und ihren Paaren in assigneeMemberships; je fehlender Zielfirma
+    // eine neue Zeile (Paar aus Firma und Person).
+    final Map<UUID, Set<UUID>> requested =
+        requestedFirms(input.assigneeFirms(), input.assigneeMemberships());
+    final ForeignTargets foreignAdd = resolveForeignTargets(requested, tenantId);
+    final List<Recipient> toAdd = new ArrayList<>();
     // Abgewaehlte Assignee-Zeilen: UUID nicht in desired (alle ihre Zeilen) oder Zeile einer
     // anderen Firma als der Zielfirma.
     // BE-7 (A3): Creator-Schutz ist nun MITGLIEDSCHAFTS-Schutz (nicht mehr "Creator nie aus
@@ -346,18 +353,20 @@ public class AssigneeService {
       final List<AssigneeStep> rows = currentRows.getOrDefault(ref, List.of());
       if (!desiredRefs.contains(ref)) {
         toRemove.addAll(rows);
-      } else if (input.assigneeFirms().containsKey(ref)) {
-        final long targetFirm = foreignAdd.firms().getOrDefault(ref, tenantId);
-        rows.stream().filter(row -> row.firm() != targetFirm).forEach(toRemove::add);
-        if (rows.stream().noneMatch(row -> row.firm() == targetFirm)) {
-          addFirms.put(ref, targetFirm);
+      } else if (requested.containsKey(ref)) {
+        final Set<Long> targetFirms = foreignAdd.firmsOf(ref);
+        rows.stream().filter(row -> !targetFirms.contains(row.firm())).forEach(toRemove::add);
+        for (final long targetFirm : targetFirms) {
+          if (rows.stream().noneMatch(row -> row.firm() == targetFirm)) {
+            toAdd.add(new Recipient(targetFirm, ref));
+          }
         }
       } else if (rows.isEmpty()) {
-        addFirms.put(ref, tenantId);
+        toAdd.add(new Recipient(tenantId, ref));
       }
     }
-    // Neue Zeilen nach UUID sortiert (siehe oben, Intake #156).
-    final List<UUID> toAdd = addFirms.keySet().stream().sorted().toList();
+    // Neue Zeilen nach UUID, darin nach Firma sortiert (siehe oben, Intake #156).
+    toAdd.sort(PAIR_ORDER);
 
     // Intake #180: Namen-Snapshot fuer den Verlauf der neu zuzuweisenden und der abgewaehlten
     // Personen in EINER Abfrage des Benutzerstamms, vor der ersten Schreibung (Sperrfolge). Ein
@@ -369,14 +378,20 @@ public class AssigneeService {
     // ihr Name kommt aus dem Benutzerstamm IHRER Firma. Abgewaehlte fremde Assignees bekommen
     // ihren Namen ebenso aus ihrer Firma.
     final Set<UUID> ownNameRefs = new LinkedHashSet<>();
-    toAdd.stream().filter(ref -> !foreignAdd.firms().containsKey(ref)).forEach(ownNameRefs::add);
+    toAdd.stream()
+        .filter(pair -> pair.tenantId() == tenantId)
+        .map(Recipient::ref)
+        .forEach(ownNameRefs::add);
     toRemove.stream()
         .filter(step -> step.firm() == tenantId)
         .map(AssigneeStep::ref)
         .forEach(ownNameRefs::add);
     final Map<UUID, String> ownNames =
         ownNameRefs.isEmpty() ? Map.of() : resolveDisplayNames(ownNameRefs);
-    final Map<UUID, String> historyNames = new HashMap<>(ownNames);
+    // Namen je Beteiligung (Firma, Person): dieselbe Person kann ueber mehrere Firmen beteiligt
+    // sein und hat dann je Firma den Namen aus deren Benutzerstamm.
+    final Map<Recipient, String> historyNames = new HashMap<>();
+    ownNames.forEach((ref, name) -> historyNames.put(new Recipient(tenantId, ref), name));
     historyNames.putAll(foreignAdd.names());
     historyNames.putAll(
         resolveForeignRowNames(
@@ -389,15 +404,16 @@ public class AssigneeService {
     // Sonst entstuenden orphan-/cross-tenant-Participant/UserState/Notification. Unbekannt/fremd/
     // inaktiv -> 400 (EntityValidationException), bevor irgendetwas angelegt wird. Die aktiven
     // Benutzer sind genau die Schluessel des Namen-Snapshots (dieselbe Abfrage). Fremde Assignees
-    // (Intake #153, Thema 5): aktive Benutzer ihrer zugelassenen Firma.
+    // (Intake #153, Thema 5): aktive Benutzer ihrer zugelassenen Firma, je Paar geprueft.
     if (!toAdd.isEmpty()) {
       final Set<UUID> unknown =
           toAdd.stream()
               .filter(
-                  ref ->
-                      foreignAdd.firms().containsKey(ref)
-                          ? !foreignAdd.names().containsKey(ref)
-                          : !ownNames.containsKey(ref))
+                  pair ->
+                      pair.tenantId() == tenantId
+                          ? !ownNames.containsKey(pair.ref())
+                          : !foreignAdd.names().containsKey(pair))
+              .map(Recipient::ref)
               .collect(Collectors.toSet());
       if (!unknown.isEmpty()) {
         throw new EntityValidationException(UNKNOWN_ASSIGNEES_MESSAGE + unknown);
@@ -416,26 +432,22 @@ public class AssigneeService {
     // Beobachter, Ersteller, Ex-Assignee). Der fruehere ACTIVE-Lookup uebersah DEACTIVE-Zeilen,
     // der Insert brach dann den V3-Unique-Key und der ganze PUT endete mit 409. TEAM-Zeile oder
     // fremdes Basis-TENANT_ID -> 409 ohne Mutation.
-    final Map<UUID, Optional<TaskParticipant>> addRows = new HashMap<>();
+    final Map<Recipient, Optional<TaskParticipant>> addRows = new HashMap<>();
     // State je Person und Firma (Intake #153, Thema 5 Teil 2): der State einer fremden Person
     // liegt in ihrer Firma X und wird dort gelesen; Schluessel Firma+Person (Firmenwechsel).
     final Map<Recipient, List<TaskUserState>> statesByRef = new HashMap<>();
-    for (final UUID assigneeRef : toAdd) {
-      // Intake #153, Thema 5: fremde Assignees ueber den Unique-Key ihrer Firma.
-      final Long foreignFirm = foreignAdd.firms().get(assigneeRef);
+    for (final Recipient pair : toAdd) {
+      // Intake #153, Thema 5: fremde Assignees ueber den Unique-Key ihrer Firma, je Paar.
       addRows.put(
-          assigneeRef,
+          pair,
           findPersonRowByUniqueKey(
               taskId,
-              assigneeRef,
+              pair.ref(),
               tenantId,
-              foreignFirm == null ? tenantId : foreignFirm,
+              pair.tenantId(),
               "Die Person kann nicht als Assignee gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten."));
-      final long stateFirm = foreignFirm == null ? tenantId : foreignFirm;
-      statesByRef.put(
-          new Recipient(stateFirm, assigneeRef),
-          readStates(taskId, assigneeRef, tenantId, stateFirm));
+      statesByRef.put(pair, readStates(taskId, pair.ref(), tenantId, pair.tenantId()));
     }
     // Abgewaehlte Zeilen: Teilnehmerzeile und (bei Nicht-Erstellern, die austreten) State.
     // Abgewaehlte fremde Assignees (Intake #153, Thema 5): Zeile aus der Fremdliste; ihr State
@@ -493,7 +505,8 @@ public class AssigneeService {
     // Logik gleich: Teilnehmerzeile, State, Benachrichtigung.
     // Je UUID zuerst die abgewaehlten, dann die neue Zeile (Firmenwechsel), danach nach Firma.
     final List<AssigneeStep> writeOrder = new ArrayList<>(removeSteps);
-    toAdd.forEach(ref -> writeOrder.add(new AssigneeStep(ref, addFirms.get(ref), true, null)));
+    toAdd.forEach(
+        pair -> writeOrder.add(new AssigneeStep(pair.ref(), pair.tenantId(), true, null)));
     writeOrder.sort(
         Comparator.comparing(AssigneeStep::ref)
             .thenComparing(AssigneeStep::add)
@@ -507,7 +520,8 @@ public class AssigneeService {
         // (Reihenfolge-Beweis gegen die Aufnahme per Erwaehnung). Produktiv No-Op.
         onBeforeAssigneeAddForTest(taskId, assigneeRef);
 
-        final Optional<TaskParticipant> existing = addRows.get(assigneeRef);
+        final Optional<TaskParticipant> existing =
+            addRows.get(new Recipient(step.firm(), assigneeRef));
 
         if (existing.isPresent()) {
           // Bestehende Zeile reaktivieren: Assignee und Teilnehmer, Austritt geloescht, ACTIVE.
@@ -520,9 +534,8 @@ public class AssigneeService {
               taskExternalId);
         } else {
           // Neuen Participant-Eintrag anlegen
-          final Long foreignFirm = foreignAdd.firms().get(assigneeRef);
-          final long firm = foreignFirm == null ? tenantId : foreignFirm;
-          participantQueryRepository.save(newPersonRow(taskId, assigneeRef, tenantId, firm, true));
+          participantQueryRepository.save(
+              newPersonRow(taskId, assigneeRef, tenantId, step.firm(), true));
           log.debug(
               "AssigneeService.updateAssignees: Neuer Assignee-Participant {} fuer Task {} angelegt.",
               assigneeRef,
@@ -654,7 +667,7 @@ public class AssigneeService {
           tenantId,
           actorRef,
           assigned ? HISTORY_ASSIGNED : HISTORY_UNASSIGNED,
-          historyDetail(ref, historyNames));
+          pairDetail(new Recipient(step.firm(), ref), historyNames));
       // Intake #188: UNASSIGN an jede Person, deren Zuweisung entfaellt (Austritt oder De-Assign
       // des Erstellers), nie an den Akteur selbst. Der Emit steht wie der Verlauf NACH Sync 2
       // (onAfterMembershipWritesForTest) und vor dem TASK-save: jede Benachrichtigung vergibt eine
@@ -1052,7 +1065,9 @@ public class AssigneeService {
     }
 
     // Reads vor der ersten Schreibung (Review #145 Runde 2): Name aus der Firma, Leser der Aufgabe.
-    final Map<UUID, String> names = resolveForeignRowNames(List.of(targets.get(0)));
+    final Recipient namePair =
+        new Recipient(targets.get(0).getParticipantTenantId(), participantRef);
+    final Map<Recipient, String> names = resolveForeignRowNames(List.of(targets.get(0)));
     final Map<Long, Set<UUID>> readers = collectReadersByTenant(taskId, tenantId);
     // Teil 2: State der Person je Firma X, nur bei laufender Beziehung (sonst fail-closed nichts).
     final Map<Long, List<TaskUserState>> statesByFirm = new TreeMap<>();
@@ -1074,11 +1089,7 @@ public class AssigneeService {
       }
     }
     taskHistoryService.record(
-        taskId,
-        tenantId,
-        actorRef,
-        "hat einen Beteiligten entfernt",
-        historyDetail(participantRef, names));
+        taskId, tenantId, actorRef, "hat einen Beteiligten entfernt", pairDetail(namePair, names));
 
     // REMOVED in jeder Firma X mit laufender Beziehung, Mandanten aufsteigend.
     for (final long firm : statesByFirm.keySet()) {
@@ -1356,6 +1367,13 @@ public class AssigneeService {
    *       UUID, 403 fuer einen fremden Teilnehmer der Aufgabe - nur die Eigentuemerseite nimmt
    *       auf).
    *   <li>Eingabe deduplizieren; leere Menge -> No-Op (keine DB-Mutation, kein Signal).
+   *   <li>Mehrere Firmen je Person (Thema {@code tm-multi-firm-participation}): die Firmen einer
+   *       Person sind die Vereinigung aus ihrem Eintrag in {@code participantFirms} und ihren
+   *       Paaren in {@code participantMemberships}; ohne jede Firmenangabe gilt der Mandant der
+   *       Aufgabe. Je Paar (Firma, Person) wird eine Beteiligung aufgenommen, mit Verlauf,
+   *       PARTICIPANT-Benachrichtigung und Bump je Paar, geschrieben nach UUID, darin nach Firma.
+   *       Der POST fuegt nur hinzu und waehlt nie ab: bestehende Beteiligungen ueber andere Firmen
+   *       bleiben.
    *   <li>All-or-Nothing: alle verbleibenden Refs muessen aktive Benutzer DES Mandanten sein
    *       ({@code findActiveByUuids}) - sonst 400 VOR jeder Mutation.
    *   <li>Fremde Teilnehmer (Intake #153, Thema 5): eine Person mit Firmenfeld ({@code
@@ -1438,9 +1456,24 @@ public class AssigneeService {
     // Intake #153, Thema 5: Personen mit Firmenfeld einer anderen Firma sind fremde Teilnehmer;
     // ihre Firma muss bekannt und per Aufnahme-Regel zugelassen sein, sie selbst aktive Benutzer
     // dieser Firma (Abfrage unter deren Mandant, Namen fuer den Verlauf daraus).
-    final ForeignTargets foreign = resolveForeignTargets(refs, input.participantFirms(), tenantId);
+    // Thema tm-multi-firm-participation: je Person ein Paar je Firma (Vereinigung aus Eintrag in
+    // participantFirms und Paaren in participantMemberships), ohne Firmenangabe der Mandant der
+    // Aufgabe. Geschrieben wird nach UUID, darin nach Firma (PAIR_ORDER).
+    final ForeignTargets foreign =
+        resolveForeignTargets(
+            requestedFirms(input.participantFirms(), input.participantMemberships()), tenantId);
+    final List<Recipient> pairs = new ArrayList<>();
+    for (final UUID ref : refs) {
+      final Set<Long> firms = foreign.firmsOf(ref);
+      if (firms.isEmpty()) {
+        pairs.add(new Recipient(tenantId, ref));
+      } else {
+        firms.forEach(firm -> pairs.add(new Recipient(firm, ref)));
+      }
+    }
+    pairs.sort(PAIR_ORDER);
     final List<UUID> ownRefs =
-        refs.stream().filter(ref -> !foreign.firms().containsKey(ref)).toList();
+        pairs.stream().filter(pair -> pair.tenantId() == tenantId).map(Recipient::ref).toList();
     final Set<UUID> activeUserRefs =
         ownRefs.isEmpty()
             ? Set.of()
@@ -1448,12 +1481,13 @@ public class AssigneeService {
                 .map(User::getUuid)
                 .collect(Collectors.toSet());
     final Set<UUID> unknown =
-        refs.stream()
+        pairs.stream()
             .filter(
-                ref ->
-                    foreign.firms().containsKey(ref)
-                        ? !foreign.names().containsKey(ref)
-                        : !activeUserRefs.contains(ref))
+                pair ->
+                    pair.tenantId() == tenantId
+                        ? !activeUserRefs.contains(pair.ref())
+                        : !foreign.names().containsKey(pair))
+            .map(Recipient::ref)
             .collect(Collectors.toSet());
     if (!unknown.isEmpty()) {
       throw new EntityValidationException(UNKNOWN_PARTICIPANTS_MESSAGE + unknown);
@@ -1474,14 +1508,14 @@ public class AssigneeService {
     // Test-Seams (Intake #167) davor und danach: vor der ersten Mitgliedschafts-Schreibung und nach
     // der letzten, vor Verlauf, Benachrichtigung, TASK-save und Bump. Produktiv No-Op.
     onBeforeMembershipWritesForTest(taskId);
-    final Admission admission = admitParticipants(taskId, tenantId, refs, foreign);
+    final Admission admission = admitParticipants(taskId, tenantId, pairs, foreign.names());
     onAfterMembershipWritesForTest(taskId);
-    final List<UUID> affectedRefs = admission.admittedRefs();
+    final List<Recipient> affectedPairs = admission.admitted();
 
     // D7 changed-Guard: ein reiner No-Op (alle schon aktiv, auch als Verliererin eines
     // gleich-Ref-Race) schreibt keinen Verlauf, benachrichtigt nicht, speichert die Aufgabe nicht,
     // bumpt nicht und sendet kein Signal (analog updateAssignees / TaskCommandService.patch).
-    if (affectedRefs.isEmpty()) {
+    if (affectedPairs.isEmpty()) {
       return;
     }
 
@@ -1491,13 +1525,13 @@ public class AssigneeService {
     // optimistischer Sperre: schrieben zwei verzahnte Aufnahmen schon vor Sync 2 Verlauf,
     // scheiterte die Vergabe an einem Sequenzkonflikt (MembershipConcurrencyIT ADD_PAIRS). Keine
     // Lesung mehr nach der ersten Schreibung.
-    for (final UUID ref : affectedRefs) {
+    for (final Recipient pair : affectedPairs) {
       taskHistoryService.record(
           taskId,
           tenantId,
           actorRef,
           HISTORY_PARTICIPANT_ADDED,
-          historyDetail(ref, admission.names()));
+          pairDetail(pair, admission.names()));
     }
 
     // Intake #147: PARTICIPANT-Benachrichtigung nur an tatsaechlich neu hinzugefuegte oder aus dem
@@ -1509,17 +1543,17 @@ public class AssigneeService {
     // Fremde Teilnehmer bekommen PARTICIPANT in ihrer Firma X, nach den eigenen (Intake #153,
     // Thema 5 Teil 2).
     final List<ForeignEmit> foreignEmits = new ArrayList<>();
-    for (final UUID ref : affectedRefs) {
+    for (final Recipient pair : affectedPairs) {
+      final UUID ref = pair.ref();
       // Eigene Handlung: Vergleich bewusst nur ueber die UUID, auch ueber Firmen hinweg (Entscheid
       // #153 Punkt 24).
       if (ref.equals(actorRef)) {
         continue;
       }
-      final Long foreignFirm = foreign.firms().get(ref);
-      if (foreignFirm != null) {
+      if (pair.tenantId() != tenantId) {
         foreignEmits.add(
             new ForeignEmit(
-                foreignFirm,
+                pair.tenantId(),
                 ref,
                 NotificationTypeCodes.PARTICIPANT,
                 "Du wurdest als Beteiligter zur Aufgabe hinzugefuegt."));
@@ -1550,8 +1584,8 @@ public class AssigneeService {
     // Aenderung ein Inbox-Neuladen fuer jeden Leser der Aufgabe, auch bei offenen Aufgaben.
     // Fremde Teilnehmer werden in ihrer Firma X gebumpt und signalisiert (Intake #153, Thema 5
     // Teil 2); genau ein Aufruf je Transaktion.
-    for (final UUID ref : affectedRefs) {
-      addReader(readers, foreign.firms().getOrDefault(ref, tenantId), ref);
+    for (final Recipient pair : affectedPairs) {
+      addReader(readers, pair.tenantId(), pair.ref());
     }
     personalScope.bumpAndSignal(readers);
   }
@@ -1582,42 +1616,64 @@ public class AssigneeService {
     // Der Akteur kommt aus dem Security-Kontext (keine DB-Lesung); vorab gelesen, damit ein
     // fehlender Akteur vor jeder Schreibung scheitert.
     final UUID actorRef = CurrentActor.require(userAccessor).user().id();
-    final Admission admission = admitParticipants(taskId, tenantId, refs, ForeignTargets.NONE);
+    // Aufnahme per Erwaehnung: immer im Mandanten der Aufgabe (Paar Mandant, Person).
+    final List<Recipient> pairs = refs.stream().map(ref -> new Recipient(tenantId, ref)).toList();
+    final Admission admission = admitParticipants(taskId, tenantId, pairs, Map.of());
     // Intake #180: je aufgenommener Person ein Verlaufseintrag, in UUID-Reihenfolge nach allen
     // Personen-Schreibungen des Kerns. Keine Lesung mehr.
-    for (final UUID ref : admission.admittedRefs()) {
+    for (final Recipient pair : admission.admitted()) {
       taskHistoryService.record(
           taskId,
           tenantId,
           actorRef,
           HISTORY_PARTICIPANT_MENTIONED,
-          historyDetail(ref, admission.names()));
+          pairDetail(pair, admission.names()));
     }
-    return admission.admittedRefs();
+    return admission.admitted().stream().map(Recipient::ref).toList();
   }
+
+  /**
+   * Schreibfolge der Beteiligungen (Thema {@code tm-multi-firm-participation}): nach UUID der
+   * Person, darin nach Firma. Bewusst nicht die natuerliche Ordnung von {@link Recipient} (Mandant,
+   * dann UUID): Teilnehmer- und State-Zeilen werden in allen Pfaden nach UUID gesperrt (Intake
+   * #156/#167).
+   */
+  private static final Comparator<Recipient> PAIR_ORDER =
+      Comparator.comparing(Recipient::ref).thenComparingLong(Recipient::tenantId);
 
   /**
    * Ergebnis des Aufnahme-Kerns {@link #admitParticipants} (Intake #180).
    *
-   * @param admittedRefs die tatsaechlich neu angelegten oder reaktivierten Refs in aufsteigender
-   *     UUID-Reihenfolge
-   * @param names Namen-Snapshot der Kandidaten (keine oder keine aktive Zeile), vor der ersten
-   *     Schreibung gelesen; leer, wenn es keine Kandidaten gab
+   * @param admitted die tatsaechlich neu angelegten oder reaktivierten Beteiligungen (Firma,
+   *     Person) in der Folge {@link #PAIR_ORDER}
+   * @param names Namen-Snapshot der Kandidaten (keine oder keine aktive Zeile) je Beteiligung, vor
+   *     der ersten Schreibung gelesen; leer, wenn es keine Kandidaten gab
    */
-  private record Admission(List<UUID> admittedRefs, Map<UUID, String> names) {}
+  private record Admission(List<Recipient> admitted, Map<Recipient, String> names) {}
 
   /**
-   * Fremde Ziele einer Aufnahme oder Zuweisung (Intake #153, Thema 5): Personen, deren Firmenfeld
-   * eine andere Firma als den Mandanten der Aufgabe nennt.
+   * Ziele einer Aufnahme oder Zuweisung mit Firmenangabe (Intake #153, Thema 5; mehrere Firmen je
+   * Person seit Thema {@code tm-multi-firm-participation}).
    *
-   * @param firms interne Firmen-ID je fremder Person (auch nicht zugelassene oder unbekannte
-   *     Personen dieser Firma)
-   * @param names Anzeigename je zugelassener, aktiver Person aus dem Benutzerstamm ihrer Firma; wer
-   *     in {@code firms} steht und hier fehlt, ist unbekannt oder nicht zugelassen (400)
+   * @param firms interne Firmen-IDs je Person mit Firmenangabe, auch der Mandant der Aufgabe und
+   *     nicht zugelassene Firmen
+   * @param names Anzeigename je zugelassener, aktiver fremder Beteiligung (Firma, Person) aus dem
+   *     Benutzerstamm ihrer Firma; ein fremdes Paar, das hier fehlt, ist unbekannt oder nicht
+   *     zugelassen (400)
    */
-  private record ForeignTargets(Map<UUID, Long> firms, Map<UUID, String> names) {
-    /** Keine fremden Ziele (Aufnahme per Erwaehnung, Eingaben ohne Firmenfeld). */
+  private record ForeignTargets(Map<UUID, Set<Long>> firms, Map<Recipient, String> names) {
+    /** Keine Firmenangaben (Eingaben ohne Firmenfeld und ohne Paare). */
     static final ForeignTargets NONE = new ForeignTargets(Map.of(), Map.of());
+
+    /**
+     * Firmen einer Person.
+     *
+     * @param ref UUID der Person
+     * @return ihre internen Firmen-IDs aufsteigend; leer ohne Firmenangabe
+     */
+    TreeSet<Long> firmsOf(final UUID ref) {
+      return new TreeSet<>(firms.getOrDefault(ref, Set.of()));
+    }
   }
 
   /**
@@ -1667,83 +1723,80 @@ public class AssigneeService {
    *
    * @param taskId interne Aufgaben-ID
    * @param tenantId interner Mandanten-Schluessel
-   * @param refs aufzunehmende Benutzer-UUIDs (beliebige Reihenfolge, Duplikate erlaubt)
-   * @return die tatsaechlich neu angelegten oder reaktivierten Refs in aufsteigender UUID-
-   *     Reihenfolge (aktive Mitglieder und Race-Verlierer, den meldet der Gewinner, fehlen) und der
-   *     vorab gelesene Namen-Snapshot der Kandidaten
+   * @param pairs aufzunehmende Beteiligungen (Firma, Person) in beliebiger Reihenfolge, Duplikate
+   *     erlaubt; Firma ungleich {@code tenantId} = fremde Beteiligung
+   * @param foreignNames Anzeigenamen der zugelassenen fremden Beteiligungen (vom Aufrufer geprueft)
+   * @return die tatsaechlich neu angelegten oder reaktivierten Beteiligungen in der Folge {@link
+   *     #PAIR_ORDER} (aktive Mitglieder und Race-Verlierer, den meldet der Gewinner, fehlen) und
+   *     der vorab gelesene Namen-Snapshot der Kandidaten
    */
   private Admission admitParticipants(
       final Long taskId,
       final long tenantId,
-      final Collection<UUID> refs,
-      final ForeignTargets foreign) {
-    final List<UUID> sortedRefs = new ArrayList<>(new LinkedHashSet<>(refs));
-    sortedRefs.sort(UUID::compareTo);
+      final Collection<Recipient> pairs,
+      final Map<Recipient, String> foreignNames) {
+    final List<Recipient> sortedPairs = new ArrayList<>(new LinkedHashSet<>(pairs));
+    sortedPairs.sort(PAIR_ORDER);
     // Intake #167, Fix-Runde 2: alle Reads VOR der ersten Schreibung. Frueher las der Kern je
     // Person Teilnehmerzeile und State erst nach der Schreibung der vorigen Person; zwei parallele
     // Aufnahmen mit je mehreren Personen verklemmten so (Deadlock 1205 in findByTaskIdAndUserRef,
     // das den Unique-Index nur ueber das Praefix TASK_ID trifft; MembershipConcurrencyIT
     // ADD_PAIRS). Eine TEAM-Zeile oder ein fremdes Basis-TENANT_ID ergibt die 409 jetzt vor jeder
     // Schreibung. Den State braucht nur, wer angelegt oder reaktiviert wird.
-    final Map<UUID, Optional<TaskParticipant>> rows = new HashMap<>();
-    final Map<UUID, List<TaskUserState>> states = new HashMap<>();
-    final List<UUID> candidates = new ArrayList<>();
-    for (final UUID ref : sortedRefs) {
+    final Map<Recipient, Optional<TaskParticipant>> rows = new HashMap<>();
+    final Map<Recipient, List<TaskUserState>> states = new HashMap<>();
+    final List<Recipient> candidates = new ArrayList<>();
+    for (final Recipient pair : sortedPairs) {
       // Intake #153, Thema 5: fremde Teilnehmer ueber den Unique-Key ihrer Firma; ihr State liegt
-      // in ihrer Firma X (Teil 2).
-      final Long foreignFirm = foreign.firms().get(ref);
+      // in ihrer Firma X (Teil 2). Je Beteiligung (Firma, Person) eine Zeile.
       final Optional<TaskParticipant> row =
           findPersonRowByUniqueKey(
               taskId,
-              ref,
+              pair.ref(),
               tenantId,
-              foreignFirm == null ? tenantId : foreignFirm,
+              pair.tenantId(),
               "Die Person kann nicht als Beteiligter gefuehrt werden: die vorhandene"
                   + " Teilnehmerzeile ist kein PERSON-Mitglied des Task-Mandanten.");
-      rows.put(ref, row);
+      rows.put(pair, row);
       final boolean admit = row.isEmpty() || !isActiveRow(row.get());
       // Selbstheilung (Thema tm-foreign-participants-inbox): auch eine aktive fremde Zeile braucht
       // ihren State in X; vor diesem Thema angelegte Zeilen haben ihn nicht. Er wird hier vorab
       // gelesen (Reads vor der ersten Schreibung) und in addSingleParticipant bei Bedarf angelegt.
-      final boolean foreignActive =
-          !admit && foreignFirm != null && foreignFirm.longValue() != tenantId;
+      final boolean foreignActive = !admit && pair.tenantId() != tenantId;
       if (admit || foreignActive) {
-        states.put(
-            ref, readStates(taskId, ref, tenantId, foreignFirm == null ? tenantId : foreignFirm));
+        states.put(pair, readStates(taskId, pair.ref(), tenantId, pair.tenantId()));
       }
       if (admit) {
-        candidates.add(ref);
+        candidates.add(pair);
       }
     }
     // Intake #180: Namen-Snapshot fuer den Verlauf der Aufrufer, nur fuer die Kandidaten (keine
     // oder keine aktive Zeile) und nur, wenn es welche gibt; vor der ersten Schreibung
     // (Sperrfolge). Namen fremder Teilnehmer liegen schon vor (Benutzerstamm ihrer Firma).
     final List<UUID> ownCandidates =
-        candidates.stream().filter(ref -> !foreign.firms().containsKey(ref)).toList();
-    final Map<UUID, String> historyNames = new HashMap<>();
+        candidates.stream()
+            .filter(pair -> pair.tenantId() == tenantId)
+            .map(Recipient::ref)
+            .toList();
+    final Map<Recipient, String> historyNames = new HashMap<>();
     if (!ownCandidates.isEmpty()) {
-      historyNames.putAll(resolveDisplayNames(ownCandidates));
+      resolveDisplayNames(ownCandidates)
+          .forEach((ref, name) -> historyNames.put(new Recipient(tenantId, ref), name));
     }
     candidates.stream()
-        .filter(foreign.names()::containsKey)
-        .forEach(ref -> historyNames.put(ref, foreign.names().get(ref)));
-    final List<UUID> affectedRefs = new ArrayList<>();
-    for (final UUID ref : sortedRefs) {
-      final Long foreignFirm = foreign.firms().get(ref);
+        .filter(foreignNames::containsKey)
+        .forEach(pair -> historyNames.put(pair, foreignNames.get(pair)));
+    final List<Recipient> admitted = new ArrayList<>();
+    for (final Recipient pair : sortedPairs) {
       if (addSingleParticipant(
-          taskId,
-          ref,
-          tenantId,
-          foreignFirm == null ? tenantId : foreignFirm,
-          rows.get(ref),
-          states.get(ref))) {
-        affectedRefs.add(ref);
+          taskId, pair.ref(), tenantId, pair.tenantId(), rows.get(pair), states.get(pair))) {
+        admitted.add(pair);
       }
-      // Test-Seam (Codex-Review #167): nach der Aufnahme je Person, vor der naechsten. Produktiv
-      // No-Op.
-      onAfterParticipantAddForTest(taskId, ref);
+      // Test-Seam (Codex-Review #167): nach der Aufnahme je Beteiligung, vor der naechsten.
+      // Produktiv No-Op.
+      onAfterParticipantAddForTest(taskId, pair.ref());
     }
-    return new Admission(affectedRefs, historyNames);
+    return new Admission(admitted, historyNames);
   }
 
   /**
@@ -2225,7 +2278,8 @@ public class AssigneeService {
     // Fremder Akteur: sein Name kommt aus dem Benutzerstamm der Firma X.
     final Map<UUID, String> historyNames = new HashMap<>(resolveNames(dedupedTargets, actorRef));
     if (foreign) {
-      historyNames.putAll(resolveForeignRowNames(List.of(participant)));
+      resolveForeignRowNames(List.of(participant))
+          .forEach((pair, name) -> historyNames.put(pair.ref(), name));
     }
 
     // Test-Seam (Intake #167): nach den Vorab-Reads, vor der ersten Schreibung (Handover-Ereignis
@@ -2822,63 +2876,84 @@ public class AssigneeService {
   }
 
   /**
-   * Ermittelt die fremden Ziele einer Aufnahme oder Zuweisung (Intake #153, Thema 5).
+   * Vereinigt die Firmenangaben einer Eingabe je Person (Thema {@code
+   * tm-multi-firm-participation}): den Eintrag im Firmenfeld (Nutzer-UUID auf Firmen-UUID) und alle
+   * Paare (Person, Firma). Personen ohne jede Firmenangabe fehlen.
    *
-   * <p>Je Person mit Firmenfeld: Firmen-UUID per {@link FirmReadRepository#findTenantIdByUuid}
-   * unter {@code runAsSystem} aufloesen (unbekannt: 400). Nennt das Feld den Mandanten der Aufgabe,
-   * ist die Person mandantengleich. Sonst ist sie fremd; laesst {@link
-   * ForeignParticipantPolicy#mayAdmit} die Firma zu, wird sie mit den anderen Personen dieser Firma
-   * unter dem Mandanten der Firma ({@link FirmTenantScope}) im Benutzerstamm gesucht ({@code
-   * findActiveByUuids}), der Anzeigename kommt von dort. Nicht zugelassene oder nicht gefundene
-   * Personen fehlen in {@link ForeignTargets#names()}; der Aufrufer meldet sie mit 400. Alle Reads
-   * stehen vor der ersten Schreibung des Aufrufers.
+   * @param firmByRef Firmenfeld der Eingabe (geprueft, nie null)
+   * @param memberships Paare der Eingabe (geprueft, nie null)
+   * @return Firmen-UUIDs je Person, Personen und Firmen aufsteigend sortiert
+   */
+  static TreeMap<UUID, Set<UUID>> requestedFirms(
+      final Map<UUID, UUID> firmByRef, final List<MembershipTarget> memberships) {
+    final TreeMap<UUID, Set<UUID>> requested = new TreeMap<>();
+    firmByRef.forEach(
+        (ref, firm) -> requested.computeIfAbsent(ref, r -> new TreeSet<>()).add(firm));
+    for (final MembershipTarget membership : memberships) {
+      requested
+          .computeIfAbsent(membership.userRef(), r -> new TreeSet<>())
+          .add(membership.firmId());
+    }
+    return requested;
+  }
+
+  /**
+   * Ermittelt die Ziele einer Aufnahme oder Zuweisung mit Firmenangabe (Intake #153, Thema 5;
+   * mehrere Firmen je Person seit Thema {@code tm-multi-firm-participation}).
    *
-   * @param refs Personen der Eingabe
-   * @param firmByRef Firmenfeld der Eingabe (Nutzer-UUID auf Firmen-UUID, geprueft, nie null)
+   * <p>Je genannter Firma: Firmen-UUID per {@link FirmReadRepository#findTenantIdByUuid} unter
+   * {@code runAsSystem} aufloesen (unbekannt: 400). Die interne Firmen-ID steht in {@link
+   * ForeignTargets#firms()}, auch wenn sie der Mandant der Aufgabe ist. Jede andere Firma ist
+   * fremd; {@link ForeignParticipantPolicy#mayAdmit} wird einmal je Firma gefragt. Die Personen
+   * einer zugelassenen Firma werden in EINER Abfrage unter dem Mandanten der Firma ({@link
+   * FirmTenantScope}) im Benutzerstamm gesucht ({@code findActiveByUuids}), der Anzeigename kommt
+   * von dort. Nicht zugelassene oder nicht gefundene Paare fehlen in {@link
+   * ForeignTargets#names()}; der Aufrufer meldet sie mit 400. Alle Reads stehen vor der ersten
+   * Schreibung des Aufrufers.
+   *
+   * @param requested Firmen-UUIDs je Person ({@link #requestedFirms}), nie null
    * @param tenantId Mandant der Aufgabe
-   * @return die fremden Ziele; {@link ForeignTargets#NONE} ohne Firmenfeld
+   * @return die Ziele; {@link ForeignTargets#NONE} ohne Firmenangabe
    * @throws EntityValidationException eine Firmen-UUID ist unbekannt (400)
    */
   private ForeignTargets resolveForeignTargets(
-      final Collection<UUID> refs, final Map<UUID, UUID> firmByRef, final long tenantId) {
-    if (refs.isEmpty() || firmByRef.isEmpty()) {
+      final Map<UUID, Set<UUID>> requested, final long tenantId) {
+    if (requested.isEmpty()) {
       return ForeignTargets.NONE;
     }
     final Map<UUID, Long> firmIds = new HashMap<>();
     final Map<Long, Boolean> admittedFirms = new HashMap<>();
-    final Map<UUID, Long> firms = new HashMap<>();
+    final Map<UUID, Set<Long>> firms = new HashMap<>();
     final Map<Long, UUID> firmUuids = new TreeMap<>();
     final Map<Long, List<UUID>> admittedRefs = new TreeMap<>();
-    for (final UUID ref : refs) {
-      final UUID firmUuid = firmByRef.get(ref);
-      if (firmUuid == null) {
-        continue;
-      }
-      Long firmId = firmIds.get(firmUuid);
-      if (firmId == null) {
-        firmId =
-            TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmUuid))
-                .orElseThrow(() -> new EntityValidationException("Unbekannte Firma: " + firmUuid));
-        firmIds.put(firmUuid, firmId);
-      }
-      if (firmId == tenantId) {
-        continue;
-      }
-      firms.put(ref, firmId);
-      final long firm = firmId;
-      if (admittedFirms.computeIfAbsent(
-          firm, f -> foreignParticipantPolicy.mayAdmit(tenantId, f))) {
-        firmUuids.put(firm, firmUuid);
-        admittedRefs.computeIfAbsent(firm, f -> new ArrayList<>()).add(ref);
+    for (final Map.Entry<UUID, Set<UUID>> request : requested.entrySet()) {
+      final UUID ref = request.getKey();
+      for (final UUID firmUuid : request.getValue()) {
+        Long firmId = firmIds.get(firmUuid);
+        if (firmId == null) {
+          firmId =
+              TenantContextHolder.runAsSystem(() -> firmReadRepository.findTenantIdByUuid(firmUuid))
+                  .orElseThrow(
+                      () -> new EntityValidationException("Unbekannte Firma: " + firmUuid));
+          firmIds.put(firmUuid, firmId);
+        }
+        final long firm = firmId;
+        firms.computeIfAbsent(ref, r -> new TreeSet<>()).add(firm);
+        if (firm == tenantId) {
+          continue;
+        }
+        if (admittedFirms.computeIfAbsent(
+            firm, f -> foreignParticipantPolicy.mayAdmit(tenantId, f))) {
+          firmUuids.put(firm, firmUuid);
+          admittedRefs.computeIfAbsent(firm, f -> new ArrayList<>()).add(ref);
+        }
       }
     }
-    final Map<UUID, String> names = new HashMap<>();
+    final Map<Recipient, String> names = new HashMap<>();
     for (final Map.Entry<Long, List<UUID>> entry : admittedRefs.entrySet()) {
-      names.putAll(
-          FirmTenantScope.call(
-              firmUuids.get(entry.getKey()),
-              entry.getKey(),
-              () -> resolveDisplayNames(entry.getValue())));
+      final long firm = entry.getKey();
+      FirmTenantScope.call(firmUuids.get(firm), firm, () -> resolveDisplayNames(entry.getValue()))
+          .forEach((ref, name) -> names.put(new Recipient(firm, ref), name));
     }
     return new ForeignTargets(firms, names);
   }
@@ -2891,9 +2966,9 @@ public class AssigneeService {
    * Personen (im Verlauf steht dann die UUID). Ohne Zeilen keine Lesung.
    *
    * @param rows fremde Teilnehmerzeilen
-   * @return Anzeigename je gefundener Person
+   * @return Anzeigename je gefundenem Paar (Firma der Zeile, Person)
    */
-  private Map<UUID, String> resolveForeignRowNames(final Collection<TaskParticipant> rows) {
+  private Map<Recipient, String> resolveForeignRowNames(final Collection<TaskParticipant> rows) {
     if (rows.isEmpty()) {
       return Map.of();
     }
@@ -2903,27 +2978,43 @@ public class AssigneeService {
           .computeIfAbsent(row.getParticipantTenantId(), f -> new ArrayList<>())
           .add(row.getParticipantRef());
     }
-    final Map<UUID, String> names = new HashMap<>();
+    final Map<Recipient, String> names = new HashMap<>();
     for (final Map.Entry<Long, List<UUID>> entry : refsByFirm.entrySet()) {
+      final long firm = entry.getKey();
       final Optional<UUID> firmUuid =
-          TenantContextHolder.runAsSystem(
-              () -> firmReadRepository.findUuidByTenantId(entry.getKey()));
+          TenantContextHolder.runAsSystem(() -> firmReadRepository.findUuidByTenantId(firm));
       if (firmUuid.isEmpty()) {
         continue;
       }
-      names.putAll(
-          FirmTenantScope.call(
-              firmUuid.get(), entry.getKey(), () -> resolveDisplayNames(entry.getValue())));
+      FirmTenantScope.call(firmUuid.get(), firm, () -> resolveDisplayNames(entry.getValue()))
+          .forEach((ref, name) -> names.put(new Recipient(firm, ref), name));
     }
     return names;
   }
 
   /**
-   * Detail eines Verlaufseintrags zu einer Person (Intake #180): ihr Name aus dem Namen-Snapshot,
-   * ohne Namen ihre UUID, gekuerzt auf die Spaltenbreite von {@code CHANGE_DETAIL}.
+   * Detail eines Verlaufseintrags zu einer Beteiligung (Intake #180; je Firma seit Thema {@code
+   * tm-multi-firm-participation}): der Name der Person aus dem Namen-Snapshot ihrer Firma. Fehlt er
+   * dort (die Person ist in dieser Firma nicht mehr aktiv), gilt ihr Name aus einer anderen Firma,
+   * wie vor der Umstellung auf Paare, als der Snapshot je UUID galt (kleinste Firma zuerst, damit
+   * der Verlauf stabil bleibt). Ohne jeden Namen steht ihre UUID da. Gekuerzt auf die Spaltenbreite
+   * von {@code CHANGE_DETAIL}.
+   *
+   * @param pair Beteiligung (Firma, Person)
+   * @param names Namen-Snapshot je Beteiligung
+   * @return Detail des Verlaufseintrags
    */
-  private static String historyDetail(final UUID ref, final Map<UUID, String> names) {
-    return truncateDetail(names.getOrDefault(ref, ref.toString()));
+  private static String pairDetail(final Recipient pair, final Map<Recipient, String> names) {
+    final String own = names.get(pair);
+    if (own != null) {
+      return truncateDetail(own);
+    }
+    return truncateDetail(
+        names.entrySet().stream()
+            .filter(entry -> entry.getKey().ref().equals(pair.ref()))
+            .min(Map.Entry.comparingByKey())
+            .map(Map.Entry::getValue)
+            .orElse(pair.ref().toString()));
   }
 
   /**

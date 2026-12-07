@@ -102,6 +102,13 @@ public class AssigneeController {
               + " Benutzer selbst ist aktiv) werden dabei wieder als Assignee aufgenommen."
               + " Ein ausgelassener Creator wird nur de-assigned und bleibt Mitglied der Aufgabe"
               + " (kein Austritt)."
+              + " Firmen je Person: ein Eintrag in assigneeFirms allein wechselt die Firma (die"
+              + " Person ist danach genau aus dieser Firma zustaendig, die bisherige"
+              + " Zustaendigkeit wird abgewaehlt). Paare in assigneeMemberships, auch zusammen"
+              + " mit einem Eintrag in assigneeFirms, werden vereinigt; Ziel ist genau diese"
+              + " Firmenmenge, so ist eine Person in einem Aufruf ueber mehrere Firmen"
+              + " zustaendig. Ohne jede Firmenangabe bleiben bestehende Zustaendigkeiten"
+              + " unveraendert."
               + " Abgewaehlte Personen erhalten eine UNASSIGN-Benachrichtigung (auch ein"
               + " ausgelassener Ersteller), ausser der Akteur selbst. Sie ist von der"
               + " Stummschaltung ausgenommen."
@@ -204,6 +211,15 @@ public class AssigneeController {
                                     + " einer fremden Firma wird nur aufgenommen, wenn eine"
                                     + " Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
                             value = ParticipantApiExamples.ASSIGNEES_WITH_FIRM),
+                        @ExampleObject(
+                            name = "mehrere-firmen",
+                            summary = "Assignee ueber mehrere Firmen",
+                            description =
+                                "assigneeMemberships nennt Paare aus Benutzer und Firma; Benutzer"
+                                    + " B ist danach genau ueber den Mandanten der Aufgabe und die"
+                                    + " betreute Firma zustaendig. Zustaendigkeiten ueber andere"
+                                    + " Firmen werden abgewaehlt.",
+                            value = ParticipantApiExamples.ASSIGNEES_WITH_MEMBERSHIPS),
                         @ExampleObject(
                             name = "alle-abwaehlen",
                             summary = "Alle Nicht-Creator-Assignees abwaehlen",
@@ -369,6 +385,10 @@ public class AssigneeController {
               + " Stummschaltung aber nicht auf (anders als eine neue Zuweisung). Alles oder"
               + " nichts: ist eine UUID kein aktiver Benutzer des Mandanten, wird niemand"
               + " hinzugefuegt und niemand benachrichtigt (400)."
+              + " Firmen je Person: Eintrag in participantFirms und Paare in"
+              + " participantMemberships werden vereinigt; die Person wird je Firma aufgenommen"
+              + " (Benachrichtigung je Firma). Der POST fuegt nur hinzu und waehlt nie ab:"
+              + " bestehende Beteiligungen ueber andere Firmen bleiben."
               + FOREIGN_NOTIFICATION)
   @ApiResponses({
     @ApiResponse(
@@ -488,6 +508,15 @@ public class AssigneeController {
                                     + " einer fremden Firma wird nur aufgenommen, wenn eine"
                                     + " Aufnahme-Regel zulaesst (derzeit: Dienstleister).",
                             value = ParticipantApiExamples.PARTICIPANTS_WITH_FIRM),
+                        @ExampleObject(
+                            name = "mehrere-firmen",
+                            summary = "Teilnehmer ueber mehrere Firmen",
+                            description =
+                                "participantMemberships nennt Paare aus Benutzer und Firma;"
+                                    + " Benutzer B wird ueber den Mandanten der Aufgabe und die"
+                                    + " betreute Firma aufgenommen. Der POST fuegt nur hinzu und"
+                                    + " waehlt nie ab.",
+                            value = ParticipantApiExamples.PARTICIPANTS_WITH_MEMBERSHIPS),
                         @ExampleObject(
                             name = "no-op",
                             summary = "Leeres Array",
