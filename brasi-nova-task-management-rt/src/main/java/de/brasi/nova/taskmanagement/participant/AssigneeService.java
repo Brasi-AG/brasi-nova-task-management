@@ -2997,15 +2997,27 @@ public class AssigneeService {
 
   /**
    * Detail eines Verlaufseintrags zu einer Beteiligung (Intake #180; je Firma seit Thema {@code
-   * tm-multi-firm-participation}): der Name der Person aus dem Namen-Snapshot ihrer Firma, ohne
-   * Namen ihre UUID, gekuerzt auf die Spaltenbreite von {@code CHANGE_DETAIL}.
+   * tm-multi-firm-participation}): der Name der Person aus dem Namen-Snapshot ihrer Firma. Fehlt
+   * er dort (die Person ist in dieser Firma nicht mehr aktiv), gilt ihr Name aus einer anderen
+   * Firma, wie vor der Umstellung auf Paare, als der Snapshot je UUID galt (kleinste Firma zuerst,
+   * damit der Verlauf stabil bleibt). Ohne jeden Namen steht ihre UUID da. Gekuerzt auf die
+   * Spaltenbreite von {@code CHANGE_DETAIL}.
    *
    * @param pair Beteiligung (Firma, Person)
    * @param names Namen-Snapshot je Beteiligung
    * @return Detail des Verlaufseintrags
    */
   private static String pairDetail(final Recipient pair, final Map<Recipient, String> names) {
-    return truncateDetail(names.getOrDefault(pair, pair.ref().toString()));
+    final String own = names.get(pair);
+    if (own != null) {
+      return truncateDetail(own);
+    }
+    return truncateDetail(
+        names.entrySet().stream()
+            .filter(entry -> entry.getKey().ref().equals(pair.ref()))
+            .min(Map.Entry.comparingByKey())
+            .map(Map.Entry::getValue)
+            .orElse(pair.ref().toString()));
   }
 
   /**

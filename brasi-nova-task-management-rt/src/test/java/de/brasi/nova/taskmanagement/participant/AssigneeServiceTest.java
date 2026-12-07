@@ -5643,6 +5643,9 @@ class AssigneeServiceTest {
     final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
     when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
         .thenReturn(List.of(ownRow));
+    // Die Abwahl der eigenen Zeile liest sie vorab neu (nur im Mandanten der Aufgabe).
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, FOREIGN_REF))
+        .thenReturn(List.of(ownRow));
     when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
         .thenReturn(List.of(rowX));
 
@@ -5681,6 +5684,9 @@ class AssigneeServiceTest {
     ownRow.setParticipantTenantId(TENANT_ID);
     ownRow.setEntityState(EntityState.ACTIVE);
     when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(ownRow));
+    // Die Abwahl der eigenen Zeile liest sie vorab neu (nur im Mandanten der Aufgabe).
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, FOREIGN_REF))
         .thenReturn(List.of(ownRow));
 
     service.updateAssignees(
