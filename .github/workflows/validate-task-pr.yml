@@ -393,7 +393,7 @@ jobs:
             exit 1
           fi
 
-      - name: Self-test the integration test scripts (shard split, result gate)
+      - name: Self-test the integration test scripts (shard split, result gate, attempt selection)
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
       - name: Download failsafe reports of all shards
@@ -406,27 +406,9 @@ jobs:
       # Versuch nicht neu liefen, behalten ihr letztes vorhandenes Artefakt.
       - name: Select the latest attempt of each shard
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          declare -A latest=()
-          for dir in it-reports-all/failsafe-reports-shard-*/; do
-            name="$(basename "$dir")"
-            if [[ ! "$name" =~ ^failsafe-reports-shard-([0-9]+)-attempt-([0-9]+)$ ]]; then
-              echo "::error::Unerwarteter Artefaktname '$name'."
-              exit 1
-            fi
-            shard="${BASH_REMATCH[1]}"
-            attempt="${BASH_REMATCH[2]}"
-            if [[ -z "${latest[$shard]:-}" ]] || (( 10#$attempt > 10#${latest[$shard]} )); then
-              latest[$shard]="$attempt"
-            fi
-          done
-          mkdir -p it-reports
-          for shard in "${!latest[@]}"; do
-            echo "Shard $shard: Versuch ${latest[$shard]}"
-            mv "it-reports-all/failsafe-reports-shard-$shard-attempt-${latest[$shard]}" \
-              "it-reports/failsafe-reports-shard-$shard"
-          done
+          python3 scripts/ci/select-latest-shard-attempts.py \
+            --source it-reports-all \
+            --target it-reports
 
       - name: Require complete integration test results
         run: |
