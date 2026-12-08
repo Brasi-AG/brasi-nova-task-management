@@ -359,11 +359,14 @@ jobs:
           fi
           docker logs mssql-it > it-artifacts/mssql-container.log 2>&1 || true
 
+      # Versuch im Namen: Artefakte frueherer Versuche bleiben bei einem Rerun bestehen, und
+      # download-artifact waehlt bei gleichem Namen nach Artefakt-ID, nicht nach Zeit (PR #68).
+      # Das Sammel-Gate nimmt je Shard den hoechsten Versuch.
       - name: Upload failsafe reports
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: failsafe-reports-shard-${{ matrix.shard }}
+          name: failsafe-reports-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: it-artifacts
           retention-days: 7
           if-no-files-found: warn
@@ -390,14 +393,22 @@ jobs:
             exit 1
           fi
 
-      - name: Self-test the integration test scripts (shard split, result gate)
+      - name: Self-test the integration test scripts (shard split, result gate, attempt selection)
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
       - name: Download failsafe reports of all shards
         uses: actions/download-artifact@v4
         with:
           pattern: failsafe-reports-shard-*
-          path: it-reports
+          path: it-reports-all
+
+      # Je Shard nur das Artefakt des hoechsten Versuchs auswerten. Shards, die im juengsten
+      # Versuch nicht neu liefen, behalten ihr letztes vorhandenes Artefakt.
+      - name: Select the latest attempt of each shard
+        run: |
+          python3 scripts/ci/select-latest-shard-attempts.py \
+            --source it-reports-all \
+            --target it-reports
 
       - name: Require complete integration test results
         run: |
