@@ -237,9 +237,9 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * Benutzerstamm seiner Firma {@code PARTICIPANT_TENANT_ID}). Ausgetretene Teilnehmer treffen
    * nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}), der auch nach dem Austritt
    * trifft, ein fremder Ersteller ebenso (Zugewiesene/Beteiligte nur ohne Austritt - wie {@code
-   * createdById}/{@code assigneeIds}/{@code participantIds} der Anreicherung). Nur im eigenen
-   * Suchzweig ({@code TaskKeysetSql.OWN_MATCH}) zaehlt eine fremde Zeile mit der UUID des Anfragers
-   * nicht; der fremde Zweig ({@code FOREIGN_MATCH}) kennt dieses Praedikat nicht. Tags und
+   * createdById}/{@code assigneeIds}/{@code participantIds} der Anreicherung). In beiden
+   * Suchzweigen ({@code TaskKeysetSql.OWN_MATCH} und {@code FOREIGN_MATCH}) zaehlt eine Zeile mit
+   * der UUID des Anfragers aus einer anderen Firma als seinem Kontext-Mandanten nicht. Tags und
    * Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens einmal erscheint und
    * {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im Service). Vergleich
    * case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit {@code !} escapte

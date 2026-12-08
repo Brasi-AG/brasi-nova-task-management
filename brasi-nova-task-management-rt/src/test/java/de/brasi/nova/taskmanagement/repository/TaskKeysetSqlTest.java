@@ -7,6 +7,7 @@ import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -59,6 +60,26 @@ class TaskKeysetSqlTest {
       assertThat(std.get(name)).as("Std.%s", name).contains(":tenantId");
       assertThat(ms.get(name)).as("Ms.%s", name).contains(":tenantId");
     }
+  }
+
+  /**
+   * Beide Suchzweige filtern Zeilen mit der UUID des Anfragers aus fremden Firmen heraus (Paritaet
+   * mit {@code InboxSnapshotService#addForeignRows}); vorher fehlte das Praedikat im fremden Zweig.
+   */
+  @Test
+  @DisplayName("eigener_und_fremder_suchzweig_tragen_den_anfrager_filter")
+  void eigener_und_fremder_suchzweig_tragen_den_anfrager_filter() throws IllegalAccessException {
+    final String filter =
+        " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)";
+    final Map<String, String> std = constants(TaskKeysetSql.Std.class);
+    final Map<String, String> ms = constants(TaskKeysetSql.Ms.class);
+    for (final String name : List.of("OWN_MATCH", "FOREIGN_MATCH")) {
+      assertThat(std.get(name)).as("Std.%s", name).contains(filter);
+      assertThat(ms.get(name)).as("Ms.%s", name).contains(filter);
+    }
+    assertThat(std.get("SEARCH_PAGE").split(Pattern.quote(filter), -1))
+        .as("Std.SEARCH_PAGE: Filter in beiden Zweigen")
+        .hasSize(3);
   }
 
   /** Ersetzt {@code [dbo].[NAME]} durch {@code NAME}. */
