@@ -203,6 +203,25 @@
 	<!-- Scaffold-Profile folgen in einem spaeterem Task -->
 	<profiles>
 
+		<!-- Der lokale OpenAPI-Export benoetigt nur seinen eigenen Test als Kompilat.
+		     Der normale Test- und CI-Lauf bleibt ohne dieses Profil vollstaendig. -->
+		<profile>
+			<id>openapi-export-fast</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-compiler-plugin</artifactId>
+						<configuration>
+							<testIncludes>
+								<testInclude>**/OpenApiExportTest.java</testInclude>
+							</testIncludes>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+
 		<!--
 			Inkrementeller Thin-JAR-Deploy-Apparat (wie application/production/diamant):
 			dependency:list schreibt die Runtime-Abhaengigkeitsliste, danach baut der
