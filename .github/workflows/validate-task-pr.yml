@@ -86,28 +86,21 @@ jobs:
           cache: maven
           overwrite-settings: false
 
+      - name: Test changed-file formatting selection
+        run: python3 -m unittest discover -s scripts/ci -p 'test_changed_java_format_pattern.py'
+
       - name: Check formatting of changed runtime Java files
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if ! changed_paths="$(git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- \
-            brasi-nova-task-management-rt/src/main/java \
-            brasi-nova-task-management-rt/src/test/java)"; then
+          if ! pattern="$(python3 scripts/ci/changed-java-format-pattern.py "$BASE_SHA")"; then
             echo "::error::Cannot determine changed Java files from PR base $BASE_SHA."
             exit 1
           fi
-          mapfile -t changed_java < <(
-            printf '%s\n' "$changed_paths" | grep '[.]java$' || true
-          )
-          if (( ${#changed_java[@]} == 0 )); then
+          if [[ -z "$pattern" ]]; then
             echo "No runtime Java files changed."
             exit 0
           fi
-          pattern="$(printf '%s\n' "${changed_java[@]}" | python3 -c '
-          import os, re, sys
-          names = sorted({os.path.basename(path.strip()) for path in sys.stdin if path.strip()})
-          print(".*(?:" + "|".join(re.escape(name) for name in names) + ")$")
-          ')"
           mvn -B -ntp -pl brasi-nova-task-management-rt "-DspotlessFiles=$pattern" spotless:check
 
       - name: Set up JDK 25 for compilation and unit tests
