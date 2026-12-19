@@ -38,7 +38,7 @@ public class OpenApiConfig {
 
   private final ApplicationContext applicationContext;
 
-  /** Ergaenzt die von KSF gelieferten 415-Antworten im Default-Dokument und in allen Gruppen. */
+  /** Ergaenzt Beispiele dort, wo KSF 415-Antworten liefert, derzeit nur im Default-Dokument. */
   @Bean
   GlobalOpenApiCustomizer unsupportedMediaTypeExamples() {
     return openApi -> {

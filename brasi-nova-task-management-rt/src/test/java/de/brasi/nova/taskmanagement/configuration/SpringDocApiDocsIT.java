@@ -203,12 +203,20 @@ class SpringDocApiDocsIT {
 
   @Test
   @DisplayName(
-      "415-Beispiele der API-Gruppe stimmen fuer JSON- und Multipart-Endpunkte mit HTTP ueberein")
+      "415-Beispiele im Default-Dokument stimmen fuer JSON und Multipart mit HTTP ueberein")
   void medientyp_beispiele_stimmen_mit_fehlerantworten_ueberein() throws Exception {
-    final JsonNode paths = taskManagementDocument().path("paths");
     // Body-Aushandlung vor dem Controller-Aufruf isolieren; die Filterchain wird separat geprueft.
     final MockMvc mvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
     final ObjectMapper mapper = new ObjectMapper();
+    final JsonNode paths =
+        mapper
+            .readTree(
+                mvc.perform(get("/v3/api-docs"))
+                    .andExpect(status().isOk())
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+            .path("paths");
     for (final String path : List.of("/api/v1/tasks", "/api/v1/tasks/{id}/attachments")) {
       final JsonNode example =
           paths

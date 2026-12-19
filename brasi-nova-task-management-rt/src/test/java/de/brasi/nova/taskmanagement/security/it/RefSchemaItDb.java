@@ -35,9 +35,7 @@ public final class RefSchemaItDb {
 
   private static final int STALE_TTL_HOURS = 2;
 
-  /**
-   * Maximale Anzahl Versuche beim DROP einer Wegwerf-DB (SQL-Fehlercode 3702: "currently in use").
-   */
+  /** Maximale Anzahl Versuche beim DROP einer Wegwerf-DB bei wiederholbaren SQL-Fehlern. */
   private static final int DROP_MAX_RETRIES = 5;
 
   /** Wartezeit zwischen DROP-Versuchen in Millisekunden. */
@@ -48,6 +46,9 @@ public final class RefSchemaItDb {
 
   /** SQL-Fehlercode 5064: Einzelbenutzermodus, ein Benutzer ist bereits verbunden (ALTER). */
   private static final int SQL_ERROR_SINGLE_USER_BUSY = 5064;
+
+  /** SQL-Fehlercode 1205: Transaktion wurde als Deadlock-Opfer ausgewaehlt. */
+  private static final int SQL_ERROR_DEADLOCK_VICTIM = 1205;
 
   private RefSchemaItDb() {}
 
@@ -96,10 +97,12 @@ public final class RefSchemaItDb {
   /**
    * Droppt die Wegwerf-DB (SINGLE_USER kickt Restsessions); Name strikt validiert.
    *
-   * <p>Haertung: bei den SQL-Fehlercodes 3702 ("currently in use", DROP) und 5064 ("Einzelbenutzer-
-   * modus, ein Benutzer ist verbunden", ALTER) wird ALTER SET SINGLE_USER + DROP wiederholt,
-   * maximal {@link #DROP_MAX_RETRIES} Mal mit kurzem Warten. Ursache: der Hikari-Pool eines
-   * gecachten Spring-Kontexts verbindet sich sofort neu und belegt den einzigen SINGLE_USER-Slot.
+   * <p>Haertung: bei den SQL-Fehlercodes 3702 ("currently in use", DROP), 5064 ("Einzelbenutzer-
+   * modus, ein Benutzer ist verbunden", ALTER) und 1205 (Deadlock-Opfer) wird ALTER SET SINGLE_USER
+   * + DROP wiederholt, maximal {@link #DROP_MAX_RETRIES} Mal mit kurzem Warten. Ursache: der
+   * Hikari-Pool eines gecachten Spring-Kontexts verbindet sich sofort neu und belegt den einzigen
+   * SINGLE_USER-Slot. Ausserdem kann ALTER DATABASE bei konkurrierenden Zugriffen zum
+   * Deadlock-Opfer werden.
    *
    * <p>Sind die Versuche erschoepft, wird NICHT geworfen (sonst wuerde die IT-Klasse im
    * {@code @AfterAll} rot, obwohl alle Tests gruen waren), sondern gewarnt: die Wegwerf-DB ist
@@ -150,13 +153,15 @@ public final class RefSchemaItDb {
   }
 
   /**
-   * Klassifiziert SQL-Fehlercodes des Wegwerf-DB-Drops: 3702 und 5064 sind retrybar.
+   * Klassifiziert SQL-Fehlercodes des Wegwerf-DB-Drops: 1205, 3702 und 5064 sind retrybar.
    *
    * @param errorCode SQL-Server-Fehlercode
    * @return true, wenn ein erneuter Versuch sinnvoll ist
    */
   static boolean isRetryableDropErrorCode(final int errorCode) {
-    return errorCode == SQL_ERROR_DB_IN_USE || errorCode == SQL_ERROR_SINGLE_USER_BUSY;
+    return errorCode == SQL_ERROR_DB_IN_USE
+        || errorCode == SQL_ERROR_SINGLE_USER_BUSY
+        || errorCode == SQL_ERROR_DEADLOCK_VICTIM;
   }
 
   /** Prueft die Ursachenkette auf einen retrybaren SQL-Fehlercode. */
