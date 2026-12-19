@@ -28,10 +28,6 @@ public final class QFirm extends QNovaValidityEntity {
   /** Verarbeitende Firma-ID. */
   public final LongProperty processingFirmId = NovaPropertyFactory.createLong("processingFirmId");
 
-  /** Effektive verarbeitende Firma-ID. */
-  public final LongProperty effectiveProcessorFirmIdRef =
-      NovaPropertyFactory.createLong("effectiveProcessorFirmIdRef");
-
   /** Singleton-Instanz. */
   public static final QFirm firm = new QFirm();
 }

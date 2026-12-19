@@ -47,12 +47,4 @@ public class Firm extends NovaValidityEntity<Firm> {
   @NovaColumn(name = "PROCESSING_FIRM_ID", nullable = true)
   @NovaFkScope(mode = NovaFkScope.Mode.GLOBAL)
   private Long processingFirmId;
-
-  /**
-   * Effektive verarbeitende Firma-ID (PROD_FIRMA.EFFECTIVE_PROCESSOR_FIRM_ID_REF);
-   * global-scoped.
-   */
-  @NovaColumn(name = "EFFECTIVE_PROCESSOR_FIRM_ID_REF", nullable = true)
-  @NovaFkScope(mode = NovaFkScope.Mode.GLOBAL)
-  private Long effectiveProcessorFirmIdRef;
 }

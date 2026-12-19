@@ -14,6 +14,7 @@ import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
 import de.brasi.nova.taskmanagement.security.it.WhoAmIProbeController;
 import io.jsonwebtoken.Jwts;
 import io.keel.framework.api.security.AuditorProvider;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.integration.autoconfigure.KsfIntegrationAutoConfiguration;
 import io.keel.framework.persistence.autoconfigure.KsfPersistenceAutoConfiguration;
 import io.keel.framework.persistence.factory.EnableNovaRepositories;
@@ -36,6 +37,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
@@ -135,6 +138,7 @@ class SecurityBootstrapIT {
 
   @Autowired private WebApplicationContext webApplicationContext;
   @Autowired private JdbcTemplate jdbcTemplate;
+  @Autowired private FirmReadRepository firmRepository;
 
   @DynamicPropertySource
   static void configureProperties(final DynamicPropertyRegistry registry) {
@@ -209,6 +213,38 @@ class SecurityBootstrapIT {
         .andExpect(jsonPath("$.tenantUuid").value(TENANT_UUID.toString()))
         .andExpect(jsonPath("$.userId").value(USER_UUID.toString()))
         .andExpect(jsonPath("$.loginName").value(USER_LOGIN));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName("Firm ist mit beiden COALESCE-Faellen der berechneten Referenzspalte ueber KSF lesbar")
+  void firm_mit_berechneter_verarbeitender_firma_ist_lesbar(final boolean withProcessingFirm) {
+    final long firmId = withProcessingFirm ? 101L : 102L;
+    final UUID firmUuid = UUID.randomUUID();
+    final Long processingFirmId = withProcessingFirm ? TENANT_INTERNAL_ID : null;
+    seedFirma(TENANT_INTERNAL_ID, TENANT_UUID);
+    seedFirma(firmId, firmUuid);
+    if (withProcessingFirm) {
+      jdbcTemplate.update(
+          "UPDATE [dbo].[PROD_FIRMA] SET PROCESSING_FIRM_ID = ? WHERE ID = ?",
+          processingFirmId,
+          firmId);
+    }
+
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT EFFECTIVE_PROCESSOR_FIRM_ID_REF FROM [dbo].[PROD_FIRMA] WHERE ID = ?",
+                Long.class,
+                firmId))
+        .isEqualTo(withProcessingFirm ? TENANT_INTERNAL_ID : firmId);
+    assertThat(TenantContextHolder.runAsSystem(() -> firmRepository.findFirmsByIds(List.of(firmId))))
+        .singleElement()
+        .satisfies(
+            firm -> {
+              assertThat(firm.getId()).isEqualTo(firmId);
+              assertThat(firm.getUuid()).isEqualTo(firmUuid);
+              assertThat(firm.getProcessingFirmId()).isEqualTo(processingFirmId);
+            });
   }
 
   // ---- Step 4a: Tenant-Scoping des UserReadRepository beweisen -----------------------------------

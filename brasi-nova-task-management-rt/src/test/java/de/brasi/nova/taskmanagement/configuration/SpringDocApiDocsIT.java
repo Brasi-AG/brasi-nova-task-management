@@ -2,6 +2,8 @@ package de.brasi.nova.taskmanagement.configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,6 +25,7 @@ import io.keel.framework.security.web.KsfWebSecurityAutoConfiguration;
 import io.keel.framework.web.openapi.KsfOpenApiConfig;
 import java.util.HashSet;
 import java.util.Set;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,13 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.actuate.autoconfigure.endpoint.EndpointAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.health.HealthContributorAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.health.HealthEndpointAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.jdbc.DataSourceHealthContributorAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.web.server.ManagementContextAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.web.servlet.ServletManagementContextAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
@@ -49,11 +59,14 @@ import org.springframework.boot.autoconfigure.web.servlet.error.ErrorMvcAutoConf
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -185,6 +198,32 @@ class SpringDocApiDocsIT {
   }
 
   @Autowired private WebApplicationContext webApplicationContext;
+
+  @Test
+  @DisplayName("actuator_health liefert ohne Anmeldung JSON mit HTTP 200 gegen die IT-Datenbank")
+  void actuator_health_liefert_json_und_200() throws Exception {
+    final MockMvc mvc =
+        MockMvcBuilders.webAppContextSetup(webApplicationContext)
+            .apply(SecurityMockMvcConfigurers.springSecurity())
+            .build();
+
+    mvc.perform(get("/actuator/health").accept(MediaType.APPLICATION_JSON))
+        .andExpect(status().isOk())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+        .andExpect(jsonPath("$.status").value("UP"));
+  }
+
+  @Test
+  @DisplayName("genau ein JDBC-Transaktionsmanager verwendet die DataSource der Anwendung")
+  void ein_transaktionsmanager_verwendet_die_anwendungs_datasource() {
+    assertThat(webApplicationContext.getBeansOfType(PlatformTransactionManager.class).values())
+        .singleElement()
+        .isInstanceOfSatisfying(
+            DataSourceTransactionManager.class,
+            manager ->
+                assertThat(manager.getDataSource())
+                    .isSameAs(webApplicationContext.getBean(DataSource.class)));
+  }
 
   @Test
   @DisplayName(
@@ -669,6 +708,14 @@ class SpringDocApiDocsIT {
     DataSourceTransactionManagerAutoConfiguration.class,
     JdbcTemplateAutoConfiguration.class,
     FlywayAutoConfiguration.class,
+    // Actuator im bestehenden DB-/Facade-Kontext, einschliesslich echter DB-Health-Pruefung.
+    EndpointAutoConfiguration.class,
+    HealthContributorAutoConfiguration.class,
+    HealthEndpointAutoConfiguration.class,
+    DataSourceHealthContributorAutoConfiguration.class,
+    WebEndpointAutoConfiguration.class,
+    ServletManagementContextAutoConfiguration.class,
+    ManagementContextAutoConfiguration.class,
     KsfPersistenceAutoConfiguration.class,
     ServletWebServerFactoryAutoConfiguration.class,
     DispatcherServletAutoConfiguration.class,

@@ -257,7 +257,7 @@ public final class RefSchemaItDb {
           [TENANT_ID]                     bigint          NOT NULL,
           [DIAMAND_MANDANT_NR]            int             NULL,
           [PROCESSING_FIRM_ID]            bigint          NULL,
-          [EFFECTIVE_PROCESSOR_FIRM_ID_REF] bigint        NULL,
+          [EFFECTIVE_PROCESSOR_FIRM_ID_REF] AS (COALESCE([PROCESSING_FIRM_ID], [ID])) PERSISTED,
           CONSTRAINT [PK_PROD_FIRMA] PRIMARY KEY ([ID])
         )
         """);
