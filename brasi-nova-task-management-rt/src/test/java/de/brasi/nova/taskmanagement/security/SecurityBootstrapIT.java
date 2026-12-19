@@ -5,15 +5,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
-import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItDb;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
 import de.brasi.nova.taskmanagement.security.it.WhoAmIProbeController;
 import io.jsonwebtoken.Jwts;
 import io.keel.framework.api.security.AuditorProvider;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
 import io.keel.framework.integration.autoconfigure.KsfIntegrationAutoConfiguration;
 import io.keel.framework.persistence.autoconfigure.KsfPersistenceAutoConfiguration;
 import io.keel.framework.persistence.factory.EnableNovaRepositories;
@@ -36,10 +35,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
 import org.springframework.boot.autoconfigure.http.HttpMessageConvertersAutoConfiguration;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
@@ -47,7 +49,6 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerA
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
-import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
 import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration;
@@ -57,9 +58,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -135,6 +136,7 @@ class SecurityBootstrapIT {
 
   @Autowired private WebApplicationContext webApplicationContext;
   @Autowired private JdbcTemplate jdbcTemplate;
+  @Autowired private FirmReadRepository firmRepository;
 
   @DynamicPropertySource
   static void configureProperties(final DynamicPropertyRegistry registry) {
@@ -162,8 +164,7 @@ class SecurityBootstrapIT {
     registry.add("ksf.security.jwt.jwk.default-kid", () -> TEST_KID);
     registry.add("ksf.security.jwt.jwk.keys[0].kid", () -> TEST_KID);
     registry.add(
-        "ksf.security.jwt.jwk.keys[0].public-pem",
-        () -> "file:" + pemTempFile.toAbsolutePath());
+        "ksf.security.jwt.jwk.keys[0].public-pem", () -> "file:" + pemTempFile.toAbsolutePath());
   }
 
   @AfterAll
@@ -189,7 +190,8 @@ class SecurityBootstrapIT {
   // ---- Step 2: Failing IT (RED) ---------------------------------------------------------------
 
   @Test
-  @DisplayName("filterchain_bindet_tenant_und_user_aus_jwt: Tenant und User-UUID korrekt aufgeloest")
+  @DisplayName(
+      "filterchain_bindet_tenant_und_user_aus_jwt: Tenant und User-UUID korrekt aufgeloest")
   void filterchain_bindet_tenant_und_user_aus_jwt() throws Exception {
     // Seed: PROD_FIRMA und PROD_BENUTZER fuer den Test anlegen
     seedFirma(TENANT_INTERNAL_ID, TENANT_UUID);
@@ -211,7 +213,42 @@ class SecurityBootstrapIT {
         .andExpect(jsonPath("$.loginName").value(USER_LOGIN));
   }
 
-  // ---- Step 4a: Tenant-Scoping des UserReadRepository beweisen -----------------------------------
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName(
+      "Firm ist mit beiden COALESCE-Faellen der berechneten Referenzspalte ueber KSF lesbar")
+  void firm_mit_berechneter_verarbeitender_firma_ist_lesbar(final boolean withProcessingFirm) {
+    final long firmId = withProcessingFirm ? 101L : 102L;
+    final UUID firmUuid = UUID.randomUUID();
+    final Long processingFirmId = withProcessingFirm ? TENANT_INTERNAL_ID : null;
+    seedFirma(TENANT_INTERNAL_ID, TENANT_UUID);
+    seedFirma(firmId, firmUuid);
+    if (withProcessingFirm) {
+      jdbcTemplate.update(
+          "UPDATE [dbo].[PROD_FIRMA] SET PROCESSING_FIRM_ID = ? WHERE ID = ?",
+          processingFirmId,
+          firmId);
+    }
+
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT EFFECTIVE_PROCESSOR_FIRM_ID_REF FROM [dbo].[PROD_FIRMA] WHERE ID = ?",
+                Long.class,
+                firmId))
+        .isEqualTo(withProcessingFirm ? TENANT_INTERNAL_ID : firmId);
+    assertThat(
+            TenantContextHolder.runAsSystem(() -> firmRepository.findFirmsByIds(List.of(firmId))))
+        .singleElement()
+        .satisfies(
+            firm -> {
+              assertThat(firm.getId()).isEqualTo(firmId);
+              assertThat(firm.getUuid()).isEqualTo(firmUuid);
+              assertThat(firm.getProcessingFirmId()).isEqualTo(processingFirmId);
+            });
+  }
+
+  // ---- Step 4a: Tenant-Scoping des UserReadRepository beweisen
+  // -----------------------------------
 
   /**
    * Beweist, dass UserReadRepository.findByLoginName(:tenantId) den Benutzer des FREMDEN Mandanten
@@ -222,12 +259,12 @@ class SecurityBootstrapIT {
    * statt 404 -> Fehler. Er bestellt Gruene nur wenn der Query korrekt auf den Kontext-Tenant
    * beschraenkt ist.
    *
-   * <p>Setup: Tenant A (TENANT_INTERNAL_ID / TENANT_UUID) und Tenant B
-   * (FOREIGN_TENANT_INTERNAL_ID / FOREIGN_TENANT_UUID) werden in PROD_FIRMA geseedet. Der
-   * Fremdbenutzer FOREIGN_USER_LOGIN wird AUSSCHLIESSLICH in Tenant B angelegt. Dann wird ein JWT
-   * fuer Tenant A ausgestellt. Der /it/findUser-Endpoint sucht den fremden Login-Namen -- der KSF-
-   * Filter bindet TenantContextHolder auf Tenant A, das Repository-Query filtert auf TENANT_ID=1.
-   * Ergebnis: Optional.empty() -> 404 (Beweis fuer korrekte Scoping-Bindung).
+   * <p>Setup: Tenant A (TENANT_INTERNAL_ID / TENANT_UUID) und Tenant B (FOREIGN_TENANT_INTERNAL_ID
+   * / FOREIGN_TENANT_UUID) werden in PROD_FIRMA geseedet. Der Fremdbenutzer FOREIGN_USER_LOGIN wird
+   * AUSSCHLIESSLICH in Tenant B angelegt. Dann wird ein JWT fuer Tenant A ausgestellt. Der
+   * /it/findUser-Endpoint sucht den fremden Login-Namen -- der KSF- Filter bindet
+   * TenantContextHolder auf Tenant A, das Repository-Query filtert auf TENANT_ID=1. Ergebnis:
+   * Optional.empty() -> 404 (Beweis fuer korrekte Scoping-Bindung).
    */
   @Test
   @DisplayName(
@@ -311,20 +348,24 @@ class SecurityBootstrapIT {
             + "INSERT INTO [dbo].[PROD_FIRMA] "
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, GUELTIG_VON) "
             + "VALUES (?, 'ACTIVE', ?, 1, ?, CAST(GETDATE() AS DATE))",
-        id, id, externalId, id);
+        id,
+        id,
+        externalId,
+        id);
   }
 
   private void seedBenutzer(
-      final long id,
-      final UUID externalId,
-      final String loginName,
-      final long tenantId) {
+      final long id, final UUID externalId, final String loginName, final long tenantId) {
     jdbcTemplate.update(
         "IF NOT EXISTS (SELECT 1 FROM [dbo].[PROD_BENUTZER] WHERE ID = ?) "
             + "INSERT INTO [dbo].[PROD_BENUTZER] "
             + "(ID, ENTITY_STATUS, EXTERNALID, VERSION, TENANT_ID, LOGIN_NAME, VOLLER_NAME) "
             + "VALUES (?, 'ACTIVE', ?, 1, ?, ?, 'IT Test User')",
-        id, id, externalId, tenantId, loginName);
+        id,
+        id,
+        externalId,
+        tenantId,
+        loginName);
   }
 
   // ---- PEM-Hilfsmethode -----------------------------------------------------------------------
@@ -340,10 +381,7 @@ class SecurityBootstrapIT {
   @SpringBootConfiguration
   @AutoConfigurationPackage(basePackages = "de.brasi.nova.taskmanagement.refentity")
   @EnableTransactionManagement
-  @EnableNovaRepositories(
-      basePackages = {
-        "de.brasi.nova.taskmanagement.refentity"
-      })
+  @EnableNovaRepositories(basePackages = {"de.brasi.nova.taskmanagement.refentity"})
   @ImportAutoConfiguration({
     // DataSource + JDBC
     DataSourceAutoConfiguration.class,
