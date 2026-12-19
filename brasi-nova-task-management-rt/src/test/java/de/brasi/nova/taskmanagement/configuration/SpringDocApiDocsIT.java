@@ -2,6 +2,7 @@ package de.brasi.nova.taskmanagement.configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,6 +25,7 @@ import io.keel.framework.security.KsfSecurityAutoConfiguration;
 import io.keel.framework.security.web.KsfWebSecurityAutoConfiguration;
 import io.keel.framework.web.openapi.KsfOpenApiConfig;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -198,6 +200,41 @@ class SpringDocApiDocsIT {
   }
 
   @Autowired private WebApplicationContext webApplicationContext;
+
+  @Test
+  @DisplayName(
+      "415-Beispiele der API-Gruppe stimmen fuer JSON- und Multipart-Endpunkte mit HTTP ueberein")
+  void medientyp_beispiele_stimmen_mit_fehlerantworten_ueberein() throws Exception {
+    final JsonNode paths = taskManagementDocument().path("paths");
+    // Body-Aushandlung vor dem Controller-Aufruf isolieren; die Filterchain wird separat geprueft.
+    final MockMvc mvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
+    final ObjectMapper mapper = new ObjectMapper();
+    for (final String path : List.of("/api/v1/tasks", "/api/v1/tasks/{id}/attachments")) {
+      final JsonNode example =
+          paths
+              .path(path)
+              .path("post")
+              .path("responses")
+              .path("415")
+              .path("content")
+              .path("application/json")
+              .path("examples")
+              .path("nicht-unterstuetzter-medientyp")
+              .path("value");
+      assertThat(example.isObject()).as("415-Beispiel fuer %s", path).isTrue();
+      final String requestPath = path.replace("{id}", "3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b");
+      final String body =
+          mvc.perform(post(requestPath).contentType(MediaType.TEXT_PLAIN).content("kein JSON"))
+              .andExpect(status().isUnsupportedMediaType())
+              .andReturn()
+              .getResponse()
+              .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+      final JsonNode actual = mapper.readTree(body);
+      for (final String field : List.of("status", "error", "path", "errorKey")) {
+        assertThat(actual.path(field)).as("%s: %s", path, field).isEqualTo(example.path(field));
+      }
+    }
+  }
 
   @Test
   @DisplayName("actuator_health liefert ohne Anmeldung JSON mit HTTP 200 gegen die IT-Datenbank")

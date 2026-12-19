@@ -179,10 +179,17 @@ class OpenApiExportTest {
     final JsonNode paths = document.path("paths");
     assertThat(paths.size()).as("dokumentierte Pfade").isGreaterThanOrEqualTo(10);
     assertThat(paths.has("/it/whoami")).as("Test-Controller ausgeschlossen").isFalse();
+    assertThat(paths.has("/swagger-ui/swagger-config"))
+        .as("Swagger-UI-Konfiguration ist keine fachliche API")
+        .isFalse();
+    assertThat(paths.has("/swagger-ui/proxy"))
+        .as("Swagger-UI-Proxy ist keine fachliche API")
+        .isFalse();
 
     final Map<String, String> kinds = handlerKinds();
     final Map<String, String> operations = new TreeMap<>();
     final List<String> unmapped = new ArrayList<>();
+    final List<String> mediaTypeExamples = new ArrayList<>();
     paths
         .fields()
         .forEachRemaining(
@@ -196,6 +203,29 @@ class OpenApiExportTest {
                           }
                           final String key = key(method.getKey(), path.getKey());
                           final String operationId = method.getValue().path("operationId").asText();
+                          final JsonNode unsupported =
+                              method.getValue().path("responses").path("415");
+                          if (!unsupported.isMissingNode()) {
+                            final JsonNode example =
+                                unsupported
+                                    .path("content")
+                                    .path("application/json")
+                                    .path("examples")
+                                    .path("nicht-unterstuetzter-medientyp")
+                                    .path("value");
+                            assertThat(example.path("status").asInt())
+                                .as("415-Beispiel fuer %s", key)
+                                .isEqualTo(415);
+                            assertThat(example.path("error").asText())
+                                .isEqualTo("Unsupported Media Type");
+                            assertThat(example.path("errorKey").asText())
+                                .isEqualTo("NOVA_MEDIA_TYPE_NOT_SUPPORTED");
+                            assertThat(example.path("path").asText())
+                                .isEqualTo(
+                                    path.getKey()
+                                        .replace("{id}", "3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b"));
+                            mediaTypeExamples.add(operationId);
+                          }
                           final String kind = kinds.get(key);
                           if (operationId.isEmpty() || kind == null) {
                             unmapped.add(key + " (" + operationId + ")");
@@ -204,6 +234,9 @@ class OpenApiExportTest {
                           }
                         }));
     assertThat(unmapped).as("jede Operation hat operationId und Handler-Methode").isEmpty();
+    assertThat(mediaTypeExamples)
+        .as("415-Beispiele fuer JSON- und Multipart-Eingaben")
+        .contains("create", "patch", "upload", "createCommentWithAttachments");
 
     final ObjectNode operationsNode = mapper.createObjectNode();
     operations.forEach(operationsNode::put);
