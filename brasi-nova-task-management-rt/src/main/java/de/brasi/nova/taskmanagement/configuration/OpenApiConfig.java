@@ -16,15 +16,10 @@
 package de.brasi.nova.taskmanagement.configuration;
 
 import de.brasi.nova.taskmanagement.openapi.TaskManagementOpenApiGroups;
-import io.keel.framework.web.exception.NovaErrorKeys;
 import io.swagger.v3.oas.models.OpenAPI;
-import io.swagger.v3.oas.models.Operation;
-import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.info.Info;
-import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
 import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -37,60 +32,6 @@ import org.springframework.context.annotation.Configuration;
 public class OpenApiConfig {
 
   private final ApplicationContext applicationContext;
-
-  /** Ergaenzt Beispiele dort, wo KSF 415-Antworten liefert, derzeit nur im Default-Dokument. */
-  @Bean
-  GlobalOpenApiCustomizer unsupportedMediaTypeExamples() {
-    return openApi -> {
-      if (openApi.getPaths() == null) {
-        return;
-      }
-      openApi
-          .getPaths()
-          .forEach(
-              (path, item) -> {
-                if (!path.startsWith("/api/v1/")) {
-                  return;
-                }
-                item.readOperations()
-                    .forEach(operation -> addUnsupportedMediaTypeExample(path, operation));
-              });
-    };
-  }
-
-  private static void addUnsupportedMediaTypeExample(final String path, final Operation operation) {
-    if (operation.getResponses() == null) {
-      return;
-    }
-    final var response = operation.getResponses().get("415");
-    if (response == null || response.getContent() == null) {
-      return;
-    }
-    final var json = response.getContent().get("application/json");
-    if (json == null
-        || json.getExample() != null
-        || (json.getExamples() != null && !json.getExamples().isEmpty())) {
-      return;
-    }
-    json.addExamples(
-        "nicht-unterstuetzter-medientyp",
-        new Example()
-            .summary("Nicht unterstuetzter Content-Type der Anfrage")
-            .description(
-                "Gekuerzte ApiError-Antwort mit stabilen Feldern. message nennt den empfangenen"
-                    + " und die unterstuetzten Medientypen; timestamp und optionale Diagnosefelder"
-                    + " sind ausgelassen.")
-            .value(
-                Map.of(
-                    "status",
-                    415,
-                    "error",
-                    "Unsupported Media Type",
-                    "path",
-                    path.replace("{id}", "3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b"),
-                    "errorKey",
-                    NovaErrorKeys.MEDIA_TYPE_NOT_SUPPORTED)));
-  }
 
   @Bean
   OpenAPI customOpenAPI() {

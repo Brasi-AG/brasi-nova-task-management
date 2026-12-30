@@ -18,13 +18,15 @@ public interface BaseTaskParticipantRepository extends NovaRepository<TaskPartic
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_PARTICIPANT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_PARTICIPANT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_PARTICIPANT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_PARTICIPANT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId")
     List<TaskParticipantSummary> findAllInfoSummaries();
 
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_PARTICIPANT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_PARTICIPANT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_PARTICIPANT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_PARTICIPANT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id")
     TaskParticipantSummary findInfoSummary(@Param("id") Long id);
 
     // --- AUTO-GENERATED FK-FINDER METHODS ---

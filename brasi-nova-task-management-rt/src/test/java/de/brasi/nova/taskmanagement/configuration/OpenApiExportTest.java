@@ -210,9 +210,8 @@ class OpenApiExportTest {
                                 unsupported
                                     .path("content")
                                     .path("application/json")
-                                    .path("examples")
-                                    .path("nicht-unterstuetzter-medientyp")
-                                    .path("value");
+                                    .path("example");
+                            assertThat(example.isObject()).as("415-Beispiel fuer %s", key).isTrue();
                             assertThat(example.path("status").asInt())
                                 .as("415-Beispiel fuer %s", key)
                                 .isEqualTo(415);
@@ -220,10 +219,6 @@ class OpenApiExportTest {
                                 .isEqualTo("Unsupported Media Type");
                             assertThat(example.path("errorKey").asText())
                                 .isEqualTo("NOVA_MEDIA_TYPE_NOT_SUPPORTED");
-                            assertThat(example.path("path").asText())
-                                .isEqualTo(
-                                    path.getKey()
-                                        .replace("{id}", "3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b"));
                             mediaTypeExamples.add(operationId);
                           }
                           final String kind = kinds.get(key);

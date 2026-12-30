@@ -18,13 +18,15 @@ public interface BaseTaskGroupEdgeRepository extends NovaRepository<TaskGroupEdg
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_KONZERN_KANTE WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_KONZERN_KANTE\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_KONZERN_KANTE\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_KONZERN_KANTE WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId")
     List<TaskGroupEdgeSummary> findAllInfoSummaries();
 
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_KONZERN_KANTE WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_KONZERN_KANTE\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_KONZERN_KANTE\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_KONZERN_KANTE WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id")
     TaskGroupEdgeSummary findInfoSummary(@Param("id") Long id);
 
     // --- AUTO-GENERATED FK-FINDER METHODS ---

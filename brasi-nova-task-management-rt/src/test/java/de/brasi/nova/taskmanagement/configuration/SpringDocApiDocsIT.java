@@ -24,6 +24,7 @@ import io.keel.framework.persistence.factory.EnableNovaRepositories;
 import io.keel.framework.security.KsfSecurityAutoConfiguration;
 import io.keel.framework.security.web.KsfWebSecurityAutoConfiguration;
 import io.keel.framework.web.openapi.KsfOpenApiConfig;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -217,6 +218,35 @@ class SpringDocApiDocsIT {
                     .getResponse()
                     .getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
             .path("paths");
+    final List<String> mediaTypeExamples = new ArrayList<>();
+    paths
+        .fields()
+        .forEachRemaining(
+            path ->
+                path.getValue()
+                    .fields()
+                    .forEachRemaining(
+                        method -> {
+                          final JsonNode unsupported =
+                              method.getValue().path("responses").path("415");
+                          if (unsupported.isMissingNode()) {
+                            return;
+                          }
+                          final JsonNode example =
+                              unsupported.path("content").path("application/json").path("example");
+                          assertThat(example.isObject())
+                              .as("415-Beispiel fuer %s %s", method.getKey(), path.getKey())
+                              .isTrue();
+                          assertThat(example.path("status").asInt()).isEqualTo(415);
+                          assertThat(example.path("error").asText())
+                              .isEqualTo("Unsupported Media Type");
+                          assertThat(example.path("errorKey").asText())
+                              .isEqualTo("NOVA_MEDIA_TYPE_NOT_SUPPORTED");
+                          mediaTypeExamples.add(method.getValue().path("operationId").asText());
+                        }));
+    assertThat(mediaTypeExamples)
+        .as("415-Beispiele fuer JSON- und Multipart-Eingaben")
+        .contains("create", "patch", "upload", "createCommentWithAttachments");
     for (final String path : List.of("/api/v1/tasks", "/api/v1/tasks/{id}/attachments")) {
       final JsonNode example =
           paths
@@ -226,9 +256,7 @@ class SpringDocApiDocsIT {
               .path("415")
               .path("content")
               .path("application/json")
-              .path("examples")
-              .path("nicht-unterstuetzter-medientyp")
-              .path("value");
+              .path("example");
       assertThat(example.isObject()).as("415-Beispiel fuer %s", path).isTrue();
       final String requestPath = path.replace("{id}", "3f2b7c1e-8a4d-4e59-9c3a-0b1d2e3f4a5b");
       final String body =
@@ -238,7 +266,7 @@ class SpringDocApiDocsIT {
               .getResponse()
               .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
       final JsonNode actual = mapper.readTree(body);
-      for (final String field : List.of("status", "error", "path", "errorKey")) {
+      for (final String field : List.of("status", "error", "errorKey")) {
         assertThat(actual.path(field)).as("%s: %s", path, field).isEqualTo(example.path(field));
       }
     }
