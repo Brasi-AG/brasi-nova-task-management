@@ -306,7 +306,8 @@ class MembershipConcurrencyIT {
 
   @DynamicPropertySource
   static void configureProperties(final DynamicPropertyRegistry registry) {
-    master = RefSchemaItDb.masterDataSource();
+    // Jede der zwei Transaktionen haelt ihre Sondenverbindung bis zum Ende und braucht eine eigene.
+    master = RefSchemaItDb.masterDataSource(2);
     dbName = RefSchemaItDb.createThrowawayDb(master);
     registry.add("spring.datasource.url", () -> RefSchemaItDb.throwawayJdbcUrl(dbName));
     registry.add("spring.datasource.username", RefSchemaItEnv::user);
