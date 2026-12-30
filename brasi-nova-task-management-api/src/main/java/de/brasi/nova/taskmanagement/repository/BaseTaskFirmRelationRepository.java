@@ -18,13 +18,15 @@ public interface BaseTaskFirmRelationRepository extends NovaRepository<TaskFirmR
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_VERBUND_FIRMA WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_VERBUND_FIRMA\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_VERBUND_FIRMA\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_VERBUND_FIRMA WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId")
     List<TaskFirmRelationSummary> findAllInfoSummaries();
 
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_VERBUND_FIRMA WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_VERBUND_FIRMA\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_VERBUND_FIRMA\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_VERBUND_FIRMA WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id")
     TaskFirmRelationSummary findInfoSummary(@Param("id") Long id);
 
     // --- AUTO-GENERATED FK-FINDER METHODS ---

@@ -18,13 +18,15 @@ public interface BaseTaskCommentRepository extends NovaRepository<TaskComment>, 
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_COMMENT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_COMMENT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_COMMENT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_COMMENT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId")
     List<TaskCommentSummary> findAllInfoSummaries();
 
     @Override
     @NovaQuery(
         value    = "SELECT ID AS id, EXTERNALID AS uuid  FROM TASK_COMMENT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id",
-        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_COMMENT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id")
+        postgres = "SELECT \"ID\" AS id, \"EXTERNALID\" AS uuid  FROM \"TASK_COMMENT\" WHERE \"ENTITY_STATUS\" = 'ACTIVE' AND \"TENANT_ID\" = :tenantId AND \"ID\" = :id",
+        mssql    = "SELECT ID AS id, EXTERNALID AS uuid  FROM dbo.TASK_COMMENT WHERE ENTITY_STATUS = 'ACTIVE' AND TENANT_ID = :tenantId AND ID = :id")
     TaskCommentSummary findInfoSummary(@Param("id") Long id);
 
     // --- AUTO-GENERATED FK-FINDER METHODS ---
