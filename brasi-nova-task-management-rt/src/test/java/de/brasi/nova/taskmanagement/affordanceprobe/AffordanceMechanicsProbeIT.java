@@ -51,7 +51,10 @@ import org.springframework.web.context.WebApplicationContext;
       "spring.cloud.bootstrap.enabled=false",
       "spring.cloud.config.import-check.enabled=false",
       "spring.cloud.discovery.enabled=false",
-      "spring.flyway.enabled=false",
+      "spring.flyway.enabled=true",
+      "spring.flyway.baseline-on-migrate=true",
+      "spring.flyway.baseline-version=0",
+      "spring.flyway.locations=classpath:db/migration",
       "ksf.persistence.dialect=MSSQL",
       "ksf.persistence.ddl-auto=none",
       // keine KSF-Web-Security: die Proben testen Enrichment-Mechanik, nicht Authz.
@@ -95,10 +98,10 @@ class AffordanceMechanicsProbeIT {
 
   /**
    * Die KSF-Laufzeit-Regelablage liest beim Link-Aufbau die Tabelle {@code system_controller_regel}
-   * (annotations-Regeln werden mit optionalen DB-Regeln gemischt). Die minimale Wegwerf-DB enthaelt
-   * nur PROD_FIRMA/PROD_BENUTZER -> die (leere) Tabelle wird hier angelegt, damit die
-   * Link-Erzeugung nicht fail-safe mit "Ungueltiger Objektname" abbricht. Leer genuegt: dann
-   * greifen nur die Annotation-Regeln.
+   * (annotations-Regeln werden mit optionalen DB-Regeln gemischt). Die Wegwerf-DB enthaelt das
+   * Referenzschema und die Flyway-Tabellen; die System-Regeltabelle wird hier bei Bedarf leer
+   * angelegt, damit die Link-Erzeugung nicht mit "Ungueltiger Objektname" abbricht. Leer genuegt:
+   * dann greifen nur die Annotation-Regeln.
    */
   @BeforeAll
   static void createRuntimeRuleTable(@Autowired JdbcTemplate jt) {
