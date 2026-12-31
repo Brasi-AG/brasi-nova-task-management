@@ -37,7 +37,7 @@ public class MasterDataResyncJob {
       final UserReadRepository users,
       final TaskMasterDataSyncStateRepository states,
       final MasterDataProcessor processor,
-      @Value("${ksf.sequence.default.tenant-id:1000000001}") final long technicalTenantId) {
+      @Value(MasterDataWriter.TECHNICAL_TENANT_ID_PROPERTY) final long technicalTenantId) {
     this.firms = firms;
     this.users = users;
     this.states = states;
@@ -77,11 +77,13 @@ public class MasterDataResyncJob {
             row -> {
               try {
                 processor.resync(kind, row.tenantRef(), row.sourceRef());
-              } catch (final RuntimeException ignored) {
+              } catch (final RuntimeException failure) {
                 log.warn(
-                    "Stammdaten-Nachtlauf fuer {} in Mandant {} nicht speicherbar; Lauf wird fortgesetzt.",
+                    "Stammdaten-Nachtlauf fuer {} in Mandant {} nicht speicherbar; Lauf wird fortgesetzt;"
+                        + " Ausnahmeklassen: {}.",
                     row.sourceRef(),
-                    row.tenantRef());
+                    row.tenantRef(),
+                    MasterDataFailureLog.exceptionTypes(failure));
               }
             });
   }

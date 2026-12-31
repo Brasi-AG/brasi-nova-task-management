@@ -31,6 +31,9 @@ CREATE NONCLUSTERED INDEX [IX_TASK_STAMMDATEN_ABRUF_FEHLER]
 GO
 
 -- SQL Server erlaubt im ungefilterten eindeutigen Index nur eine NULL-Nummer.
+SET QUOTED_IDENTIFIER ON
+SET ANSI_NULLS ON
+GO
 IF OBJECT_ID(N'[dbo].[PROD_FIRMA]', N'U') IS NOT NULL
    AND EXISTS (
        SELECT 1 FROM sys.indexes

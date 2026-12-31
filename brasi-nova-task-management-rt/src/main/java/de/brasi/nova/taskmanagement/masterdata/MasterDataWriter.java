@@ -31,6 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class MasterDataWriter {
 
+  static final String TECHNICAL_TENANT_ID_PROPERTY = "${ksf.sequence.default.tenant-id:1000000001}";
+
   public enum Outcome {
     APPLIED,
     SKIPPED,
@@ -50,7 +52,7 @@ public class MasterDataWriter {
       final UserReadRepository users,
       final TaskMasterDataSyncStateRepository states,
       final PlatformTransactionManager manager,
-      @Value("${ksf.sequence.default.tenant-id:1000000001}") final long technicalTenantId) {
+      @Value(TECHNICAL_TENANT_ID_PROPERTY) final long technicalTenantId) {
     this.firms = firms;
     this.users = users;
     this.states = states;
@@ -155,28 +157,20 @@ public class MasterDataWriter {
                   }
                   final TaskMasterDataSyncState state =
                       locked.orElseGet(TaskMasterDataSyncState::new);
-                  final boolean tenantChanged =
-                      locked.isPresent()
-                          && !Objects.equals(state.getTenantRef(), request.tenantRef());
                   Outcome outcome;
                   String conflictReason = null;
-                  if (tenantChanged) {
+                  try {
+                    outcome = work.get();
+                  } catch (final Conflict conflict) {
                     outcome = Outcome.CONFLICT;
-                    conflictReason = "TENANT_CHANGED";
-                  } else {
-                    try {
-                      outcome = work.get();
-                    } catch (final Conflict conflict) {
-                      outcome = Outcome.CONFLICT;
-                      conflictReason = conflict.getMessage();
-                    }
+                    conflictReason = conflict.getMessage();
                   }
                   if (state.getId() == null) {
                     state.setTenantId(technicalTenantId);
                     state.setKind(request.kind().name());
                     state.setSourceRef(request.sourceRef());
-                    state.setTenantRef(request.tenantRef());
                   }
+                  state.setTenantRef(request.tenantRef());
                   state.setFetchStartedAt(request.startedAt());
                   state.setOutcome(outcome.name());
                   state.setErrorReason(

@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class MasterDataProcessor {
 
   private static final Logger log = LoggerFactory.getLogger(MasterDataProcessor.class);
+  private static final int MAX_DELIVERY_ATTEMPTS = 5;
   private final MasterDataClient client;
   private final MasterDataWriter writer;
   private final FirmReadRepository firms;
@@ -58,7 +59,7 @@ public class MasterDataProcessor {
       final String code = code(failure);
       log.warn(
           "Stammdaten-Abruf fuer {} in Mandant {} fehlgeschlagen: {}.", sourceRef, tenantRef, code);
-      if (deliveryAttempt < 5) {
+      if (deliveryAttempt < MAX_DELIVERY_ATTEMPTS) {
         throw new MasterDataFetchException(code);
       }
       writer.recordFailure(request, code);
@@ -118,11 +119,15 @@ public class MasterDataProcessor {
   }
 
   private static String code(final RuntimeException failure) {
-    final String message = failure.getMessage();
-    return failure instanceof MasterDataFetchException
-            && message != null
-            && message.matches("[A-Z0-9_]{1,255}")
-        ? message
-        : "PROCESSING_ERROR";
+    if (failure instanceof MasterDataFetchException) {
+      final String code = failure.getMessage();
+      if (code != null && code.matches("[A-Z0-9_]{1,255}")) {
+        return code;
+      }
+    }
+    log.warn(
+        "Unerwarteter Stammdaten-Fehler; Ausnahmeklassen: {}.",
+        MasterDataFailureLog.exceptionTypes(failure));
+    return "PROCESSING_ERROR";
   }
 }

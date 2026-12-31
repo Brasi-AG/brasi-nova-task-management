@@ -23,6 +23,7 @@ import de.brasi.nova.taskmanagement.refentity.Firm;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
+import de.brasi.nova.taskmanagement.repository.MasterDataResyncRow;
 import de.brasi.nova.taskmanagement.repository.TaskMasterDataSyncStateRepository;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItDb;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
@@ -296,6 +298,186 @@ class MasterDataWriterIT {
     assertThat(user(STOCK_USER).getLoginName()).isEqualTo(before.getLoginName());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"ACTIVE", "DEACTIVE"})
+  void correct_tenant_after_first_conflict_can_update_or_deactivate(final String targetState) {
+    final UUID owner = UUID.randomUUID();
+    final UUID foreign = UUID.randomUUID();
+    final UUID person = UUID.randomUUID();
+    writer.applyFirm(request(Kind.FIRM, owner, owner, 0), firm(owner, "ACTIVE"));
+    writer.applyFirm(request(Kind.FIRM, foreign, foreign, 0), firm(foreign, "ACTIVE"));
+    // Echter Altbestand ohne Mitarbeiter-Abrufstand: erst das falsche Signal legt diesen an.
+    final User stock = new User();
+    stock.setUuid(person);
+    stock.setTenantId(firm(owner).getId());
+    stock.setLoginName(person.toString());
+    stock.setFullName("Anna Test");
+    TenantContextHolder.runAsSystem(
+        () ->
+            TenantContextHolder.runWithTenant(
+                new TenantInfo(owner, stock.getTenantId()), () -> users.save(stock)));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM TASK_STAMMDATEN_ABRUF WHERE ART = 'EMPLOYEE' AND QUELL_REF = ?",
+                Integer.class,
+                person.toString()))
+        .isZero();
+    final User before = user(person);
+
+    assertThat(
+            writer.applyEmployee(
+                request(Kind.EMPLOYEE, foreign, person, 1),
+                new EmployeeSnapshot(
+                    person, "Falsch", "Fremd", "foreign-" + person, new State("DEACTIVE"))))
+        .isEqualTo(Outcome.CONFLICT);
+    final User unchanged = user(person);
+    assertThat(unchanged.getId()).isEqualTo(before.getId());
+    assertThat(unchanged.getTenantId()).isEqualTo(before.getTenantId());
+    assertThat(unchanged.getFullName()).isEqualTo(before.getFullName());
+    assertThat(unchanged.getLoginName()).isEqualTo(before.getLoginName());
+    assertThat(unchanged.getEntityState()).isEqualTo(before.getEntityState());
+    assertThat(unchanged.getVersion()).isEqualTo(before.getVersion());
+    assertThat(state(Kind.EMPLOYEE, person).getTenantRef()).isEqualTo(foreign);
+    assertThat(state(Kind.EMPLOYEE, person).getErrorReason()).isEqualTo("TENANT_CHANGED");
+
+    assertThat(
+            writer.applyEmployee(
+                request(Kind.EMPLOYEE, owner, person, 2),
+                new EmployeeSnapshot(
+                    person, "Richtig", "Anna", person.toString(), new State(targetState))))
+        .isEqualTo(Outcome.APPLIED);
+    assertThat(user(person).getId()).isEqualTo(before.getId());
+    assertThat(user(person).getTenantId()).isEqualTo(before.getTenantId());
+    assertThat(user(person).getFullName()).isEqualTo("Anna Richtig");
+    assertThat(user(person).getEntityState()).isEqualTo(EntityState.valueOf(targetState));
+    assertThat(state(Kind.EMPLOYEE, person).getTenantRef()).isEqualTo(owner);
+    assertThat(state(Kind.EMPLOYEE, person).getOutcome()).isEqualTo("APPLIED");
+    assertThat(state(Kind.EMPLOYEE, person).getErrorReason()).isNull();
+
+    assertThat(writer.recordFailure(request(Kind.EMPLOYEE, foreign, person, 1), "HTTP_404"))
+        .isEqualTo(Outcome.STALE);
+    assertThat(state(Kind.EMPLOYEE, person).getTenantRef()).isEqualTo(owner);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ERROR", "SKIPPED"})
+  void receipt_without_employee_does_not_bind_future_creation_to_its_tenant(
+      final String firstOutcome) {
+    final UUID firstTenant = UUID.randomUUID();
+    final UUID owner = UUID.randomUUID();
+    final UUID person = UUID.randomUUID();
+    writer.applyFirm(request(Kind.FIRM, owner, owner, 0), firm(owner, "ACTIVE"));
+    final MasterDataRequest first = request(Kind.EMPLOYEE, firstTenant, person, 0);
+    final Outcome outcome =
+        "ERROR".equals(firstOutcome)
+            ? writer.recordFailure(first, "HTTP_404")
+            : writer.applyEmployee(first, employee(person, "DEACTIVE", person.toString()));
+    assertThat(outcome.name()).isEqualTo(firstOutcome);
+    assertThat(count("PROD_BENUTZER", person)).isZero();
+
+    assertThat(
+            writer.applyEmployee(
+                request(Kind.EMPLOYEE, owner, person, 1),
+                employee(person, "ACTIVE", person.toString())))
+        .isEqualTo(Outcome.APPLIED);
+    assertThat(user(person).getTenantId()).isEqualTo(firm(owner).getId());
+    assertThat(state(Kind.EMPLOYEE, person).getTenantRef()).isEqualTo(owner);
+    assertThat(state(Kind.EMPLOYEE, person).getErrorReason()).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ERROR", "SKIPPED", "APPLIED"})
+  void firm_receipt_accepts_correct_tenant_after_initial_different_tenant(
+      final String firstOutcome) {
+    final UUID ref = UUID.randomUUID();
+    final UUID wrongTenant = UUID.randomUUID();
+    final MasterDataRequest first = request(Kind.FIRM, wrongTenant, ref, 0);
+    final Outcome outcome =
+        "ERROR".equals(firstOutcome)
+            ? writer.recordFailure(first, "HTTP_404")
+            : writer.applyFirm(
+                first, firm(ref, "SKIPPED".equals(firstOutcome) ? "DEACTIVE" : "ACTIVE"));
+    assertThat(outcome.name()).isEqualTo(firstOutcome);
+    assertThat(writer.applyFirm(request(Kind.FIRM, ref, ref, 1), firm(ref, "ACTIVE")))
+        .isEqualTo(Outcome.APPLIED);
+    assertThat(firm(ref).getTenantId()).isEqualTo(firm(ref).getId());
+    assertThat(state(Kind.FIRM, ref).getTenantRef()).isEqualTo(ref);
+    assertThat(state(Kind.FIRM, ref).getOutcome()).isEqualTo("APPLIED");
+    assertThat(state(Kind.FIRM, ref).getErrorReason()).isNull();
+  }
+
+  @Test
+  void resync_queries_read_every_status_and_failures_without_a_local_firm() {
+    final List<MasterDataResyncRow> expectedFirms = new ArrayList<>();
+    final List<MasterDataResyncRow> expectedUsers = new ArrayList<>();
+    for (final EntityState status : EntityState.values()) {
+      final UUID company = UUID.randomUUID();
+      final UUID person = UUID.randomUUID();
+      writer.applyFirm(request(Kind.FIRM, company, company, 0), firm(company, "ACTIVE"));
+      writer.applyEmployee(
+          request(Kind.EMPLOYEE, company, person, 0),
+          employee(person, "ACTIVE", person.toString()));
+      writer.applyEmployee(
+          request(Kind.EMPLOYEE, company, person, 1),
+          employee(person, status.name(), person.toString()));
+      writer.applyFirm(request(Kind.FIRM, company, company, 1), firm(company, status.name()));
+      expectedFirms.add(new MasterDataResyncRow(company, company));
+      expectedUsers.add(new MasterDataResyncRow(company, person));
+    }
+    // Record-Gleichheit prueft beide UUID-Komponenten, auch beim JOIN auf eine inaktive Firma.
+    assertThat(TenantContextHolder.runAsSystem(firms::findAllForMasterDataResync))
+        .containsAll(expectedFirms);
+    assertThat(TenantContextHolder.runAsSystem(users::findAllForMasterDataResync))
+        .containsAll(expectedUsers);
+
+    final UUID missingFirm = UUID.randomUUID();
+    final UUID failedPerson = UUID.randomUUID();
+    writer.recordFailure(request(Kind.EMPLOYEE, missingFirm, failedPerson, 0), "HTTP_403");
+    final UUID conflictPerson = UUID.randomUUID();
+    writer.applyEmployee(
+        request(Kind.EMPLOYEE, STOCK_FIRM, conflictPerson, 0),
+        employee(conflictPerson, "ACTIVE", "it-bestand"));
+    final UUID skippedPerson = UUID.randomUUID();
+    writer.applyEmployee(
+        request(Kind.EMPLOYEE, missingFirm, skippedPerson, 0),
+        employee(skippedPerson, "DEACTIVE", skippedPerson.toString()));
+    final UUID otherTenantPerson = UUID.randomUUID();
+    final TaskMasterDataSyncState otherTenant = new TaskMasterDataSyncState();
+    otherTenant.setTenantId(702L);
+    otherTenant.setKind("EMPLOYEE");
+    otherTenant.setSourceRef(otherTenantPerson);
+    otherTenant.setTenantRef(missingFirm);
+    otherTenant.setFetchStartedAt(T1);
+    otherTenant.setOutcome("ERROR");
+    otherTenant.setErrorReason("HTTP_500");
+    TenantContextHolder.runAsSystem(() -> states.save(otherTenant));
+
+    final List<TaskMasterDataSyncState> failures =
+        TenantContextHolder.runAsSystem(() -> states.findFailures(1000000001L));
+    assertThat(failures)
+        .extracting(TaskMasterDataSyncState::getSourceRef)
+        .contains(failedPerson, conflictPerson)
+        .doesNotContain(skippedPerson, otherTenantPerson);
+    assertThat(failures)
+        .allSatisfy(
+            row -> {
+              assertThat(row.getTenantId()).isEqualTo(1000000001L);
+              assertThat(row.getOutcome()).isIn("ERROR", "CONFLICT");
+            });
+    final TaskMasterDataSyncState failed =
+        failures.stream()
+            .filter(row -> row.getSourceRef().equals(failedPerson))
+            .findFirst()
+            .orElseThrow();
+    assertThat(failed.getKind()).isEqualTo("EMPLOYEE");
+    assertThat(failed.getTenantRef()).isEqualTo(missingFirm);
+    assertThat(failed.getFetchStartedAt()).isEqualTo(T1);
+    assertThat(failed.getOutcome()).isEqualTo("ERROR");
+    assertThat(failed.getErrorReason()).isEqualTo("HTTP_403");
+    assertThat(count("PROD_FIRMA", missingFirm)).isZero();
+    assertThat(count("PROD_BENUTZER", failedPerson)).isZero();
+  }
+
   @Test
   void receipt_failure_rolls_back_firm_insert() {
     final UUID ref = UUID.randomUUID();
@@ -364,15 +546,19 @@ class MasterDataWriterIT {
     assertThat(count("PROD_FIRMA", ref)).isZero();
   }
 
-  @Test
-  void inactive_person_keeps_name_on_existing_participation_but_is_not_selectable() {
+  @ParameterizedTest
+  @EnumSource(
+      value = EntityState.class,
+      names = {"DEACTIVE", "LOGICALDELETED"})
+  void inactive_person_keeps_name_on_existing_participation_but_is_not_selectable(
+      final EntityState status) {
     final UUID company = UUID.randomUUID();
     final UUID person = UUID.randomUUID();
     writer.applyFirm(request(Kind.FIRM, company, company, 0), firm(company, "ACTIVE"));
     writer.applyEmployee(
         request(Kind.EMPLOYEE, company, person, 0), employee(person, "ACTIVE", person.toString()));
     final long tenant = firm(company).getId();
-    final long taskId = 9_000_000_001L;
+    final long taskId = 9_000_000_000L + user(person).getId();
     jdbc.update(
         "INSERT INTO TASK (ID, TENANT_ID, TITLE, TASK_STATUS_ID, PRIORITY_ID, DIRECTION_ID,"
             + " ORIGIN_TENANT_ID, LAST_ACTIVITY_AT) VALUES (?, ?, 'IT Aufgabe',"
@@ -394,7 +580,7 @@ class MasterDataWriterIT {
         tenant);
     writer.applyEmployee(
         request(Kind.EMPLOYEE, company, person, 1),
-        employee(person, "DEACTIVE", person.toString()));
+        employee(person, status.name(), person.toString()));
     TenantContextHolder.runWithTenant(
         new TenantInfo(company, tenant),
         () -> {
@@ -403,6 +589,15 @@ class MasterDataWriterIT {
               .containsExactly("Anna Test");
           assertThat(users.findFirstPage(null, 50)).isEmpty();
           assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
+          assertThat(users.findByUuidsAnyStatus(List.of(person)))
+              .extracting(User::getFullName)
+              .containsExactly("Anna Test");
+          return null;
+        });
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(STOCK_FIRM, 701L),
+        () -> {
+          assertThat(users.findByUuidsAnyStatus(List.of(person))).isEmpty();
           return null;
         });
     assertThat(
@@ -434,6 +629,11 @@ class MasterDataWriterIT {
 
   private Firm firm(final UUID ref) {
     return TenantContextHolder.runAsSystem(() -> firms.findByUuid(ref.toString()).orElseThrow());
+  }
+
+  private TaskMasterDataSyncState state(final Kind kind, final UUID ref) {
+    return TenantContextHolder.runAsSystem(
+        () -> states.findForUpdate(kind.name(), ref, 1000000001L).orElseThrow());
   }
 
   private User user(final UUID ref) {

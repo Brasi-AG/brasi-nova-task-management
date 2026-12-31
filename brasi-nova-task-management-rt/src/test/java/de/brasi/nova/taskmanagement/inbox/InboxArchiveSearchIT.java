@@ -526,6 +526,33 @@ class InboxArchiveSearchIT {
   }
 
   @Test
+  void archive_search_keeps_departed_person_names_in_own_and_foreign_branches() throws Exception {
+    final String tokenK = jwt(USER_K_REF, USER_K_LOGIN, TENANT_X_UUID);
+    for (final String state : List.of("DEACTIVE", "LOGICALDELETED")) {
+      try {
+        jdbcTemplate.update(
+            "UPDATE PROD_BENUTZER SET ENTITY_STATUS = ? WHERE EXTERNALID IN (?, ?, ?)",
+            state,
+            USER_M_REF.toString(),
+            USER_XA_REF.toString(),
+            USER_DG_REF.toString());
+        assertThat(search(userS(), "mustermann", null)).containsExactly(T_NAME.toString());
+        assertThat(search(userS(), "auswaertig", null)).containsExactly(T_X_ACTIVE.toString());
+        assertThat(search(tokenK, "mitwirkend", null))
+            .containsExactly(T_D_FOREIGN_BRANCH.toString());
+        // Der Austritt aus der Aufgabe bleibt fuer Namen weiterhin massgeblich.
+        assertThat(search(userS(), "ehemaliger", null)).isEmpty();
+      } finally {
+        jdbcTemplate.update(
+            "UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'ACTIVE' WHERE EXTERNALID IN (?, ?, ?)",
+            USER_M_REF.toString(),
+            USER_XA_REF.toString(),
+            USER_DG_REF.toString());
+      }
+    }
+  }
+
+  @Test
   @DisplayName("mehrfachtreffer_liefert_jede_aufgabe_genau_einmal")
   void mehrfachtreffer_liefert_jede_aufgabe_genau_einmal() throws Exception {
     // Seed: Teilnehmer "Alpha Eins" an der Dup-Aufgabe (dritte Trefferquelle).

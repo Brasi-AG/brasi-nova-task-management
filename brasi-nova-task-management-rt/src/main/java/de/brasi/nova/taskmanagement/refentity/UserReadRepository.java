@@ -74,6 +74,20 @@ public interface UserReadRepository extends NovaRepository<User> {
   List<User> findActiveByUuids(@Param("uuids") Collection<UUID> uuids);
 
   /**
+   * Namen-Snapshot fuer reine Anzeigen und Verlauf, einschliesslich ausgeschiedener Personen.
+   * Auswahl und Zielvalidierung verwenden weiterhin {@link #findActiveByUuids}.
+   *
+   * @param uuids Benutzer-UUIDs (nicht leer, sonst entstuende ein leeres {@code IN ()})
+   * @return bekannte Benutzer des aktuellen Mandanten in jedem Status
+   */
+  @NovaQuery(
+      value = "SELECT * FROM PROD_BENUTZER WHERE EXTERNALID IN (:uuids) AND TENANT_ID = :tenantId",
+      mssql =
+          "SELECT * FROM [dbo].[PROD_BENUTZER]"
+              + " WHERE EXTERNALID IN (:uuids) AND TENANT_ID = :tenantId")
+  List<User> findByUuidsAnyStatus(@Param("uuids") Collection<UUID> uuids);
+
+  /**
    * Erste Seite der Teilnehmer-Suche (kein Keyset-Praedikat).
    *
    * <p>Gibt maximal {@code limit} Eintraege zurueck. LIKE-Pattern wird nur angewendet, wenn {@code

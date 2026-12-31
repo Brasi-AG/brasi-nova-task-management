@@ -63,6 +63,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -200,6 +201,11 @@ class AssigneeServiceTest {
               }
               return users;
             });
+
+    // Beide Abfragen lesen hier dasselbe synthetische Verzeichnis aktiver Personen. Einzelne
+    // Regressionstests ergaenzen ausgeschiedene Personen nur fuer die Anzeige-Abfrage.
+    when(userReadRepository.findByUuidsAnyStatus(any()))
+        .thenAnswer(inv -> userReadRepository.findActiveByUuids(inv.getArgument(0)));
 
     // CurrentActor: Mandant + Benutzer
     final TenantInfo tenant = new TenantInfo(TENANT_UUID, TENANT_ID);
@@ -3325,6 +3331,7 @@ class AssigneeServiceTest {
             "findByTaskIdAndParticipantRef",
             "findByTaskIdAndUserRef",
             "findActiveByUuids",
+            "findByUuidsAnyStatus",
             "findActiveUserRefsByTaskId",
             "findArchiveReadersByTaskId");
     final Set<String> membershipWrites = Set.of("save", "record", "emit");
@@ -3386,6 +3393,7 @@ class AssigneeServiceTest {
           "findRowByUniqueKey",
           "findByTaskIdAndUserRef",
           "findActiveByUuids",
+          "findByUuidsAnyStatus",
           "findActiveUserRefsByTaskId",
           "findArchiveReadersByTaskId");
 
@@ -4171,6 +4179,48 @@ class AssigneeServiceTest {
     order.verify(taskHistoryService, times(2)).record(any(), any(), any(), any(), any());
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = EntityState.class,
+      names = {"DEACTIVE", "LOGICALDELETED"})
+  void unassigning_departed_person_keeps_history_name(final EntityState state) {
+    final Long taskId = 18090L;
+    final UUID taskUuid = UUID.randomUUID();
+    final Task task = taskWithId(taskId, taskUuid);
+    when(taskRepository.findByUuid(taskUuid.toString())).thenReturn(Optional.of(task));
+    final TaskParticipant removed = activeAssignee(taskId, ASSIGNEE_REF, false);
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true), removed));
+    when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ASSIGNEE_REF))
+        .thenReturn(List.of(removed));
+    final User departed = new User();
+    departed.setUuid(ASSIGNEE_REF);
+    departed.setTenantId(TENANT_ID);
+    departed.setFullName("Rolf Ausgeschieden");
+    departed.setEntityState(state);
+    org.mockito.Mockito.doReturn(List.of()).when(userReadRepository).findActiveByUuids(any());
+    org.mockito.Mockito.doReturn(List.of(departed))
+        .when(userReadRepository)
+        .findByUuidsAnyStatus(any());
+
+    service.updateAssignees(taskUuid, new AssigneeUpdateInput(Set.of(ACTOR_REF)));
+
+    verify(taskHistoryService)
+        .record(taskId, TENANT_ID, ACTOR_REF, I180_UNASSIGNED, "Rolf Ausgeschieden");
+    verify(userReadRepository).findByUuidsAnyStatus(any());
+    assertThat(removed.getExitKind()).isEqualTo(ExitKind.UNSUBSCRIBED);
+    org.mockito.Mockito.clearInvocations(participantQueryRepository, taskHistoryService);
+    when(participantQueryRepository.findActiveAssigneesByTaskId(taskId))
+        .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
+    assertThatThrownBy(
+            () ->
+                service.updateAssignees(
+                    taskUuid, new AssigneeUpdateInput(Set.of(ACTOR_REF, ASSIGNEE_REF))))
+        .isInstanceOf(EntityValidationException.class);
+    verify(participantQueryRepository, never()).save(any(TaskParticipant.class));
+    verify(taskHistoryService, never()).record(any(), any(), any(), any(), any());
+  }
+
   @Test
   @DisplayName(
       "i180_put_ersteller_de_assign: der Ersteller, der im PUT nur de-assignt wird (kein Austritt),"
@@ -4797,7 +4847,10 @@ class AssigneeServiceTest {
    */
   private static void assertI180HistoryOrder(final List<String> calls, final int expectedRecords) {
     assertReadsBeforeFirstWriteOnly(calls);
-    final int lastNameRead = calls.lastIndexOf("UserReadRepository#findActiveByUuids");
+    final int lastNameRead =
+        Math.max(
+            calls.lastIndexOf("UserReadRepository#findActiveByUuids"),
+            calls.lastIndexOf("UserReadRepository#findByUuidsAnyStatus"));
     final int firstPersonWrite = calls.indexOf("TaskParticipantQueryRepository#save");
     final int firstRecord = calls.indexOf("TaskHistoryService#record");
     final int lastRecord = calls.lastIndexOf("TaskHistoryService#record");
@@ -5838,6 +5891,14 @@ class AssigneeServiceTest {
     when(firmReadRepository.findUuidByTenantId(FIRM_X_ID)).thenReturn(Optional.empty());
     when(firmReadRepository.findTenantIdByUuidAnyStatus(FIRM_X_UUID))
         .thenReturn(Optional.of(FIRM_X_ID));
+    final User departed = new User();
+    departed.setUuid(FOREIGN_REF);
+    departed.setTenantId(FIRM_X_ID);
+    departed.setFullName(FOREIGN_NAME);
+    departed.setEntityState(EntityState.DEACTIVE);
+    org.mockito.Mockito.doReturn(List.of(departed))
+        .when(userReadRepository)
+        .findByUuidsAnyStatus(any());
     when(participantQueryRepository.findByTaskIdAndParticipantRef(taskId, ACTOR_REF))
         .thenReturn(List.of(activeAssignee(taskId, ACTOR_REF, true)));
     final TaskParticipant target = foreignRow(taskId, true);
@@ -5850,7 +5911,7 @@ class AssigneeServiceTest {
     assertThat(target.isAssigneeFlag()).isFalse();
     verify(participantQueryRepository).save(target);
     verify(taskHistoryService)
-        .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_REF.toString());
+        .record(taskId, TENANT_ID, ACTOR_REF, HISTORY_PARTICIPANT_REMOVED, FOREIGN_NAME);
     verify(taskRepository).save(task);
   }
 

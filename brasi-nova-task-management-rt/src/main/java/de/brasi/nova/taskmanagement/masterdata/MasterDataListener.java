@@ -55,8 +55,10 @@ public class MasterDataListener {
         return;
       }
       signal = guard.parse(message, kind);
-    } catch (final JMSException | RuntimeException ignored) {
-      log.warn("Stammdaten-Signal mit unlesbaren Headern verworfen.");
+    } catch (final JMSException | RuntimeException failure) {
+      log.warn(
+          "Stammdaten-Signal mit unlesbaren Headern verworfen; Ausnahmeklassen: {}.",
+          MasterDataFailureLog.exceptionTypes(failure));
       return;
     }
     signal.ifPresent(

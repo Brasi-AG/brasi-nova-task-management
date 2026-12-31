@@ -234,16 +234,16 @@ public interface TaskKeysetQueryRepository extends BaseTaskRepository {
    * Mandanten sichtbar ist, siehe {@code visibleTagOwnerIds}; die Sichtbarkeit ist graphbasiert und
    * wird vom Service ermittelt, nicht in SQL) oder {@code VOLLER_NAME} eines aktiven
    * PERSON-Teilnehmers der Aufgabe, auch eines fremden aus einer anderen Firma (Name aus dem
-   * Benutzerstamm seiner Firma {@code PARTICIPANT_TENANT_ID}). Ausgetretene Teilnehmer treffen
-   * nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}), der auch nach dem Austritt
-   * trifft, ein fremder Ersteller ebenso (Zugewiesene/Beteiligte nur ohne Austritt - wie {@code
-   * createdById}/{@code assigneeIds}/{@code participantIds} der Anreicherung). In beiden
-   * Suchzweigen ({@code TaskKeysetSql.OWN_MATCH} und {@code FOREIGN_MATCH}) zaehlt eine Zeile mit
-   * der UUID des Anfragers aus einer anderen Firma als seinem Kontext-Mandanten nicht. Tags und
-   * Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe hoechstens einmal erscheint und
-   * {@code TOP}/Keyset vollstaendige Seiten liefern (keine Nachfilterung im Service). Vergleich
-   * case-insensitiv ueber {@code LOWER(...)} gegen das klein geschriebene, mit {@code !} escapte
-   * Muster ({@code ESCAPE '!'}).
+   * Benutzerstamm seiner Firma {@code PARTICIPANT_TENANT_ID}, in jedem Benutzerstatus).
+   * Ausgetretene Teilnehmer treffen nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}),
+   * der auch nach dem Austritt trifft, ein fremder Ersteller ebenso (Zugewiesene/Beteiligte nur
+   * ohne Austritt - wie {@code createdById}/{@code assigneeIds}/{@code participantIds} der
+   * Anreicherung). In beiden Suchzweigen ({@code TaskKeysetSql.OWN_MATCH} und {@code
+   * FOREIGN_MATCH}) zaehlt eine Zeile mit der UUID des Anfragers aus einer anderen Firma als seinem
+   * Kontext-Mandanten nicht. Tags und Teilnehmer laufen ueber {@code EXISTS}, damit jede Aufgabe
+   * hoechstens einmal erscheint und {@code TOP}/Keyset vollstaendige Seiten liefern (keine
+   * Nachfilterung im Service). Vergleich case-insensitiv ueber {@code LOWER(...)} gegen das klein
+   * geschriebene, mit {@code !} escapte Muster ({@code ESCAPE '!'}).
    *
    * <p><b>Konsistenzgrenze (bewusst):</b> Titel und Beschreibung sind an das Wasserzeichen
    * gebunden: jede Aenderung per Patch setzt {@code LAST_ACTIVITY_AT} neu (faellt aus {@code <=

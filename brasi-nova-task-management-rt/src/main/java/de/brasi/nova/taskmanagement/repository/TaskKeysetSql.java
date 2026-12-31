@@ -148,7 +148,7 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
+            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
@@ -174,7 +174,7 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
+            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
@@ -407,7 +407,7 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
+            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
@@ -433,7 +433,7 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID AND b.ENTITY_STATUS = 'ACTIVE'"
+            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
