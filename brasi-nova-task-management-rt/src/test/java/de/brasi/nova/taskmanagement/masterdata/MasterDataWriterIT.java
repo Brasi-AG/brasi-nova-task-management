@@ -403,6 +403,7 @@ class MasterDataWriterIT {
               .containsExactly("Anna Test");
           assertThat(users.findFirstPage(null, 50)).isEmpty();
           assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
+          return null;
         });
     assertThat(
             jdbc.queryForObject(
