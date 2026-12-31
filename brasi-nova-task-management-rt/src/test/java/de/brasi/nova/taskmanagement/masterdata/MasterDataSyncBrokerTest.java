@@ -148,6 +148,7 @@ class MasterDataSyncBrokerTest {
             MasterDataResyncJob.class)
         .withPropertyValues(
             "task-management.master-data-sync.enabled=" + enabled,
+            "ksf.sequence.default.tenant-id=709",
             "ksf.event.profile=" + PROFILE,
             "spring.jms.listener.auto-startup=false",
             "task-management.division-sync.enabled=false",

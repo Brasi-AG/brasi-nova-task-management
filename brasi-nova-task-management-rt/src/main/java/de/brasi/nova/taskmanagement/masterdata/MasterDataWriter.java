@@ -31,7 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class MasterDataWriter {
 
-  static final String TECHNICAL_TENANT_ID_PROPERTY = "${ksf.sequence.default.tenant-id:1000000001}";
+  static final String TECHNICAL_TENANT_ID_PROPERTY = "${ksf.sequence.default.tenant-id}";
 
   public enum Outcome {
     APPLIED,
