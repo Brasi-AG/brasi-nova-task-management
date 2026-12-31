@@ -92,6 +92,22 @@ public final class RefSchemaItDb {
     return dbName;
   }
 
+  /**
+   * Hebt die globale Eindeutigkeit der Benutzer-UUID nur fuer Mehrfirmen-Beteiligungstests auf.
+   *
+   * <p>ForeignProviderTagIT, InboxArchiveSearchIT und ParticipantRemoveByFirmIT pruefen bewusst
+   * dieselbe Personen-UUID in mehreren Firmen. Das echte Schema laesst diese Mehrfirmen-Beteiligung
+   * derzeit nicht zu. Die Abweichung ist ausschliesslich fuer diese drei Testklassen in ihrer
+   * jeweils eigenen Wegwerf-DB vorgesehen; sie rufen den Helfer vor ihrem Seed auf. Das
+   * Referenzschema bleibt in der Vorgabe streng. Entfernt wird nur {@code UX_PBN_EXTERNALID}.
+   *
+   * @param jdbc Zugriff auf die isolierte Wegwerf-DB der aufrufenden Testklasse
+   */
+  public static void allowSharedUserUuidsForMultiFirmTests(final JdbcTemplate jdbc) {
+    ensureSafeName(jdbc.queryForObject("SELECT DB_NAME()", String.class));
+    jdbc.execute("ALTER TABLE [dbo].[PROD_BENUTZER] DROP CONSTRAINT [UX_PBN_EXTERNALID]");
+  }
+
   /** DataSource auf die Wegwerf-DB. */
   public static HikariDataSource throwawayDataSource(final String dbName, final int maxPoolSize) {
     ensureSafeName(dbName);

@@ -184,6 +184,7 @@ class ParticipantRemoveByFirmIT {
 
   @BeforeAll
   static void seedPrerequisites(@Autowired JdbcTemplate jt) {
+    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirm(jt, TENANT_D_ID, TENANT_D_UUID);
     seedFirm(jt, TENANT_X_ID, TENANT_X_UUID);
     seedFirm(jt, TENANT_Y_ID, TENANT_Y_UUID);

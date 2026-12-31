@@ -227,6 +227,7 @@ class ForeignProviderTagIT {
 
   @BeforeAll
   static void seedPrerequisites(@Autowired final JdbcTemplate jt) {
+    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirmaIfAbsent(jt, TENANT_D_ID, TENANT_D_UUID);
     seedFirmaIfAbsent(jt, TENANT_X_ID, TENANT_X_UUID);
     seedFirmaIfAbsent(jt, TENANT_W_ID, TENANT_W_UUID);

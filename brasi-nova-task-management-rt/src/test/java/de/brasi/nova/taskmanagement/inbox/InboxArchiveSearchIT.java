@@ -322,6 +322,7 @@ class InboxArchiveSearchIT {
    */
   @BeforeAll
   static void seed(@Autowired final JdbcTemplate jt) {
+    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirmaIfAbsent(jt, TENANT_ID, TENANT_UUID);
     seedBenutzer(jt, USER_S_DB_ID, USER_S_REF, USER_S_LOGIN, "Sabine Suchende");
     seedBenutzer(jt, USER_M_DB_ID, USER_M_REF, USER_M_LOGIN, "Mara Mustermann");
