@@ -1,5 +1,7 @@
 package de.brasi.nova.taskmanagement.refentity;
 
+import de.brasi.nova.taskmanagement.repository.MasterDataResyncRow;
+import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import io.keel.framework.api.repository.NovaRepository;
 import java.util.Collection;
@@ -9,9 +11,9 @@ import java.util.UUID;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Read-only-Repository fuer {@link User} (PROD_BENUTZER). Tenant-scoped: {@code :tenantId} wird vom
- * KSF-Framework automatisch gebunden (kein tenantId-Parameter in der Methode). Kein Scaffold; keine
- * Schreibpfade.
+ * KSF-Repository fuer {@link User} (PROD_BENUTZER). Tenant-scoped: {@code :tenantId} wird vom
+ * KSF-Framework automatisch gebunden (kein tenantId-Parameter in der Methode). Kein Scaffold;
+ * schreiben darf nur der Stammdaten-Abgleich.
  */
 public interface UserReadRepository extends NovaRepository<User> {
 
@@ -30,6 +32,22 @@ public interface UserReadRepository extends NovaRepository<User> {
           "SELECT * FROM [dbo].[PROD_BENUTZER] WHERE LOGIN_NAME = :loginName"
               + " AND TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'")
   Optional<User> findByLoginName(String loginName);
+
+  /** Login-Konflikte gelten auch fuer inaktive und geloeschte Mitarbeiter. */
+  @NovaQuery(
+      value = "SELECT * FROM PROD_BENUTZER WHERE LOGIN_NAME = :loginName AND TENANT_ID = :tenantId",
+      mssql = "SELECT * FROM [dbo].[PROD_BENUTZER]"
+          + " WHERE LOGIN_NAME = :loginName AND TENANT_ID = :tenantId")
+  Optional<User> findByLoginNameAnyStatus(@Param("loginName") String loginName);
+
+  /** Nachtlauf: alle bekannten Mitarbeiter samt Firmen-UUID, in jedem Status beider Tabellen. */
+  @GlobalQuery(reason = "Stammdaten-Nachtlauf unter runAsSystem; liefert nur UUIDs in jedem Status.")
+  @NovaQuery(
+      value = "SELECT f.EXTERNALID AS tenantRef, b.EXTERNALID AS sourceRef FROM PROD_BENUTZER b"
+          + " JOIN PROD_FIRMA f ON f.ID = b.TENANT_ID ORDER BY b.ID",
+      mssql = "SELECT f.EXTERNALID AS tenantRef, b.EXTERNALID AS sourceRef FROM [dbo].[PROD_BENUTZER] b"
+          + " JOIN [dbo].[PROD_FIRMA] f ON f.ID = b.TENANT_ID ORDER BY b.ID")
+  List<MasterDataResyncRow> findAllForMasterDataResync();
 
   /**
    * Liefert die aktiven Benutzer des aktuellen Mandanten, deren EXTERNALID in {@code uuids} liegt
@@ -108,7 +126,7 @@ public interface UserReadRepository extends NovaRepository<User> {
       @Param("limit") int limit);
 
   /**
-   * Liefert die distinkten aktiven, nicht ausgetretenen Teilnehmer-Benutzer der angegebenen
+   * Liefert die distinkten Benutzer aktiver, nicht ausgetretener Beteiligungen der angegebenen
    * Aufgaben ("Seiten-Teilnehmer" fuer den Snapshot, arch-v2 §2.1). JOIN ueber {@code
    * TASK_PARTICIPANT.PARTICIPANT_REF = PROD_BENUTZER.EXTERNALID}; gefiltert auf aktive, nicht
    * ausgetretene Teilnehmer ({@code EXIT_KIND IS NULL}, {@code ENTITY_STATUS='ACTIVE'}). {@code
@@ -124,7 +142,7 @@ public interface UserReadRepository extends NovaRepository<User> {
    * Collection wird von {@code NamedParameterJdbcTemplate} fuer {@code IN (:taskIds)} expandiert.
    *
    * @param taskIds interne Aufgaben-IDs der aktuellen Seite (nicht leer)
-   * @return distinkte aktive Teilnehmer-Benutzer, geordnet nach EXTERNALID ASC
+   * @return Benutzer in jedem Status, damit Namen ausgeschiedener Personen sichtbar bleiben
    */
   @NovaQuery(
       value =
@@ -134,7 +152,6 @@ public interface UserReadRepository extends NovaRepository<User> {
               + " AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
               + " AND p.TASK_ID IN (:taskIds)"
               + " AND p.EXIT_KIND IS NULL AND p.ENTITY_STATUS = 'ACTIVE'"
-              + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " ORDER BY b.EXTERNALID ASC",
       mssql =
           "SELECT DISTINCT b.* FROM [dbo].[PROD_BENUTZER] b"
@@ -143,12 +160,11 @@ public interface UserReadRepository extends NovaRepository<User> {
               + " AND p.PARTICIPANT_TENANT_ID = :tenantId AND p.PARTICIPANT_KIND = 'PERSON'"
               + " AND p.TASK_ID IN (:taskIds)"
               + " AND p.EXIT_KIND IS NULL AND p.ENTITY_STATUS = 'ACTIVE'"
-              + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " ORDER BY b.EXTERNALID ASC")
   List<User> findActiveParticipantsForTasks(@Param("taskIds") Collection<Long> taskIds);
 
   /**
-   * Fremde aktive Teilnehmer der Seiten-Aufgaben (Intake #153, Thema 5 Teil 2): Gegenstueck zu
+   * Benutzer aktiver fremder Beteiligungen der Seiten-Aufgaben, unabhaengig vom Benutzerstatus:
    * {@link #findActiveParticipantsForTasks} fuer PERSON-Zeilen mit {@code PARTICIPANT_TENANT_ID}
    * ungleich dem Mandanten der Aufgabe. Die Person steht im Benutzerstamm ihrer Firma, daher {@code
    * b.TENANT_ID = p.PARTICIPANT_TENANT_ID}; die Teilnehmerzeile bleibt an {@code :tenantId}
@@ -157,7 +173,7 @@ public interface UserReadRepository extends NovaRepository<User> {
    * taskIds} nie leer (MSSQL {@code IN ()}).
    *
    * @param taskIds interne Aufgaben-IDs im Kontext-Mandanten (nicht leer)
-   * @return distinkte aktive fremde Teilnehmer-Benutzer, geordnet nach EXTERNALID ASC
+   * @return distinkte fremde Benutzer in jedem Status, geordnet nach EXTERNALID ASC
    */
   @NovaQuery(
       value =
@@ -168,7 +184,6 @@ public interface UserReadRepository extends NovaRepository<User> {
               + " AND p.PARTICIPANT_KIND = 'PERSON'"
               + " AND p.TASK_ID IN (:taskIds)"
               + " AND p.EXIT_KIND IS NULL AND p.ENTITY_STATUS = 'ACTIVE'"
-              + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " ORDER BY b.EXTERNALID ASC",
       mssql =
           "SELECT DISTINCT b.* FROM [dbo].[PROD_BENUTZER] b"
@@ -178,7 +193,6 @@ public interface UserReadRepository extends NovaRepository<User> {
               + " AND p.PARTICIPANT_KIND = 'PERSON'"
               + " AND p.TASK_ID IN (:taskIds)"
               + " AND p.EXIT_KIND IS NULL AND p.ENTITY_STATUS = 'ACTIVE'"
-              + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " ORDER BY b.EXTERNALID ASC")
   List<User> findActiveForeignParticipantsForTasks(@Param("taskIds") Collection<Long> taskIds);
 }

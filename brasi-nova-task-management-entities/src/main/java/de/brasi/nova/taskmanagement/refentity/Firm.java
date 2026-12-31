@@ -5,17 +5,18 @@ import io.keel.framework.api.annotation.db.NovaColumn;
 import io.keel.framework.api.annotation.db.NovaFkScope;
 import io.keel.framework.api.annotation.db.NovaQClass;
 import io.keel.framework.api.annotation.db.NovaTable;
+import io.keel.framework.api.annotation.db.NovaTenantRoot;
 import io.keel.framework.api.model.NovaValidityEntity;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Read-only-Mapping der gemeinsamen Referenztabelle PROD_FIRMA (Mandant). Wird ausschliesslich als
- * {@code ksf.web-security.tenant.entity-class} benoetigt (UUID-&gt;ID-Aufloesung im Filter) und
- * darf nicht geschrieben werden. Kein Scaffold.
+ * Lokaler Firmenstamm und Mandantenwurzel. Der Stammdaten-Abgleich schreibt ausschliesslich ueber
+ * KSF; die EXTERNALID kommt aus Application, die interne Id aus der lokalen Sequenz. Kein Scaffold.
  */
 @NovaTable(name = "PROD_FIRMA")
+@NovaTenantRoot
 @NovaQClass(QFirm.class)
 @Getter
 @Setter
@@ -35,10 +36,6 @@ public class Firm extends NovaValidityEntity<Firm> {
   /** Kuerzel (PROD_FIRMA.KUERZEL). */
   @NovaColumn(name = "KUERZEL")
   private String abbreviation;
-
-  /** Diamant-Mandantennummer (PROD_FIRMA.DIAMAND_MANDANT_NR). */
-  @NovaColumn(name = "DIAMAND_MANDANT_NR")
-  private Integer diamandMandantNr;
 
   /**
    * Verarbeitende Firma-ID (PROD_FIRMA.PROCESSING_FIRM_ID); global-scoped (systemweiter FK auf

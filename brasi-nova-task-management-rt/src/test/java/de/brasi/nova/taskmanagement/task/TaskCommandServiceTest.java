@@ -4106,7 +4106,7 @@ class TaskCommandServiceTest {
     final de.brasi.nova.taskmanagement.refentity.FirmReadRepository firms =
         org.mockito.Mockito.mock(de.brasi.nova.taskmanagement.refentity.FirmReadRepository.class);
     org.mockito.Mockito.lenient()
-        .when(firms.findUuidByTenantId(org.mockito.ArgumentMatchers.anyLong()))
+        .when(firms.findUuidByTenantIdAnyStatus(org.mockito.ArgumentMatchers.anyLong()))
         .thenReturn(java.util.Optional.of(java.util.UUID.randomUUID()));
     return new de.brasi.nova.taskmanagement.participant.PersonalScope(
         firms, inboxGenerationService, inboxSignalService, notificationService);

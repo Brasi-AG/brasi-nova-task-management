@@ -1,5 +1,6 @@
 package de.brasi.nova.taskmanagement.refentity;
 
+import de.brasi.nova.taskmanagement.repository.MasterDataResyncRow;
 import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import io.keel.framework.api.repository.NovaRepository;
@@ -10,9 +11,9 @@ import java.util.UUID;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Read-only-Repository fuer {@link Firm} (PROD_FIRMA). Pflicht fuer den {@code
+ * KSF-Repository fuer {@link Firm} (PROD_FIRMA). Pflicht fuer den {@code
  * CachingIdMappingService}: ohne registriertes {@code NovaRepository<Firm>} wirft er beim Start
- * "Kein NovaRepository registriert". Keine Schreibpfade.
+ * "Kein NovaRepository registriert". Schreiben darf nur der Stammdaten-Abgleich.
  */
 public interface FirmReadRepository extends NovaRepository<Firm> {
 
@@ -115,4 +116,18 @@ public interface FirmReadRepository extends NovaRepository<Firm> {
       value = "SELECT ID FROM PROD_FIRMA WHERE EXTERNALID = :uuid",
       mssql = "SELECT ID FROM [dbo].[PROD_FIRMA] WHERE EXTERNALID = :uuid")
   Optional<Long> findTenantIdByUuidAnyStatus(@Param("uuid") UUID uuid);
+
+  /** UUID einer bekannten Firma in jedem Status fuer bestehende persoenliche Schreibungen. */
+  @GlobalQuery(reason = "Bestehende Aufgaben muessen auch bei inaktiver Firma persoenliche Zeilen schreiben koennen.")
+  @NovaQuery(
+      value = "SELECT EXTERNALID FROM PROD_FIRMA WHERE ID = :firmId",
+      mssql = "SELECT EXTERNALID FROM [dbo].[PROD_FIRMA] WHERE ID = :firmId")
+  Optional<UUID> findUuidByTenantIdAnyStatus(@Param("firmId") Long firmId);
+
+  /** Nachtlauf: alle bekannten Firmen, ausdruecklich auch inaktive und geloeschte. */
+  @GlobalQuery(reason = "Stammdaten-Nachtlauf unter runAsSystem; liefert nur UUIDs in jedem Status.")
+  @NovaQuery(
+      value = "SELECT EXTERNALID AS tenantRef, EXTERNALID AS sourceRef FROM PROD_FIRMA ORDER BY ID",
+      mssql = "SELECT EXTERNALID AS tenantRef, EXTERNALID AS sourceRef FROM [dbo].[PROD_FIRMA] ORDER BY ID")
+  List<MasterDataResyncRow> findAllForMasterDataResync();
 }

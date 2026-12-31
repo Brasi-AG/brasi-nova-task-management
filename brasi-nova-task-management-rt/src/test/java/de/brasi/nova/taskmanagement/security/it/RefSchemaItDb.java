@@ -257,15 +257,15 @@ public final class RefSchemaItDb {
           [ID]                            bigint          NOT NULL,
           [ENTITY_STATUS]                 nvarchar(255)   NOT NULL,
           [GUELTIG_BIS]                   date            NULL,
-          [GUELTIG_VON]                   date            NULL,
-          [ANGELEGT_VON]                  nvarchar(255)   NULL,
+          [GUELTIG_VON]                   date            NOT NULL DEFAULT (CAST(GETDATE() AS date)),
+          [ANGELEGT_VON]                  nvarchar(255)   NOT NULL DEFAULT ('IT-SEED'),
           [AKTUALISIERT_VON]              nvarchar(255)   NULL,
           [GELOESCHT_VON]                 nvarchar(255)   NULL,
-          [ANGELEGT_AM]                   datetime2       NULL,
+          [ANGELEGT_AM]                   datetime2       NOT NULL DEFAULT (GETDATE()),
           [AKTUALISIERT_AM]               datetime2       NULL,
           [GELOESCHT_AM]                  datetime2       NULL,
           [EXTERNALID]                    uniqueidentifier NOT NULL,
-          [NAME]                          nvarchar(255)   NULL,
+          [NAME]                          nvarchar(255)   NOT NULL DEFAULT ('IT-Firma'),
           [KURZNAME]                      nvarchar(255)   NULL,
           [KUERZEL]                       nvarchar(255)   NULL,
           [VERSION]                       int             NOT NULL DEFAULT 1,
@@ -273,27 +273,34 @@ public final class RefSchemaItDb {
           [DIAMAND_MANDANT_NR]            int             NULL,
           [PROCESSING_FIRM_ID]            bigint          NULL,
           [EFFECTIVE_PROCESSOR_FIRM_ID_REF] AS (COALESCE([PROCESSING_FIRM_ID], [ID])) PERSISTED,
-          CONSTRAINT [PK_PROD_FIRMA] PRIMARY KEY ([ID])
+          CONSTRAINT [PK_PROD_FIRMA] PRIMARY KEY ([ID]),
+          CONSTRAINT [UX_PF_EXTERNALID] UNIQUE ([EXTERNALID])
         )
         """);
+
+    // Ausgangslage vor V21: auch NULL ist in diesem Index nur einmal erlaubt.
+    jdbc.execute("CREATE UNIQUE INDEX UX_PF_DIAMANT_MANDANT"
+        + " ON [dbo].[PROD_FIRMA] (DIAMAND_MANDANT_NR)");
 
     jdbc.execute(
         """
         CREATE TABLE [dbo].[PROD_BENUTZER] (
           [ID]                  bigint          NOT NULL,
-          [VOLLER_NAME]         nvarchar(255)   NULL,
-          [LOGIN_NAME]          nvarchar(255)   NULL,
+          [VOLLER_NAME]         nvarchar(255)   NOT NULL DEFAULT ('IT-Person'),
+          [LOGIN_NAME]          nvarchar(255)   NOT NULL DEFAULT (CONVERT(nvarchar(36), NEWID())),
           [ENTITY_STATUS]       nvarchar(255)   NOT NULL,
-          [ANGELEGT_VON]        nvarchar(255)   NULL,
+          [ANGELEGT_VON]        nvarchar(255)   NOT NULL DEFAULT ('IT-SEED'),
           [AKTUALISIERT_VON]    nvarchar(255)   NULL,
           [GELOESCHT_VON]       nvarchar(255)   NULL,
-          [ANGELEGT_AM]         datetime2       NULL,
+          [ANGELEGT_AM]         datetime2       NOT NULL DEFAULT (GETDATE()),
           [AKTUALISIERT_AM]     datetime2       NULL,
           [GELOESCHT_AM]        datetime2       NULL,
           [EXTERNALID]          uniqueidentifier NOT NULL,
           [VERSION]             int             NOT NULL DEFAULT 1,
           [TENANT_ID]           bigint          NOT NULL,
-          CONSTRAINT [PK_PROD_BENUTZER] PRIMARY KEY ([ID])
+          CONSTRAINT [PK_PROD_BENUTZER] PRIMARY KEY ([ID]),
+          CONSTRAINT [UX_PBN_EXTERNALID] UNIQUE ([EXTERNALID]),
+          CONSTRAINT [UX_PBN_LOGIN_NAME] UNIQUE ([TENANT_ID], [LOGIN_NAME])
         )
         """);
   }

@@ -13,9 +13,9 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Read-only-Mapping der gemeinsamen Referenztabelle PROD_BENUTZER (Systembenutzer). ID kommt vom
- * Core-Service (MANUAL). Wird fuer Teilnehmer-Suche und Assignee-UUID-Validierung verwendet. Kein
- * Scaffold; keine Schreibpfade.
+ * Lokaler Mitarbeiterstamm fuer Teilnehmer-Suche und bestehende Aufgaben. Der Stammdaten-Abgleich
+ * ordnet ausschliesslich ueber EXTERNALID zu; neue interne Ids kommen aus der lokalen Sequenz.
+ * Kein Scaffold.
  */
 @NovaTable(name = "PROD_BENUTZER")
 @NovaQClass(QUser.class)
@@ -26,8 +26,8 @@ public class User extends NovaEntity<User> {
 
   private static final long serialVersionUID = 1L;
 
-  /** Interne ID, kommt vom Core-Service (MANUAL). */
-  @NovaId(strategy = IdGenerationStrategy.MANUAL)
+  /** Interne Id aus der Sequenz von Task-Management; bestehende Ids bleiben erhalten. */
+  @NovaId(strategy = IdGenerationStrategy.SEQUENCE)
   @NovaColumn(name = DBEntityDescriptor.ID_FIELD, nullable = false)
   protected Long id;
 

@@ -50,11 +50,20 @@ public record DivisionSyncProperties(
     if (!enabled) {
       return;
     }
+    validateSettings(eventProfile, true);
+  }
+
+  /** Prueft den gemeinsamen S2S-Zugang auch fuer andere eingeschaltete Consumer. */
+  public void requireConnectionSettings(final String eventProfile) {
+    validateSettings(eventProfile, false);
+  }
+
+  private void validateSettings(final String eventProfile, final boolean includeSubscription) {
     final List<String> missing = new ArrayList<>();
-    if (isBlank(destination)) {
+    if (includeSubscription && isBlank(destination)) {
       missing.add(PREFIX + ".destination");
     }
-    if (isBlank(subscriptionName)) {
+    if (includeSubscription && isBlank(subscriptionName)) {
       missing.add(PREFIX + ".subscription-name");
     }
     if (isBlank(applicationBaseUrl)) {
@@ -77,9 +86,7 @@ public record DivisionSyncProperties(
     }
     if (!missing.isEmpty()) {
       throw new IllegalStateException(
-          "Abteilungs-Abgleich ist eingeschaltet ("
-              + PREFIX
-              + ".enabled=true), aber diese Schlüssel fehlen: "
+          "S2S-Abgleich ist eingeschaltet, aber diese Schlüssel fehlen: "
               + String.join(", ", missing));
     }
   }
