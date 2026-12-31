@@ -54,7 +54,17 @@ public final class RefSchemaItDb {
 
   /** Basis-DataSource (databaseName=master) fuer CREATE/DROP. */
   public static HikariDataSource masterDataSource() {
-    return hikari(RefSchemaItEnv.masterUrl(), 1);
+    return masterDataSource(1);
+  }
+
+  /**
+   * Basis-DataSource (databaseName=master) mit konfigurierbarer maximaler Poolgroesse.
+   *
+   * @param maxPoolSize maximale Anzahl Verbindungen im Pool
+   * @return DataSource auf die master-DB
+   */
+  public static HikariDataSource masterDataSource(final int maxPoolSize) {
+    return hikari(RefSchemaItEnv.masterUrl(), maxPoolSize);
   }
 
   /** Eindeutiger Wegwerf-DB-Name pro Lauf; kollisionsfrei bei parallelen Laeufen. */
