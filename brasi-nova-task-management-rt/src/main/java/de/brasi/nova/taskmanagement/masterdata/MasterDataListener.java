@@ -13,27 +13,36 @@ import org.springframework.stereotype.Component;
 
 /** Empfang ohne Body-Deserialisierung; nur Verarbeitungsfehler fuehren zur erneuten Zustellung. */
 @Component
-@ConditionalOnProperty(prefix = "task-management.master-data-sync", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+    prefix = "task-management.master-data-sync",
+    name = "enabled",
+    havingValue = "true")
 public class MasterDataListener {
   private static final Logger log = LoggerFactory.getLogger(MasterDataListener.class);
   private final NovaEventProfileGuard profile;
   private final MasterDataSignalGuard guard;
   private final MasterDataProcessor processor;
 
-  public MasterDataListener(final NovaEventProfileGuard profile, final MasterDataSignalGuard guard,
+  public MasterDataListener(
+      final NovaEventProfileGuard profile,
+      final MasterDataSignalGuard guard,
       final MasterDataProcessor processor) {
     this.profile = profile;
     this.guard = guard;
     this.processor = processor;
   }
 
-  @JmsListener(destination = "jms.queue.brasi-nova.${ksf.event.profile}.task-management.companies.CompanyChanged",
+  @JmsListener(
+      destination =
+          "jms.queue.brasi-nova.${ksf.event.profile}.task-management.companies.CompanyChanged",
       containerFactory = "masterDataListenerFactory")
   public void onCompany(final Message message) {
     handle(message, Kind.FIRM);
   }
 
-  @JmsListener(destination = "jms.queue.brasi-nova.${ksf.event.profile}.task-management.employees.EmployeeChanged",
+  @JmsListener(
+      destination =
+          "jms.queue.brasi-nova.${ksf.event.profile}.task-management.employees.EmployeeChanged",
       containerFactory = "masterDataListenerFactory")
   public void onEmployee(final Message message) {
     handle(message, Kind.EMPLOYEE);
@@ -50,6 +59,8 @@ public class MasterDataListener {
       log.warn("Stammdaten-Signal mit unlesbaren Headern verworfen.");
       return;
     }
-    signal.ifPresent(value -> processor.process(kind, value.tenantRef(), value.sourceRef(), value.deliveryAttempt()));
+    signal.ifPresent(
+        value ->
+            processor.process(kind, value.tenantRef(), value.sourceRef(), value.deliveryAttempt()));
   }
 }

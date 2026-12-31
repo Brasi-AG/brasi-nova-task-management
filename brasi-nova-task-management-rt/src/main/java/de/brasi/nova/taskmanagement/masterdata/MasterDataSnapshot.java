@@ -18,11 +18,19 @@ public final class MasterDataSnapshot {
   }
 
   @JsonIgnoreProperties(ignoreUnknown = true)
-  public record FirmSnapshot(UUID id, String name, String shortName, String abbreviation,
+  public record FirmSnapshot(
+      UUID id,
+      String name,
+      String shortName,
+      String abbreviation,
       @JsonProperty("modelState") State state) {}
 
   @JsonIgnoreProperties(ignoreUnknown = true)
-  public record EmployeeSnapshot(UUID id, String name, String firstName, String loginName,
+  public record EmployeeSnapshot(
+      UUID id,
+      String name,
+      String firstName,
+      String loginName,
       @JsonProperty("modelState") State state) {
     public String fullName() {
       return ((firstName == null ? "" : firstName.trim()) + " " + name.trim()).trim();

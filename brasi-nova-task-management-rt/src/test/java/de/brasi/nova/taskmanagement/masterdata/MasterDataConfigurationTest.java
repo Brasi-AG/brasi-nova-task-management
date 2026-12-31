@@ -15,16 +15,22 @@ class MasterDataConfigurationTest {
 
   @Test
   void default_switch_is_disabled() throws Exception {
-    final var properties = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application.properties"));
-    assertThat(properties.getProperty("task-management.master-data-sync.enabled")).isEqualTo("false");
+    final var properties =
+        PropertiesLoaderUtils.loadProperties(new ClassPathResource("application.properties"));
+    assertThat(properties.getProperty("task-management.master-data-sync.enabled"))
+        .isEqualTo("false");
   }
 
   @Test
   void enabled_master_data_consumer_checks_connection_even_when_division_consumer_is_off() {
-    final var properties = new DivisionSyncProperties(false, null, null, null, null, 5, null, null, null);
-    assertThatThrownBy(() -> new MasterDataJmsConfig().masterDataListenerFactory(
-        mock(ConnectionFactory.class), properties, "test"))
-        .isInstanceOf(IllegalStateException.class).hasMessageContaining("application-base-url")
+    final var properties =
+        new DivisionSyncProperties(false, null, null, null, null, 5, null, null, null);
+    assertThatThrownBy(
+            () ->
+                new MasterDataJmsConfig()
+                    .masterDataListenerFactory(mock(ConnectionFactory.class), properties, "test"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("application-base-url")
         .hasMessageContaining("oauth2.client-secret");
   }
 }

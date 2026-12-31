@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import de.brasi.nova.taskmanagement.refentity.Firm;
 import de.brasi.nova.taskmanagement.refentity.User;
-import io.keel.framework.api.annotation.db.NovaId;
 import io.keel.framework.api.annotation.db.NovaColumn;
+import io.keel.framework.api.annotation.db.NovaId;
 import io.keel.framework.api.annotation.db.NovaTenantRoot;
 import io.keel.framework.api.enums.IdGenerationStrategy;
 import java.lang.reflect.Field;
@@ -30,9 +30,12 @@ class MasterDataEntityTest {
 
   @Test
   void firm_does_not_map_diamant_tenant_number() {
-    assertThat(Arrays.stream(Firm.class.getDeclaredFields())
-        .map(field -> field.getAnnotation(NovaColumn.class)).filter(java.util.Objects::nonNull)
-        .map(NovaColumn::name)).doesNotContain("DIAMAND_MANDANT_NR");
+    assertThat(
+            Arrays.stream(Firm.class.getDeclaredFields())
+                .map(field -> field.getAnnotation(NovaColumn.class))
+                .filter(java.util.Objects::nonNull)
+                .map(NovaColumn::name))
+        .doesNotContain("DIAMAND_MANDANT_NR");
   }
 
   private static Field idField(final Class<?> type) throws NoSuchFieldException {

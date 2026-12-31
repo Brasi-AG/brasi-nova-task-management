@@ -36,17 +36,21 @@ public interface UserReadRepository extends NovaRepository<User> {
   /** Login-Konflikte gelten auch fuer inaktive und geloeschte Mitarbeiter. */
   @NovaQuery(
       value = "SELECT * FROM PROD_BENUTZER WHERE LOGIN_NAME = :loginName AND TENANT_ID = :tenantId",
-      mssql = "SELECT * FROM [dbo].[PROD_BENUTZER]"
-          + " WHERE LOGIN_NAME = :loginName AND TENANT_ID = :tenantId")
+      mssql =
+          "SELECT * FROM [dbo].[PROD_BENUTZER]"
+              + " WHERE LOGIN_NAME = :loginName AND TENANT_ID = :tenantId")
   Optional<User> findByLoginNameAnyStatus(@Param("loginName") String loginName);
 
   /** Nachtlauf: alle bekannten Mitarbeiter samt Firmen-UUID, in jedem Status beider Tabellen. */
-  @GlobalQuery(reason = "Stammdaten-Nachtlauf unter runAsSystem; liefert nur UUIDs in jedem Status.")
+  @GlobalQuery(
+      reason = "Stammdaten-Nachtlauf unter runAsSystem; liefert nur UUIDs in jedem Status.")
   @NovaQuery(
-      value = "SELECT f.EXTERNALID AS tenantRef, b.EXTERNALID AS sourceRef FROM PROD_BENUTZER b"
-          + " JOIN PROD_FIRMA f ON f.ID = b.TENANT_ID ORDER BY b.ID",
-      mssql = "SELECT f.EXTERNALID AS tenantRef, b.EXTERNALID AS sourceRef FROM [dbo].[PROD_BENUTZER] b"
-          + " JOIN [dbo].[PROD_FIRMA] f ON f.ID = b.TENANT_ID ORDER BY b.ID")
+      value =
+          "SELECT f.EXTERNALID AS tenantRef, b.EXTERNALID AS sourceRef FROM PROD_BENUTZER b"
+              + " JOIN PROD_FIRMA f ON f.ID = b.TENANT_ID ORDER BY b.ID",
+      mssql =
+          "SELECT f.EXTERNALID AS tenantRef, b.EXTERNALID AS sourceRef FROM [dbo].[PROD_BENUTZER] b"
+              + " JOIN [dbo].[PROD_FIRMA] f ON f.ID = b.TENANT_ID ORDER BY b.ID")
   List<MasterDataResyncRow> findAllForMasterDataResync();
 
   /**

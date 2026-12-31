@@ -23,12 +23,17 @@ public class MasterDataSignalGuard {
     final UUID source = uuid(message.getStringProperty(NovaEventHeaders.AGGREGATE_ID));
     final String eventName = kind == Kind.FIRM ? "CompanyChanged" : "EmployeeChanged";
     final String aggregateType = kind == Kind.FIRM ? "Firm" : "Employee";
-    if (event == null || tenant == null || source == null
+    if (event == null
+        || tenant == null
+        || source == null
         || !eventName.equals(message.getStringProperty(NovaEventHeaders.EVENT_NAME))
         || !aggregateType.equals(message.getStringProperty(NovaEventHeaders.AGGREGATE_TYPE))
         || !"FACT".equals(message.getStringProperty(NovaEventHeaders.SEMANTICS))) {
-      log.warn("Ungueltiges Stammdaten-Signal verworfen (Ereignis={}, Mandant={}, Objekt={}).",
-          event, tenant, source);
+      log.warn(
+          "Ungueltiges Stammdaten-Signal verworfen (Ereignis={}, Mandant={}, Objekt={}).",
+          event,
+          tenant,
+          source);
       return Optional.empty();
     }
     int attempt = 1;

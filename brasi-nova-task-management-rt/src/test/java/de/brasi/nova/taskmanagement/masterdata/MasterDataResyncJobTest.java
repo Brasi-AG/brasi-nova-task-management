@@ -28,14 +28,21 @@ class MasterDataResyncJobTest {
     final UUID failedCompany = UUID.randomUUID();
     final UUID person = UUID.randomUUID();
     final UUID failedPerson = UUID.randomUUID();
-    when(firms.findAllForMasterDataResync()).thenReturn(List.of(new MasterDataResyncRow(company, company)));
-    when(users.findAllForMasterDataResync()).thenReturn(List.of(new MasterDataResyncRow(company, person)));
-    when(states.findFailures(1000000001L)).thenReturn(List.of(
-        failure(Kind.FIRM, company, company), failure(Kind.FIRM, failedCompany, failedCompany),
-        failure(Kind.EMPLOYEE, company, person), failure(Kind.EMPLOYEE, company, failedPerson)));
+    when(firms.findAllForMasterDataResync())
+        .thenReturn(List.of(new MasterDataResyncRow(company, company)));
+    when(users.findAllForMasterDataResync())
+        .thenReturn(List.of(new MasterDataResyncRow(company, person)));
+    when(states.findFailures(1000000001L))
+        .thenReturn(
+            List.of(
+                failure(Kind.FIRM, company, company),
+                    failure(Kind.FIRM, failedCompany, failedCompany),
+                failure(Kind.EMPLOYEE, company, person),
+                    failure(Kind.EMPLOYEE, company, failedPerson)));
     // Ein nicht speicherbarer Fehler darf den restlichen Nachtlauf nicht abbrechen.
     doThrow(new IllegalStateException("synthetischer Fehler"))
-        .when(processor).resync(Kind.FIRM, company, company);
+        .when(processor)
+        .resync(Kind.FIRM, company, company);
     new MasterDataResyncJob(firms, users, states, processor, 1000000001L).run();
     final var order = inOrder(processor);
     order.verify(processor).resync(Kind.FIRM, company, company);
@@ -45,7 +52,8 @@ class MasterDataResyncJobTest {
     order.verifyNoMoreInteractions();
   }
 
-  private static TaskMasterDataSyncState failure(final Kind kind, final UUID tenant, final UUID ref) {
+  private static TaskMasterDataSyncState failure(
+      final Kind kind, final UUID tenant, final UUID ref) {
     final var state = new TaskMasterDataSyncState();
     state.setKind(kind.name());
     state.setTenantRef(tenant);

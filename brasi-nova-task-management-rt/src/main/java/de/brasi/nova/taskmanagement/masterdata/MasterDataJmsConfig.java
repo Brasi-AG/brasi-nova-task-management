@@ -12,12 +12,16 @@ import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
 /** Resolver-Queues teilen den Verbraucher task-management; der eigene Schalter startet sie. */
 @Configuration(proxyBeanMethods = false)
 @EnableJms
-@ConditionalOnProperty(prefix = "task-management.master-data-sync", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+    prefix = "task-management.master-data-sync",
+    name = "enabled",
+    havingValue = "true")
 public class MasterDataJmsConfig {
 
   @Bean
   public DefaultJmsListenerContainerFactory masterDataListenerFactory(
-      final ConnectionFactory connectionFactory, final DivisionSyncProperties properties,
+      final ConnectionFactory connectionFactory,
+      final DivisionSyncProperties properties,
       @Value("${ksf.event.profile:}") final String profile) {
     properties.requireConnectionSettings(profile);
     final DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();

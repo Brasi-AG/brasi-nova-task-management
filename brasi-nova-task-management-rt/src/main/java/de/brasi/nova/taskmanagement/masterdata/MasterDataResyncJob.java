@@ -20,7 +20,10 @@ import org.springframework.stereotype.Component;
 
 /** Selbstheilung aller bekannten Stammsaetze in jedem Status, ohne Erstbefuellung. */
 @Component
-@ConditionalOnProperty(prefix = "task-management.master-data-sync", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+    prefix = "task-management.master-data-sync",
+    name = "enabled",
+    havingValue = "true")
 public class MasterDataResyncJob {
   private static final Logger log = LoggerFactory.getLogger(MasterDataResyncJob.class);
   private final FirmReadRepository firms;
@@ -29,8 +32,11 @@ public class MasterDataResyncJob {
   private final MasterDataProcessor processor;
   private final long technicalTenantId;
 
-  public MasterDataResyncJob(final FirmReadRepository firms, final UserReadRepository users,
-      final TaskMasterDataSyncStateRepository states, final MasterDataProcessor processor,
+  public MasterDataResyncJob(
+      final FirmReadRepository firms,
+      final UserReadRepository users,
+      final TaskMasterDataSyncStateRepository states,
+      final MasterDataProcessor processor,
       @Value("${ksf.sequence.default.tenant-id:1000000001}") final long technicalTenantId) {
     this.firms = firms;
     this.users = users;
@@ -39,28 +45,44 @@ public class MasterDataResyncJob {
     this.technicalTenantId = technicalTenantId;
   }
 
-  @Scheduled(cron = "${task-management.master-data-sync.resync.cron:0 40 3 * * *}",
+  @Scheduled(
+      cron = "${task-management.master-data-sync.resync.cron:0 40 3 * * *}",
       zone = "${app.time.persistence-zone:Europe/Berlin}")
   public void run() {
-    final List<TaskMasterDataSyncState> failures = TenantContextHolder.runAsSystem(
-        () -> states.findFailures(technicalTenantId));
-    refresh(Kind.FIRM, TenantContextHolder.runAsSystem(firms::findAllForMasterDataResync), failures);
-    refresh(Kind.EMPLOYEE, TenantContextHolder.runAsSystem(users::findAllForMasterDataResync), failures);
+    final List<TaskMasterDataSyncState> failures =
+        TenantContextHolder.runAsSystem(() -> states.findFailures(technicalTenantId));
+    refresh(
+        Kind.FIRM, TenantContextHolder.runAsSystem(firms::findAllForMasterDataResync), failures);
+    refresh(
+        Kind.EMPLOYEE,
+        TenantContextHolder.runAsSystem(users::findAllForMasterDataResync),
+        failures);
   }
 
-  private void refresh(final Kind kind, final List<MasterDataResyncRow> known,
+  private void refresh(
+      final Kind kind,
+      final List<MasterDataResyncRow> known,
       final List<TaskMasterDataSyncState> failures) {
     final Map<UUID, MasterDataResyncRow> rows = new LinkedHashMap<>();
     known.forEach(row -> rows.putIfAbsent(row.sourceRef(), row));
-    failures.stream().filter(state -> kind.name().equals(state.getKind())).forEach(state ->
-        rows.putIfAbsent(state.getSourceRef(), new MasterDataResyncRow(state.getTenantRef(), state.getSourceRef())));
-    rows.values().forEach(row -> {
-      try {
-        processor.resync(kind, row.tenantRef(), row.sourceRef());
-      } catch (final RuntimeException ignored) {
-        log.warn("Stammdaten-Nachtlauf fuer {} in Mandant {} nicht speicherbar; Lauf wird fortgesetzt.",
-            row.sourceRef(), row.tenantRef());
-      }
-    });
+    failures.stream()
+        .filter(state -> kind.name().equals(state.getKind()))
+        .forEach(
+            state ->
+                rows.putIfAbsent(
+                    state.getSourceRef(),
+                    new MasterDataResyncRow(state.getTenantRef(), state.getSourceRef())));
+    rows.values()
+        .forEach(
+            row -> {
+              try {
+                processor.resync(kind, row.tenantRef(), row.sourceRef());
+              } catch (final RuntimeException ignored) {
+                log.warn(
+                    "Stammdaten-Nachtlauf fuer {} in Mandant {} nicht speicherbar; Lauf wird fortgesetzt.",
+                    row.sourceRef(),
+                    row.tenantRef());
+              }
+            });
   }
 }

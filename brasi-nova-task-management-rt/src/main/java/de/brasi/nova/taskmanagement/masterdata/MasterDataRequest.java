@@ -5,7 +5,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** Ein Abruf mit festem Startzeitpunkt; Ereignis- und Application-Long-Ids sind wirkungslos. */
-public record MasterDataRequest(Kind kind, UUID tenantRef, UUID sourceRef, LocalDateTime startedAt) {
+public record MasterDataRequest(
+    Kind kind, UUID tenantRef, UUID sourceRef, LocalDateTime startedAt) {
   public MasterDataRequest {
     Objects.requireNonNull(kind, "kind");
     Objects.requireNonNull(tenantRef, "tenantRef");
@@ -13,5 +14,8 @@ public record MasterDataRequest(Kind kind, UUID tenantRef, UUID sourceRef, Local
     Objects.requireNonNull(startedAt, "startedAt");
   }
 
-  public enum Kind { FIRM, EMPLOYEE }
+  public enum Kind {
+    FIRM,
+    EMPLOYEE
+  }
 }

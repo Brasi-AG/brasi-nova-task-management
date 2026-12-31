@@ -37,13 +37,20 @@ class MasterDataSignalTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {NovaEventHeaders.EVENT_ID, NovaEventHeaders.TENANT_ID,
-      NovaEventHeaders.AGGREGATE_ID, NovaEventHeaders.EVENT_NAME,
-      NovaEventHeaders.AGGREGATE_TYPE, NovaEventHeaders.SEMANTICS})
+  @ValueSource(
+      strings = {
+        NovaEventHeaders.EVENT_ID,
+        NovaEventHeaders.TENANT_ID,
+        NovaEventHeaders.AGGREGATE_ID,
+        NovaEventHeaders.EVENT_NAME,
+        NovaEventHeaders.AGGREGATE_TYPE,
+        NovaEventHeaders.SEMANTICS
+      })
   void every_required_header_is_checked(final String missing) throws Exception {
     final Map<String, String> headers = headers();
     headers.remove(missing);
-    assertThat(new MasterDataSignalGuard().parse(message(headers), MasterDataRequest.Kind.FIRM)).isEmpty();
+    assertThat(new MasterDataSignalGuard().parse(message(headers), MasterDataRequest.Kind.FIRM))
+        .isEmpty();
   }
 
   @Test
@@ -51,8 +58,9 @@ class MasterDataSignalTest {
     final KsfEventProperties properties = new KsfEventProperties();
     properties.setProfile("test");
     final MasterDataProcessor processor = mock(MasterDataProcessor.class);
-    final MasterDataListener listener = new MasterDataListener(new NovaEventProfileGuard(properties),
-        new MasterDataSignalGuard(), processor);
+    final MasterDataListener listener =
+        new MasterDataListener(
+            new NovaEventProfileGuard(properties), new MasterDataSignalGuard(), processor);
     final Map<String, String> foreign = headers();
     foreign.put(NovaEventHeaders.BRASI_PROFILE, "foreign");
     listener.onCompany(message(foreign));
@@ -66,7 +74,8 @@ class MasterDataSignalTest {
   void malformed_uuid_is_rejected_without_logging_its_contents() throws Exception {
     final Map<String, String> headers = headers();
     headers.put(NovaEventHeaders.AGGREGATE_ID, "1-1-1-1-1");
-    assertThat(new MasterDataSignalGuard().parse(message(headers), MasterDataRequest.Kind.FIRM)).isEmpty();
+    assertThat(new MasterDataSignalGuard().parse(message(headers), MasterDataRequest.Kind.FIRM))
+        .isEmpty();
   }
 
   private static Map<String, String> headers() {

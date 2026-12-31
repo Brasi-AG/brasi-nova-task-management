@@ -32,7 +32,8 @@ class MasterDataWriterTest {
   private static final UUID REF = UUID.randomUUID();
   private final FirmReadRepository firms = mock(FirmReadRepository.class);
   private final UserReadRepository users = mock(UserReadRepository.class);
-  private final TaskMasterDataSyncStateRepository states = mock(TaskMasterDataSyncStateRepository.class);
+  private final TaskMasterDataSyncStateRepository states =
+      mock(TaskMasterDataSyncStateRepository.class);
   private MasterDataWriter writer;
 
   @BeforeEach
@@ -75,7 +76,8 @@ class MasterDataWriterTest {
   private void assertConflict(final String reason) {
     verify(users, never()).save(any(User.class));
     verify(firms, never()).save(any(Firm.class));
-    final ArgumentCaptor<TaskMasterDataSyncState> saved = ArgumentCaptor.forClass(TaskMasterDataSyncState.class);
+    final ArgumentCaptor<TaskMasterDataSyncState> saved =
+        ArgumentCaptor.forClass(TaskMasterDataSyncState.class);
     verify(states).save(saved.capture());
     assertThat(saved.getValue().getOutcome()).isEqualTo("CONFLICT");
     assertThat(saved.getValue().getErrorReason()).isEqualTo(reason);

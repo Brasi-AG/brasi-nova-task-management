@@ -31,8 +31,12 @@ class MasterDataProcessorTest {
   private final MasterDataClient client = mock(MasterDataClient.class);
   private final MasterDataWriter writer = mock(MasterDataWriter.class);
   private final FirmReadRepository firms = mock(FirmReadRepository.class);
-  private final MasterDataProcessor processor = new MasterDataProcessor(client, writer, firms,
-      Clock.fixed(Instant.parse("2026-12-31T10:00:00Z"), ZoneId.of("Europe/Berlin")));
+  private final MasterDataProcessor processor =
+      new MasterDataProcessor(
+          client,
+          writer,
+          firms,
+          Clock.fixed(Instant.parse("2026-12-31T10:00:00Z"), ZoneId.of("Europe/Berlin")));
 
   @Test
   void missing_firm_is_fetched_and_written_before_employee() {
@@ -50,7 +54,8 @@ class MasterDataProcessorTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"HTTP_401", "HTTP_403", "HTTP_404", "HTTP_500", "HTTP_503", "TRANSPORT_ERROR"})
+  @ValueSource(
+      strings = {"HTTP_401", "HTTP_403", "HTTP_404", "HTTP_500", "HTTP_503", "TRANSPORT_ERROR"})
   void failed_firm_fetch_never_changes_master_data(final String code) {
     when(client.fetchFirm(TENANT, REF)).thenThrow(new MasterDataFetchException(code));
     assertThatThrownBy(() -> processor.process(Kind.FIRM, TENANT, REF, 4))

@@ -13,22 +13,30 @@ import org.springframework.data.repository.query.Param;
 public interface TaskMasterDataSyncStateRepository extends NovaRepository<TaskMasterDataSyncState> {
 
   /** Sperrt auch die Schluesselluecke bei gleichzeitiger Erstanlage derselben UUID. */
-  @GlobalQuery(reason = "Stammdaten-Abgleich: Abrufstand im technischen Mandanten, nur unter runAsSystem.")
+  @GlobalQuery(
+      reason = "Stammdaten-Abgleich: Abrufstand im technischen Mandanten, nur unter runAsSystem.")
   @NovaQuery(
-      value = "SELECT * FROM TASK_STAMMDATEN_ABRUF"
-          + " WHERE ART = :kind AND QUELL_REF = :sourceRef AND TENANT_ID = :technicalTenantId",
-      mssql = "SELECT * FROM [dbo].[TASK_STAMMDATEN_ABRUF] WITH (UPDLOCK, HOLDLOCK)"
-          + " WHERE ART = :kind AND QUELL_REF = :sourceRef AND TENANT_ID = :technicalTenantId")
+      value =
+          "SELECT * FROM TASK_STAMMDATEN_ABRUF"
+              + " WHERE ART = :kind AND QUELL_REF = :sourceRef AND TENANT_ID = :technicalTenantId",
+      mssql =
+          "SELECT * FROM [dbo].[TASK_STAMMDATEN_ABRUF] WITH (UPDLOCK, HOLDLOCK)"
+              + " WHERE ART = :kind AND QUELL_REF = :sourceRef AND TENANT_ID = :technicalTenantId")
   Optional<TaskMasterDataSyncState> findForUpdate(
-      @Param("kind") String kind, @Param("sourceRef") UUID sourceRef,
+      @Param("kind") String kind,
+      @Param("sourceRef") UUID sourceRef,
       @Param("technicalTenantId") long technicalTenantId);
 
   /** Fehler verschwinden erst nach einem erfolgreichen spaeteren Abruf. */
-  @GlobalQuery(reason = "Nachtlauf: Fehler ohne lokale Firma im technischen Mandanten lesen, nur runAsSystem.")
+  @GlobalQuery(
+      reason =
+          "Nachtlauf: Fehler ohne lokale Firma im technischen Mandanten lesen, nur runAsSystem.")
   @NovaQuery(
-      value = "SELECT * FROM TASK_STAMMDATEN_ABRUF WHERE TENANT_ID = :technicalTenantId"
-          + " AND ERGEBNIS IN ('ERROR', 'CONFLICT') ORDER BY ART, QUELL_REF",
-      mssql = "SELECT * FROM [dbo].[TASK_STAMMDATEN_ABRUF] WHERE TENANT_ID = :technicalTenantId"
-          + " AND ERGEBNIS IN ('ERROR', 'CONFLICT') ORDER BY ART, QUELL_REF")
+      value =
+          "SELECT * FROM TASK_STAMMDATEN_ABRUF WHERE TENANT_ID = :technicalTenantId"
+              + " AND ERGEBNIS IN ('ERROR', 'CONFLICT') ORDER BY ART, QUELL_REF",
+      mssql =
+          "SELECT * FROM [dbo].[TASK_STAMMDATEN_ABRUF] WHERE TENANT_ID = :technicalTenantId"
+              + " AND ERGEBNIS IN ('ERROR', 'CONFLICT') ORDER BY ART, QUELL_REF")
   List<TaskMasterDataSyncState> findFailures(@Param("technicalTenantId") long technicalTenantId);
 }

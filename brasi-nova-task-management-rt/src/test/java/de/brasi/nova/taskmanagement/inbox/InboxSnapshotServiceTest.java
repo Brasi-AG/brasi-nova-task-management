@@ -159,11 +159,13 @@ class InboxSnapshotServiceTest {
   void inactive_person_keeps_display_name_in_task_snapshot() {
     final User inactive = buildUser("synthetischer-login", "Anna Test");
     inactive.setEntityState(io.keel.framework.api.model.EntityState.DEACTIVE);
-    when(taskQueryRepository.findActivePage(eq(USER_REF), any(), eq(OPEN_ID), any(), any(),
-        eq(MAX_UUID), eq(DEFAULT_LIMIT + 1))).thenReturn(buildTasks(1));
+    when(taskQueryRepository.findActivePage(
+            eq(USER_REF), any(), eq(OPEN_ID), any(), any(), eq(MAX_UUID), eq(DEFAULT_LIMIT + 1)))
+        .thenReturn(buildTasks(1));
     when(userReadRepository.findActiveParticipantsForTasks(any())).thenReturn(List.of(inactive));
     final InboxSnapshotModel snapshot = service.loadSnapshot(USER_REF, TENANT_ID, true);
-    assertThat(snapshot.participantSummaries()).extracting(ParticipantSummary::fullName)
+    assertThat(snapshot.participantSummaries())
+        .extracting(ParticipantSummary::fullName)
         .containsExactly("Anna Test");
   }
 

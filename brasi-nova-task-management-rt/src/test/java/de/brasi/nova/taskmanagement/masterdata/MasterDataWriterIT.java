@@ -10,19 +10,19 @@ import static org.mockito.Mockito.when;
 
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.entity.TaskMasterDataSyncState;
+import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
 import de.brasi.nova.taskmanagement.masterdata.MasterDataRequest.Kind;
 import de.brasi.nova.taskmanagement.masterdata.MasterDataSnapshot.EmployeeSnapshot;
 import de.brasi.nova.taskmanagement.masterdata.MasterDataSnapshot.FirmSnapshot;
 import de.brasi.nova.taskmanagement.masterdata.MasterDataSnapshot.State;
 import de.brasi.nova.taskmanagement.masterdata.MasterDataWriter.Outcome;
+import de.brasi.nova.taskmanagement.notification.NotificationService;
+import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
+import de.brasi.nova.taskmanagement.participant.PersonalScope;
 import de.brasi.nova.taskmanagement.refentity.Firm;
 import de.brasi.nova.taskmanagement.refentity.FirmReadRepository;
 import de.brasi.nova.taskmanagement.refentity.User;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
-import de.brasi.nova.taskmanagement.participant.PersonalScope;
-import de.brasi.nova.taskmanagement.participant.InboxGenerationService;
-import de.brasi.nova.taskmanagement.inbox.InboxSignalService;
-import de.brasi.nova.taskmanagement.notification.NotificationService;
 import de.brasi.nova.taskmanagement.repository.TaskMasterDataSyncStateRepository;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItDb;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
@@ -69,8 +69,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /** Vollstaendiger KSF-Proxy gegen eine Wegwerf-DB, einschliesslich Validierung und Audit. */
-@SpringBootTest(classes = MasterDataWriterIT.ItConfig.class,
-    webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+@SpringBootTest(
+    classes = MasterDataWriterIT.ItConfig.class,
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    properties = {
       "spring.main.banner-mode=off", "spring.cloud.config.enabled=false",
       "spring.cloud.bootstrap.enabled=false", "spring.cloud.config.import-check.enabled=false",
       "spring.cloud.discovery.enabled=false", "spring.flyway.enabled=true",
@@ -104,19 +106,29 @@ class MasterDataWriterIT {
     // Der Bestand muss vor dem SequenceInitializer existieren.
     try (var source = RefSchemaItDb.throwawayDataSource(dbName, 1)) {
       final JdbcTemplate seed = new JdbcTemplate(source);
-      assertThat(seed.queryForObject("SELECT has_filter FROM sys.indexes WHERE object_id ="
-          + " OBJECT_ID('dbo.PROD_FIRMA') AND name = 'UX_PF_DIAMANT_MANDANT'", Boolean.class)).isFalse();
-      seed.update("INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID)"
-          + " VALUES (701, 'ACTIVE', ?, 701)", STOCK_FIRM.toString());
-      seed.update("INSERT INTO PROD_BENUTZER"
-          + " (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, VOLLER_NAME, LOGIN_NAME)"
-          + " VALUES (?, 'ACTIVE', ?, 701, 'IT Bestand', 'it-bestand')",
-          STOCK_USER_ID, STOCK_USER.toString());
+      assertThat(
+              seed.queryForObject(
+                  "SELECT has_filter FROM sys.indexes WHERE object_id ="
+                      + " OBJECT_ID('dbo.PROD_FIRMA') AND name = 'UX_PF_DIAMANT_MANDANT'",
+                  Boolean.class))
+          .isFalse();
+      seed.update(
+          "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID)"
+              + " VALUES (701, 'ACTIVE', ?, 701)",
+          STOCK_FIRM.toString());
+      seed.update(
+          "INSERT INTO PROD_BENUTZER"
+              + " (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, VOLLER_NAME, LOGIN_NAME)"
+              + " VALUES (?, 'ACTIVE', ?, 701, 'IT Bestand', 'it-bestand')",
+          STOCK_USER_ID,
+          STOCK_USER.toString());
     }
     registry.add("spring.datasource.url", () -> RefSchemaItDb.throwawayJdbcUrl(dbName));
     registry.add("spring.datasource.username", RefSchemaItEnv::user);
     registry.add("spring.datasource.password", RefSchemaItEnv::password);
-    registry.add("spring.datasource.driver-class-name", () -> "com.microsoft.sqlserver.jdbc.SQLServerDriver");
+    registry.add(
+        "spring.datasource.driver-class-name",
+        () -> "com.microsoft.sqlserver.jdbc.SQLServerDriver");
   }
 
   @AfterAll
@@ -135,10 +147,13 @@ class MasterDataWriterIT {
   @Test
   void firm_root_sequence_and_system_audit_through_full_proxy() {
     assertThat(AopUtils.isAopProxy(firms)).isTrue();
-    assertThat(firms).isNotInstanceOf(io.keel.framework.api.repository.NovaValidityRepository.class);
+    assertThat(firms)
+        .isNotInstanceOf(io.keel.framework.api.repository.NovaValidityRepository.class);
     final UUID ref = UUID.randomUUID();
-    assertThat(TenantContextHolder.runAsSystem(
-        () -> mapping.resolveUuidToIdOptional(ref.toString(), Firm.class, null))).isEmpty();
+    assertThat(
+            TenantContextHolder.runAsSystem(
+                () -> mapping.resolveUuidToIdOptional(ref.toString(), Firm.class, null)))
+        .isEmpty();
     assertThat(writer.applyFirm(request(Kind.FIRM, ref, ref, 0), firm(ref, "ACTIVE")))
         .isEqualTo(Outcome.APPLIED);
     final Firm saved = firm(ref);
@@ -148,9 +163,12 @@ class MasterDataWriterIT {
     assertThat(saved.getCreatedBy()).isEqualTo("SYSTEM");
     assertThat(saved.getValidFrom()).isEqualTo(T1.toLocalDate());
     assertThat(saved.getValidTo()).isNull();
-    assertThat(TenantContextHolder.runAsSystem(
-        () -> mapping.resolveUuidToIdOptional(ref.toString(), Firm.class, null))).contains(saved.getId());
-    writer.applyFirm(request(Kind.FIRM, ref, ref, 1),
+    assertThat(
+            TenantContextHolder.runAsSystem(
+                () -> mapping.resolveUuidToIdOptional(ref.toString(), Firm.class, null)))
+        .contains(saved.getId());
+    writer.applyFirm(
+        request(Kind.FIRM, ref, ref, 1),
         new FirmSnapshot(ref, "Geaenderte IT Firma", null, null, new State("ACTIVE")));
     assertThat(firm(ref).getName()).isEqualTo("Geaenderte IT Firma");
     assertThat(firm(ref).getId()).isEqualTo(saved.getId());
@@ -159,10 +177,12 @@ class MasterDataWriterIT {
   @Test
   void user_sequence_starts_above_stock_and_stock_ids_are_unchanged() {
     final UUID ref = UUID.randomUUID();
-    writer.applyEmployee(request(Kind.EMPLOYEE, STOCK_FIRM, ref, 0), employee(ref, "ACTIVE", "new-" + ref));
+    writer.applyEmployee(
+        request(Kind.EMPLOYEE, STOCK_FIRM, ref, 0), employee(ref, "ACTIVE", "new-" + ref));
     assertThat(user(ref).getId()).isGreaterThan(STOCK_USER_ID);
     assertThat(user(ref).getCreatedBy()).isEqualTo("SYSTEM");
-    writer.applyEmployee(request(Kind.EMPLOYEE, STOCK_FIRM, STOCK_USER, 0),
+    writer.applyEmployee(
+        request(Kind.EMPLOYEE, STOCK_FIRM, STOCK_USER, 0),
         employee(STOCK_USER, "ACTIVE", "it-bestand"));
     assertThat(user(STOCK_USER).getId()).isEqualTo(STOCK_USER_ID);
     writer.applyFirm(request(Kind.FIRM, STOCK_FIRM, STOCK_FIRM, 0), firm(STOCK_FIRM, "ACTIVE"));
@@ -176,15 +196,19 @@ class MasterDataWriterIT {
         final UUID company = UUID.randomUUID();
         final UUID person = UUID.randomUUID();
         writer.applyFirm(request(Kind.FIRM, company, company, 0), firm(company, "ACTIVE"));
-        writer.applyEmployee(request(Kind.EMPLOYEE, company, person, 0),
+        writer.applyEmployee(
+            request(Kind.EMPLOYEE, company, person, 0),
             employee(person, "ACTIVE", person.toString()));
         writer.applyFirm(request(Kind.FIRM, company, company, 1), firm(company, from.name()));
-        writer.applyEmployee(request(Kind.EMPLOYEE, company, person, 1),
+        writer.applyEmployee(
+            request(Kind.EMPLOYEE, company, person, 1),
             employee(person, from.name(), person.toString()));
-        jdbc.update("UPDATE PROD_FIRMA SET GUELTIG_BIS = '20261230' WHERE EXTERNALID = ?",
+        jdbc.update(
+            "UPDATE PROD_FIRMA SET GUELTIG_BIS = '20261230' WHERE EXTERNALID = ?",
             company.toString());
         writer.applyFirm(request(Kind.FIRM, company, company, 2), firm(company, to.name()));
-        writer.applyEmployee(request(Kind.EMPLOYEE, company, person, 2),
+        writer.applyEmployee(
+            request(Kind.EMPLOYEE, company, person, 2),
             employee(person, to.name(), person.toString()));
         assertThat(firm(company).getEntityState()).as("Firma %s -> %s", from, to).isEqualTo(to);
         assertThat(firm(company).getValidTo()).isNull();
@@ -200,8 +224,11 @@ class MasterDataWriterIT {
         .isEqualTo(Outcome.SKIPPED);
     assertThat(count("PROD_FIRMA", company)).isZero();
     final UUID person = UUID.randomUUID();
-    assertThat(writer.applyEmployee(request(Kind.EMPLOYEE, company, person, 0),
-        employee(person, "LOGICALDELETED", person.toString()))).isEqualTo(Outcome.SKIPPED);
+    assertThat(
+            writer.applyEmployee(
+                request(Kind.EMPLOYEE, company, person, 0),
+                employee(person, "LOGICALDELETED", person.toString())))
+        .isEqualTo(Outcome.SKIPPED);
     assertThat(count("PROD_BENUTZER", person)).isZero();
   }
 
@@ -228,17 +255,22 @@ class MasterDataWriterIT {
     try (var executor = Executors.newFixedThreadPool(2)) {
       final List<Future<Outcome>> results = new ArrayList<>();
       for (int i = 0; i < 2; i++) {
-        results.add(executor.submit(() -> {
-          assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-          return kind == Kind.FIRM
-              ? writer.applyFirm(request(Kind.FIRM, ref, ref, 0), firm(ref, "ACTIVE"))
-              : writer.applyEmployee(request(Kind.EMPLOYEE, STOCK_FIRM, ref, 0),
-                  employee(ref, "ACTIVE", ref.toString()));
-        }));
+        results.add(
+            executor.submit(
+                () -> {
+                  assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                  return kind == Kind.FIRM
+                      ? writer.applyFirm(request(Kind.FIRM, ref, ref, 0), firm(ref, "ACTIVE"))
+                      : writer.applyEmployee(
+                          request(Kind.EMPLOYEE, STOCK_FIRM, ref, 0),
+                          employee(ref, "ACTIVE", ref.toString()));
+                }));
       }
       start.countDown();
-      assertThat(List.of(results.get(0).get(15, TimeUnit.SECONDS),
-          results.get(1).get(15, TimeUnit.SECONDS)))
+      assertThat(
+              List.of(
+                  results.get(0).get(15, TimeUnit.SECONDS),
+                  results.get(1).get(15, TimeUnit.SECONDS)))
           .containsExactlyInAnyOrder(Outcome.APPLIED, Outcome.STALE);
     }
     assertThat(count(kind == Kind.FIRM ? "PROD_FIRMA" : "PROD_BENUTZER", ref)).isEqualTo(1);
@@ -247,14 +279,19 @@ class MasterDataWriterIT {
   @Test
   void duplicate_login_and_tenant_change_preserve_stock() {
     final UUID ref = UUID.randomUUID();
-    assertThat(writer.applyEmployee(request(Kind.EMPLOYEE, STOCK_FIRM, ref, 0),
-        employee(ref, "ACTIVE", "it-bestand"))).isEqualTo(Outcome.CONFLICT);
+    assertThat(
+            writer.applyEmployee(
+                request(Kind.EMPLOYEE, STOCK_FIRM, ref, 0), employee(ref, "ACTIVE", "it-bestand")))
+        .isEqualTo(Outcome.CONFLICT);
     assertThat(count("PROD_BENUTZER", ref)).isZero();
     final UUID foreign = UUID.randomUUID();
     writer.applyFirm(request(Kind.FIRM, foreign, foreign, 0), firm(foreign, "ACTIVE"));
     final User before = user(STOCK_USER);
-    assertThat(writer.applyEmployee(request(Kind.EMPLOYEE, foreign, STOCK_USER, 5),
-        employee(STOCK_USER, "ACTIVE", "changed"))).isEqualTo(Outcome.CONFLICT);
+    assertThat(
+            writer.applyEmployee(
+                request(Kind.EMPLOYEE, foreign, STOCK_USER, 5),
+                employee(STOCK_USER, "ACTIVE", "changed")))
+        .isEqualTo(Outcome.CONFLICT);
     assertThat(user(STOCK_USER).getTenantId()).isEqualTo(before.getTenantId());
     assertThat(user(STOCK_USER).getLoginName()).isEqualTo(before.getLoginName());
   }
@@ -263,16 +300,27 @@ class MasterDataWriterIT {
   void receipt_failure_rolls_back_firm_insert() {
     final UUID ref = UUID.randomUUID();
     final TaskMasterDataSyncStateRepository failing = mock(TaskMasterDataSyncStateRepository.class);
-    when(failing.findForUpdate(anyString(), any(), anyLong())).thenAnswer(invocation ->
-        states.findForUpdate(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
+    when(failing.findForUpdate(anyString(), any(), anyLong()))
+        .thenAnswer(
+            invocation ->
+                states.findForUpdate(
+                    invocation.getArgument(0),
+                    invocation.getArgument(1),
+                    invocation.getArgument(2)));
     when(failing.save(any(TaskMasterDataSyncState.class)))
         .thenThrow(new IllegalStateException("synthetischer Schreibfehler"));
-    final MasterDataWriter failingWriter = new MasterDataWriter(firms, users, failing, manager, 1000000001L);
-    assertThatThrownBy(() -> failingWriter.applyFirm(request(Kind.FIRM, ref, ref, 0), firm(ref, "ACTIVE")))
+    final MasterDataWriter failingWriter =
+        new MasterDataWriter(firms, users, failing, manager, 1000000001L);
+    assertThatThrownBy(
+            () -> failingWriter.applyFirm(request(Kind.FIRM, ref, ref, 0), firm(ref, "ACTIVE")))
         .isInstanceOf(IllegalStateException.class);
     assertThat(count("PROD_FIRMA", ref)).isZero();
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM TASK_STAMMDATEN_ABRUF WHERE QUELL_REF = ?",
-        Integer.class, ref.toString())).isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM TASK_STAMMDATEN_ABRUF WHERE QUELL_REF = ?",
+                Integer.class,
+                ref.toString()))
+        .isZero();
   }
 
   @Test
@@ -281,23 +329,36 @@ class MasterDataWriterIT {
     final UUID b = UUID.randomUUID();
     writer.applyFirm(request(Kind.FIRM, a, a, 0), firm(a, "ACTIVE"));
     writer.applyFirm(request(Kind.FIRM, b, b, 0), firm(b, "ACTIVE"));
-    jdbc.update("UPDATE PROD_FIRMA SET DIAMAND_MANDANT_NR = 987654 WHERE EXTERNALID = ?", a.toString());
+    jdbc.update(
+        "UPDATE PROD_FIRMA SET DIAMAND_MANDANT_NR = 987654 WHERE EXTERNALID = ?", a.toString());
     writer.applyFirm(request(Kind.FIRM, a, a, 1), firm(a, "ACTIVE"));
-    assertThat(jdbc.queryForObject("SELECT DIAMAND_MANDANT_NR FROM PROD_FIRMA WHERE EXTERNALID = ?",
-        Integer.class, a.toString())).isEqualTo(987654);
-    assertThatThrownBy(() -> jdbc.update(
-        "UPDATE PROD_FIRMA SET DIAMAND_MANDANT_NR = 987654 WHERE EXTERNALID = ?", b.toString()))
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT DIAMAND_MANDANT_NR FROM PROD_FIRMA WHERE EXTERNALID = ?",
+                Integer.class,
+                a.toString()))
+        .isEqualTo(987654);
+    assertThatThrownBy(
+            () ->
+                jdbc.update(
+                    "UPDATE PROD_FIRMA SET DIAMAND_MANDANT_NR = 987654 WHERE EXTERNALID = ?",
+                    b.toString()))
         .isInstanceOf(DataAccessException.class);
-    assertThat(jdbc.queryForObject("SELECT has_filter FROM sys.indexes WHERE object_id ="
-        + " OBJECT_ID('dbo.PROD_FIRMA') AND name = 'UX_PF_DIAMANT_MANDANT'", Boolean.class)).isTrue();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT has_filter FROM sys.indexes WHERE object_id ="
+                    + " OBJECT_ID('dbo.PROD_FIRMA') AND name = 'UX_PF_DIAMANT_MANDANT'",
+                Boolean.class))
+        .isTrue();
   }
 
   @Test
   void failure_is_saved_without_local_firm_in_technical_tenant() {
     final UUID ref = UUID.randomUUID();
     writer.recordFailure(request(Kind.FIRM, ref, ref, 0), "HTTP_403");
-    final TaskMasterDataSyncState state = TenantContextHolder.runAsSystem(
-        () -> states.findForUpdate("FIRM", ref, 1000000001L).orElseThrow());
+    final TaskMasterDataSyncState state =
+        TenantContextHolder.runAsSystem(
+            () -> states.findForUpdate("FIRM", ref, 1000000001L).orElseThrow());
     assertThat(state.getTenantId()).isEqualTo(1000000001L);
     assertThat(state.getErrorReason()).isEqualTo("HTTP_403");
     assertThat(count("PROD_FIRMA", ref)).isZero();
@@ -308,27 +369,47 @@ class MasterDataWriterIT {
     final UUID company = UUID.randomUUID();
     final UUID person = UUID.randomUUID();
     writer.applyFirm(request(Kind.FIRM, company, company, 0), firm(company, "ACTIVE"));
-    writer.applyEmployee(request(Kind.EMPLOYEE, company, person, 0), employee(person, "ACTIVE", person.toString()));
+    writer.applyEmployee(
+        request(Kind.EMPLOYEE, company, person, 0), employee(person, "ACTIVE", person.toString()));
     final long tenant = firm(company).getId();
     final long taskId = 9_000_000_001L;
-    jdbc.update("INSERT INTO TASK (ID, TENANT_ID, TITLE, TASK_STATUS_ID, PRIORITY_ID, DIRECTION_ID,"
-        + " ORIGIN_TENANT_ID, LAST_ACTIVITY_AT) VALUES (?, ?, 'IT Aufgabe',"
-        + " (SELECT TOP 1 ID FROM DIC_TASK_STATUS ORDER BY ID),"
-        + " (SELECT TOP 1 ID FROM DIC_TASK_PRIORITY ORDER BY ID),"
-        + " (SELECT TOP 1 ID FROM DIC_TASK_DIRECTION ORDER BY ID), ?, ?)", taskId, tenant, tenant, T1);
-    jdbc.update("INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF,"
-        + " PARTICIPANT_KIND, PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG)"
-        + " VALUES (?, ?, ?, ?, 'PERSON', ?, 1, 1, 1)", taskId, tenant, taskId, person.toString(), tenant);
-    writer.applyEmployee(request(Kind.EMPLOYEE, company, person, 1), employee(person, "DEACTIVE", person.toString()));
-    TenantContextHolder.runWithTenant(new TenantInfo(company, tenant), () -> {
-      assertThat(users.findActiveParticipantsForTasks(List.of(taskId)))
-          .extracting(User::getFullName).containsExactly("Anna Test");
-      assertThat(users.findFirstPage(null, 50)).isEmpty();
-      assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
-    });
-    assertThat(jdbc.queryForObject("SELECT ASSIGNEE_FLAG FROM TASK_PARTICIPANT WHERE ID = ?",
-        Boolean.class, taskId)).isTrue();
-    assertThat(jdbc.queryForObject("SELECT VERSION FROM TASK WHERE ID = ?", Integer.class, taskId)).isEqualTo(1);
+    jdbc.update(
+        "INSERT INTO TASK (ID, TENANT_ID, TITLE, TASK_STATUS_ID, PRIORITY_ID, DIRECTION_ID,"
+            + " ORIGIN_TENANT_ID, LAST_ACTIVITY_AT) VALUES (?, ?, 'IT Aufgabe',"
+            + " (SELECT TOP 1 ID FROM DIC_TASK_STATUS ORDER BY ID),"
+            + " (SELECT TOP 1 ID FROM DIC_TASK_PRIORITY ORDER BY ID),"
+            + " (SELECT TOP 1 ID FROM DIC_TASK_DIRECTION ORDER BY ID), ?, ?)",
+        taskId,
+        tenant,
+        tenant,
+        T1);
+    jdbc.update(
+        "INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF,"
+            + " PARTICIPANT_KIND, PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG)"
+            + " VALUES (?, ?, ?, ?, 'PERSON', ?, 1, 1, 1)",
+        taskId,
+        tenant,
+        taskId,
+        person.toString(),
+        tenant);
+    writer.applyEmployee(
+        request(Kind.EMPLOYEE, company, person, 1),
+        employee(person, "DEACTIVE", person.toString()));
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(company, tenant),
+        () -> {
+          assertThat(users.findActiveParticipantsForTasks(List.of(taskId)))
+              .extracting(User::getFullName)
+              .containsExactly("Anna Test");
+          assertThat(users.findFirstPage(null, 50)).isEmpty();
+          assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
+        });
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT ASSIGNEE_FLAG FROM TASK_PARTICIPANT WHERE ID = ?", Boolean.class, taskId))
+        .isTrue();
+    assertThat(jdbc.queryForObject("SELECT VERSION FROM TASK WHERE ID = ?", Integer.class, taskId))
+        .isEqualTo(1);
   }
 
   @Test
@@ -337,10 +418,16 @@ class MasterDataWriterIT {
     writer.applyFirm(request(Kind.FIRM, company, company, 0), firm(company, "ACTIVE"));
     writer.applyFirm(request(Kind.FIRM, company, company, 1), firm(company, "DEACTIVE"));
     final long tenant = firm(company).getId();
-    final PersonalScope scope = new PersonalScope(firms, mock(InboxGenerationService.class),
-        mock(InboxSignalService.class), mock(NotificationService.class));
-    final TenantInfo seen = TenantContextHolder.runWithTenant(TenantInfo.global(),
-        () -> scope.inTenantOf(tenant, () -> TenantContextHolder.getTenant().orElseThrow()));
+    final PersonalScope scope =
+        new PersonalScope(
+            firms,
+            mock(InboxGenerationService.class),
+            mock(InboxSignalService.class),
+            mock(NotificationService.class));
+    final TenantInfo seen =
+        TenantContextHolder.runWithTenant(
+            TenantInfo.global(),
+            () -> scope.inTenantOf(tenant, () -> TenantContextHolder.getTenant().orElseThrow()));
     assertThat(seen).isEqualTo(new TenantInfo(company, tenant));
   }
 
@@ -353,11 +440,12 @@ class MasterDataWriterIT {
   }
 
   private int count(final String table, final UUID ref) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE EXTERNALID = ?",
-        Integer.class, ref.toString());
+    return jdbc.queryForObject(
+        "SELECT COUNT(*) FROM " + table + " WHERE EXTERNALID = ?", Integer.class, ref.toString());
   }
 
-  private static MasterDataRequest request(final Kind kind, final UUID tenant, final UUID ref, final int minute) {
+  private static MasterDataRequest request(
+      final Kind kind, final UUID tenant, final UUID ref, final int minute) {
     return new MasterDataRequest(kind, tenant, ref, T1.plusMinutes(minute));
   }
 
@@ -370,15 +458,28 @@ class MasterDataWriterIT {
   }
 
   @SpringBootConfiguration
-  @AutoConfigurationPackage(basePackages = {"de.brasi.nova.taskmanagement.entity",
-      "de.brasi.nova.taskmanagement.repository", "de.brasi.nova.taskmanagement.refentity"})
-  @EnableNovaRepositories(basePackages = {"de.brasi.nova.taskmanagement.entity",
-      "de.brasi.nova.taskmanagement.repository", "de.brasi.nova.taskmanagement.refentity"})
+  @AutoConfigurationPackage(
+      basePackages = {
+        "de.brasi.nova.taskmanagement.entity",
+        "de.brasi.nova.taskmanagement.repository",
+        "de.brasi.nova.taskmanagement.refentity"
+      })
+  @EnableNovaRepositories(
+      basePackages = {
+        "de.brasi.nova.taskmanagement.entity",
+        "de.brasi.nova.taskmanagement.repository",
+        "de.brasi.nova.taskmanagement.refentity"
+      })
   @EnableTransactionManagement
-  @ImportAutoConfiguration({DataSourceAutoConfiguration.class,
-      DataSourceTransactionManagerAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
-      FlywayAutoConfiguration.class, KsfPersistenceAutoConfiguration.class,
-      KsfIntegrationAutoConfiguration.class, AopAutoConfiguration.class})
+  @ImportAutoConfiguration({
+    DataSourceAutoConfiguration.class,
+    DataSourceTransactionManagerAutoConfiguration.class,
+    JdbcTemplateAutoConfiguration.class,
+    FlywayAutoConfiguration.class,
+    KsfPersistenceAutoConfiguration.class,
+    KsfIntegrationAutoConfiguration.class,
+    AopAutoConfiguration.class
+  })
   @Import({MasterDataWriter.class, DefaultAuditorProvider.class})
   static class ItConfig {}
 }

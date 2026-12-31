@@ -80,7 +80,8 @@ public class PersonalScope {
       return work.get();
     }
     final UUID tenantUuid =
-        TenantContextHolder.runAsSystem(() -> firmReadRepository.findUuidByTenantIdAnyStatus(personTenantId))
+        TenantContextHolder.runAsSystem(
+                () -> firmReadRepository.findUuidByTenantIdAnyStatus(personTenantId))
             .orElseThrow(
                 () ->
                     new IllegalStateException(

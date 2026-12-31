@@ -279,8 +279,9 @@ public final class RefSchemaItDb {
         """);
 
     // Ausgangslage vor V21: auch NULL ist in diesem Index nur einmal erlaubt.
-    jdbc.execute("CREATE UNIQUE INDEX UX_PF_DIAMANT_MANDANT"
-        + " ON [dbo].[PROD_FIRMA] (DIAMAND_MANDANT_NR)");
+    jdbc.execute(
+        "CREATE UNIQUE INDEX UX_PF_DIAMANT_MANDANT"
+            + " ON [dbo].[PROD_FIRMA] (DIAMAND_MANDANT_NR)");
 
     jdbc.execute(
         """

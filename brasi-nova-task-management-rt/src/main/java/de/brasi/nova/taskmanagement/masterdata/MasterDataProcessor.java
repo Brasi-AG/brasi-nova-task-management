@@ -28,14 +28,19 @@ public class MasterDataProcessor {
   private final Clock clock;
 
   @Autowired
-  public MasterDataProcessor(final MasterDataClient client, final MasterDataWriter writer,
+  public MasterDataProcessor(
+      final MasterDataClient client,
+      final MasterDataWriter writer,
       final FirmReadRepository firms,
       @Value("${app.time.persistence-zone:Europe/Berlin}") final String zone) {
     this(client, writer, firms, Clock.system(ZoneId.of(zone)));
   }
 
-  MasterDataProcessor(final MasterDataClient client, final MasterDataWriter writer,
-      final FirmReadRepository firms, final Clock clock) {
+  MasterDataProcessor(
+      final MasterDataClient client,
+      final MasterDataWriter writer,
+      final FirmReadRepository firms,
+      final Clock clock) {
     this.client = client;
     this.writer = writer;
     this.firms = firms;
@@ -44,14 +49,15 @@ public class MasterDataProcessor {
 
   /** Nach fuenf Zustellungen Fehler festhalten und die JMS-Session erfolgreich beenden. */
   @Transactional(propagation = Propagation.NEVER)
-  public void process(final Kind kind, final UUID tenantRef, final UUID sourceRef,
-      final int deliveryAttempt) {
+  public void process(
+      final Kind kind, final UUID tenantRef, final UUID sourceRef, final int deliveryAttempt) {
     final MasterDataRequest request = request(kind, tenantRef, sourceRef);
     try {
       refresh(request);
     } catch (final RuntimeException failure) {
       final String code = code(failure);
-      log.warn("Stammdaten-Abruf fuer {} in Mandant {} fehlgeschlagen: {}.", sourceRef, tenantRef, code);
+      log.warn(
+          "Stammdaten-Abruf fuer {} in Mandant {} fehlgeschlagen: {}.", sourceRef, tenantRef, code);
       if (deliveryAttempt < 5) {
         throw new MasterDataFetchException(code);
       }
@@ -68,30 +74,42 @@ public class MasterDataProcessor {
     } catch (final RuntimeException failure) {
       final String code = code(failure);
       writer.recordFailure(request, code);
-      log.warn("Stammdaten-Nachtlauf fuer {} in Mandant {} fehlgeschlagen: {}.", sourceRef, tenantRef, code);
+      log.warn(
+          "Stammdaten-Nachtlauf fuer {} in Mandant {} fehlgeschlagen: {}.",
+          sourceRef,
+          tenantRef,
+          code);
     }
   }
 
   private void refresh(final MasterDataRequest request) {
     if (request.kind() == Kind.FIRM) {
-      report(request, writer.applyFirm(request, client.fetchFirm(request.tenantRef(), request.sourceRef())));
+      report(
+          request,
+          writer.applyFirm(request, client.fetchFirm(request.tenantRef(), request.sourceRef())));
       return;
     }
-    final EmployeeSnapshot employee = client.fetchEmployee(request.tenantRef(), request.sourceRef());
-    final boolean firmMissing = TenantContextHolder.runAsSystem(
-        () -> firms.findByUuid(request.tenantRef().toString()).isEmpty());
+    final EmployeeSnapshot employee =
+        client.fetchEmployee(request.tenantRef(), request.sourceRef());
+    final boolean firmMissing =
+        TenantContextHolder.runAsSystem(
+            () -> firms.findByUuid(request.tenantRef().toString()).isEmpty());
     if (firmMissing && employee.state().entityState() == EntityState.ACTIVE) {
-      final MasterDataRequest firmRequest = request(Kind.FIRM, request.tenantRef(), request.tenantRef());
+      final MasterDataRequest firmRequest =
+          request(Kind.FIRM, request.tenantRef(), request.tenantRef());
       final var snapshot = client.fetchFirm(firmRequest.tenantRef(), firmRequest.sourceRef());
       report(firmRequest, writer.applyFirm(firmRequest, snapshot));
     }
     report(request, writer.applyEmployee(request, employee));
   }
 
-  private static void report(final MasterDataRequest request, final MasterDataWriter.Outcome outcome) {
+  private static void report(
+      final MasterDataRequest request, final MasterDataWriter.Outcome outcome) {
     if (outcome == MasterDataWriter.Outcome.CONFLICT) {
-      log.warn("Stammdaten-Konflikt fuer {} in Mandant {}; keine Stammdaten geaendert.",
-          request.sourceRef(), request.tenantRef());
+      log.warn(
+          "Stammdaten-Konflikt fuer {} in Mandant {}; keine Stammdaten geaendert.",
+          request.sourceRef(),
+          request.tenantRef());
     }
   }
 
@@ -102,6 +120,9 @@ public class MasterDataProcessor {
   private static String code(final RuntimeException failure) {
     final String message = failure.getMessage();
     return failure instanceof MasterDataFetchException
-        && message != null && message.matches("[A-Z0-9_]{1,255}") ? message : "PROCESSING_ERROR";
+            && message != null
+            && message.matches("[A-Z0-9_]{1,255}")
+        ? message
+        : "PROCESSING_ERROR";
   }
 }

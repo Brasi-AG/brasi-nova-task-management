@@ -17,14 +17,17 @@ import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** Nutzt den HTTP-Client und OAuth-Zugang des Abteilungs-Abgleichs. HTTP laeuft vor Schreibungen. */
+/**
+ * Nutzt den HTTP-Client und OAuth-Zugang des Abteilungs-Abgleichs. HTTP laeuft vor Schreibungen.
+ */
 @Component
 public class MasterDataClient {
 
   private final RestTemplate template;
   private final DivisionSyncProperties properties;
 
-  public MasterDataClient(@Qualifier("divisionSyncRestTemplate") final RestTemplate template,
+  public MasterDataClient(
+      @Qualifier("divisionSyncRestTemplate") final RestTemplate template,
       final DivisionSyncProperties properties) {
     this.template = template;
     this.properties = properties;
@@ -42,7 +45,8 @@ public class MasterDataClient {
 
   /** Leere oder fehlende Pflichtfelder sind kein Anlass, einen Stammsatz zu ueberschreiben. */
   public EmployeeSnapshot fetchEmployee(final UUID tenantRef, final UUID sourceRef) {
-    final EmployeeSnapshot snapshot = fetch(tenantRef, sourceRef, "employees", EmployeeSnapshot.class);
+    final EmployeeSnapshot snapshot =
+        fetch(tenantRef, sourceRef, "employees", EmployeeSnapshot.class);
     requireIdentity(sourceRef, snapshot.id(), snapshot.state());
     requireText(snapshot.name(), 255);
     requireOptionalText(snapshot.firstName(), 255);
@@ -51,19 +55,24 @@ public class MasterDataClient {
     return snapshot;
   }
 
-  private <T> T fetch(final UUID tenantRef, final UUID sourceRef, final String resource,
-      final Class<T> type) {
+  private <T> T fetch(
+      final UUID tenantRef, final UUID sourceRef, final String resource, final Class<T> type) {
     Objects.requireNonNull(tenantRef, "tenantRef");
     Objects.requireNonNull(sourceRef, "sourceRef");
     if (properties.applicationBaseUrl() == null || properties.applicationBaseUrl().isBlank()) {
       throw new MasterDataFetchException("MISSING_BASE_URL");
     }
-    final URI uri = UriComponentsBuilder.fromUriString(properties.applicationBaseUrl())
-        .path("/api/v1/application/{tenantId}/masterdata/" + resource + "/{id}")
-        .buildAndExpand(tenantRef, sourceRef).encode().toUri();
+    final URI uri =
+        UriComponentsBuilder.fromUriString(properties.applicationBaseUrl())
+            .path("/api/v1/application/{tenantId}/masterdata/" + resource + "/{id}")
+            .buildAndExpand(tenantRef, sourceRef)
+            .encode()
+            .toUri();
     final ResponseEntity<T> response;
     try {
-      response = template.exchange(RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), type);
+      response =
+          template.exchange(
+              RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), type);
     } catch (final RestClientResponseException e) {
       throw new MasterDataFetchException("HTTP_" + e.getStatusCode().value());
     } catch (final RestClientException e) {

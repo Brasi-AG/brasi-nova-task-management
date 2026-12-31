@@ -4961,7 +4961,8 @@ class AssigneeServiceTest {
     when(taskRepository.findByUuid(taskUuid.toString())).thenReturn(Optional.of(task));
     when(firmReadRepository.findTenantIdByUuid(FIRM_X_UUID)).thenReturn(Optional.of(FIRM_X_ID));
     when(firmReadRepository.findUuidByTenantId(FIRM_X_ID)).thenReturn(Optional.of(FIRM_X_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(FIRM_X_ID)).thenReturn(Optional.of(FIRM_X_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(FIRM_X_ID))
+        .thenReturn(Optional.of(FIRM_X_UUID));
     when(foreignParticipantPolicy.mayAdmit(TENANT_ID, FIRM_X_ID)).thenReturn(admitted);
     when(participantQueryRepository.save(any(TaskParticipant.class)))
         .thenAnswer(inv -> inv.getArgument(0));
@@ -5314,7 +5315,8 @@ class AssigneeServiceTest {
     givenRelationActive(FIRM_X_ID);
     givenRelationActive(FIRM_Y_ID);
     when(firmReadRepository.findUuidByTenantId(FIRM_Y_ID)).thenReturn(Optional.of(FIRM_Y_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(FIRM_Y_ID)).thenReturn(Optional.of(FIRM_Y_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(FIRM_Y_ID))
+        .thenReturn(Optional.of(FIRM_Y_UUID));
     final List<String> calls = recordPersonalCalls();
     final TaskParticipant rowY = foreignAssigneeOfFirm(taskId, FIRM_Y_ID);
     when(participantQueryRepository.findActiveForeignAssigneesByTaskId(taskId))
@@ -5400,7 +5402,8 @@ class AssigneeServiceTest {
   private void givenTaskTenantAsFirm() {
     when(firmReadRepository.findTenantIdByUuid(TENANT_UUID)).thenReturn(Optional.of(TENANT_ID));
     when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID))
+        .thenReturn(Optional.of(TENANT_UUID));
   }
 
   /** Paare (FOREIGN_REF, Mandant der Aufgabe) und (FOREIGN_REF, Firma X). */
@@ -5743,7 +5746,8 @@ class AssigneeServiceTest {
     stubUserDirectory(true);
     givenRelationActive(FIRM_Y_ID);
     when(firmReadRepository.findUuidByTenantId(FIRM_Y_ID)).thenReturn(Optional.of(FIRM_Y_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(FIRM_Y_ID)).thenReturn(Optional.of(FIRM_Y_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(FIRM_Y_ID))
+        .thenReturn(Optional.of(FIRM_Y_UUID));
     final List<String> calls = recordPersonalCalls();
     final TaskParticipant rowX = foreignAssigneeOfFirm(taskId, FIRM_X_ID);
     final TaskParticipant rowY = foreignAssigneeOfFirm(taskId, FIRM_Y_ID);
@@ -6067,7 +6071,8 @@ class AssigneeServiceTest {
     final TaskParticipant row = givenForeignExit(taskId, taskUuid);
     // Firma X des fremden Akteurs ist der Kontext-Mandant; aus D heraus wird sie per UUID betreten.
     when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID))
+        .thenReturn(Optional.of(TENANT_UUID));
     final List<String> calls = recordPersonalCalls();
     final List<Long> saveTenants = new ArrayList<>();
     when(participantQueryRepository.save(any(TaskParticipant.class)))
@@ -6465,7 +6470,8 @@ class AssigneeServiceTest {
         .thenReturn(
             List.of(userStateFor(taskId, PROVIDER_READER), userStateFor(taskId, ACTOR_REF)));
     when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID))
+        .thenReturn(Optional.of(TENANT_UUID));
     when(participantQueryRepository.save(any(TaskParticipant.class)))
         .thenAnswer(inv -> inv.getArgument(0));
     final List<String> calls = recordPersonalCalls();
@@ -6494,7 +6500,8 @@ class AssigneeServiceTest {
     final UUID taskUuid = UUID.randomUUID();
     givenForeignExit(taskId, taskUuid);
     when(firmReadRepository.findUuidByTenantId(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
-    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID)).thenReturn(Optional.of(TENANT_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(TENANT_ID))
+        .thenReturn(Optional.of(TENANT_UUID));
     final UUID target = UUID.fromString("00000153-0005-4000-8000-0000000b4e03");
     when(membershipGuard.isWriteMember(taskId, target, PROVIDER_ID)).thenReturn(true);
     when(participantQueryRepository.save(any(TaskParticipant.class)))

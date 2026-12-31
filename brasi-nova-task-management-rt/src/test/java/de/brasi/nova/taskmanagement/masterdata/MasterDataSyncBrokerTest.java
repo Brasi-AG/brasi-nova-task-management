@@ -52,8 +52,12 @@ class MasterDataSyncBrokerTest {
 
   @BeforeAll
   static void startBroker() throws Exception {
-    for (final String name : new String[] {"org.apache.activemq.audit.base",
-        "org.apache.activemq.audit.message", "org.apache.activemq.audit.resource"}) {
+    for (final String name :
+        new String[] {
+          "org.apache.activemq.audit.base",
+          "org.apache.activemq.audit.message",
+          "org.apache.activemq.audit.resource"
+        }) {
       if (LoggerFactory.getLogger(name) instanceof ch.qos.logback.classic.Logger logger) {
         logger.setLevel(ch.qos.logback.classic.Level.OFF);
       }
@@ -77,59 +81,75 @@ class MasterDataSyncBrokerTest {
 
   @Test
   void both_resolver_queues_receive_ksf_object_messages_without_reading_the_body() {
-    runner(true).run(ctx -> {
-      assertThat(ctx).hasNotFailed();
-      for (final Kind kind : Kind.values()) {
-        final UUID tenant = UUID.randomUUID();
-        final UUID ref = UUID.randomUUID();
-        send(kind, tenant, ref, PROFILE);
-        verify(ctx.getBean(MasterDataProcessor.class), timeout(5000))
-            .process(eq(kind), eq(tenant), eq(ref), eq(1));
-      }
-      final ArgumentCaptor<Message> received = ArgumentCaptor.forClass(Message.class);
-      verify(ctx.getBean(MasterDataSignalGuard.class), org.mockito.Mockito.times(2))
-          .parse(received.capture(), any());
-      assertThat(received.getAllValues()).allSatisfy(message -> assertThat(message).isInstanceOf(ObjectMessage.class));
-    });
+    runner(true)
+        .run(
+            ctx -> {
+              assertThat(ctx).hasNotFailed();
+              for (final Kind kind : Kind.values()) {
+                final UUID tenant = UUID.randomUUID();
+                final UUID ref = UUID.randomUUID();
+                send(kind, tenant, ref, PROFILE);
+                verify(ctx.getBean(MasterDataProcessor.class), timeout(5000))
+                    .process(eq(kind), eq(tenant), eq(ref), eq(1));
+              }
+              final ArgumentCaptor<Message> received = ArgumentCaptor.forClass(Message.class);
+              verify(ctx.getBean(MasterDataSignalGuard.class), org.mockito.Mockito.times(2))
+                  .parse(received.capture(), any());
+              assertThat(received.getAllValues())
+                  .allSatisfy(message -> assertThat(message).isInstanceOf(ObjectMessage.class));
+            });
   }
 
   @Test
   void disabled_switch_creates_neither_listener_factory_nor_job_and_preserves_queued_signal() {
     final UUID tenant = UUID.randomUUID();
     final UUID ref = UUID.randomUUID();
-    runner(false).run(ctx -> {
-      assertThat(ctx).hasNotFailed();
-      assertThat(ctx).doesNotHaveBean(MasterDataListener.class);
-      assertThat(ctx).doesNotHaveBean("masterDataListenerFactory");
-      assertThat(ctx).doesNotHaveBean(MasterDataResyncJob.class);
-      send(Kind.FIRM, tenant, ref, PROFILE);
-      verify(ctx.getBean(MasterDataProcessor.class), never()).process(any(), any(), any(), anyInt());
-    });
-    runner(true).run(ctx -> verify(ctx.getBean(MasterDataProcessor.class), timeout(5000))
-        .process(eq(Kind.FIRM), eq(tenant), eq(ref), eq(1)));
+    runner(false)
+        .run(
+            ctx -> {
+              assertThat(ctx).hasNotFailed();
+              assertThat(ctx).doesNotHaveBean(MasterDataListener.class);
+              assertThat(ctx).doesNotHaveBean("masterDataListenerFactory");
+              assertThat(ctx).doesNotHaveBean(MasterDataResyncJob.class);
+              send(Kind.FIRM, tenant, ref, PROFILE);
+              verify(ctx.getBean(MasterDataProcessor.class), never())
+                  .process(any(), any(), any(), anyInt());
+            });
+    runner(true)
+        .run(
+            ctx ->
+                verify(ctx.getBean(MasterDataProcessor.class), timeout(5000))
+                    .process(eq(Kind.FIRM), eq(tenant), eq(ref), eq(1)));
   }
 
   @Test
   void wrong_profile_is_acknowledged_and_next_valid_signal_is_processed() {
-    runner(true).run(ctx -> {
-      final UUID tenant = UUID.randomUUID();
-      final UUID foreign = UUID.randomUUID();
-      final UUID own = UUID.randomUUID();
-      send(Kind.EMPLOYEE, tenant, foreign, "foreign");
-      send(Kind.EMPLOYEE, tenant, own, PROFILE);
-      verify(ctx.getBean(MasterDataProcessor.class), timeout(5000))
-          .process(eq(Kind.EMPLOYEE), eq(tenant), eq(own), eq(1));
-      verify(ctx.getBean(MasterDataProcessor.class), never())
-          .process(eq(Kind.EMPLOYEE), eq(tenant), eq(foreign), anyInt());
-    });
+    runner(true)
+        .run(
+            ctx -> {
+              final UUID tenant = UUID.randomUUID();
+              final UUID foreign = UUID.randomUUID();
+              final UUID own = UUID.randomUUID();
+              send(Kind.EMPLOYEE, tenant, foreign, "foreign");
+              send(Kind.EMPLOYEE, tenant, own, PROFILE);
+              verify(ctx.getBean(MasterDataProcessor.class), timeout(5000))
+                  .process(eq(Kind.EMPLOYEE), eq(tenant), eq(own), eq(1));
+              verify(ctx.getBean(MasterDataProcessor.class), never())
+                  .process(eq(Kind.EMPLOYEE), eq(tenant), eq(foreign), anyInt());
+            });
   }
 
   private static ApplicationContextRunner runner(final boolean enabled) {
     return new ApplicationContextRunner()
-        .withUserConfiguration(ListenerBeans.class, MasterDataJmsConfig.class,
-            MasterDataListener.class, MasterDataResyncJob.class)
-        .withPropertyValues("task-management.master-data-sync.enabled=" + enabled,
-            "ksf.event.profile=" + PROFILE, "spring.jms.listener.auto-startup=false",
+        .withUserConfiguration(
+            ListenerBeans.class,
+            MasterDataJmsConfig.class,
+            MasterDataListener.class,
+            MasterDataResyncJob.class)
+        .withPropertyValues(
+            "task-management.master-data-sync.enabled=" + enabled,
+            "ksf.event.profile=" + PROFILE,
+            "spring.jms.listener.auto-startup=false",
             "task-management.division-sync.enabled=false",
             "task-management.division-sync.application-base-url=https://application.example.test",
             "task-management.division-sync.oauth2.token-url=https://identity.example.test/token",
@@ -138,46 +158,88 @@ class MasterDataSyncBrokerTest {
             "task-management.division-sync.oauth2.scope=masterdata.sync.read");
   }
 
-  private static void send(final Kind kind, final UUID tenant, final UUID ref, final String profile) {
+  private static void send(
+      final Kind kind, final UUID tenant, final UUID ref, final String profile) {
     final String event = kind == Kind.FIRM ? "CompanyChanged" : "EmployeeChanged";
     final String category = kind == Kind.FIRM ? "companies" : "employees";
-    final var envelope = NovaEventEnvelope.builder().schemaVersion(1).eventName(event)
-        .tenantId(tenant).aggregateType(kind == Kind.FIRM ? "Firm" : "Employee")
-        .aggregateId(ref).aggregateRefId(17L).aggregateVersion(1).eventId(UUID.randomUUID())
-        .occurredAt(Instant.parse("2026-12-31T10:00:00Z"))
-        .semantics(NovaEventSemantics.FACT)
-        .deliveryMode(NovaEventDeliveryMode.SNAPSHOT_LINK_PREFERRED)
-        .links(new NovaEventLinks("/synthetic/masterdata", "/synthetic/masterdata/snapshot")).build();
+    final var envelope =
+        NovaEventEnvelope.builder()
+            .schemaVersion(1)
+            .eventName(event)
+            .tenantId(tenant)
+            .aggregateType(kind == Kind.FIRM ? "Firm" : "Employee")
+            .aggregateId(ref)
+            .aggregateRefId(17L)
+            .aggregateVersion(1)
+            .eventId(UUID.randomUUID())
+            .occurredAt(Instant.parse("2026-12-31T10:00:00Z"))
+            .semantics(NovaEventSemantics.FACT)
+            .deliveryMode(NovaEventDeliveryMode.SNAPSHOT_LINK_PREFERRED)
+            .links(new NovaEventLinks("/synthetic/masterdata", "/synthetic/masterdata/snapshot"))
+            .build();
     new ApplicationContextRunner()
-        .withConfiguration(AutoConfigurations.of(JmsAutoConfiguration.class,
-            KsfArtemisTransportAutoConfiguration.class))
+        .withConfiguration(
+            AutoConfigurations.of(
+                JmsAutoConfiguration.class, KsfArtemisTransportAutoConfiguration.class))
         .withBean(ConnectionFactory.class, () -> new ActiveMQConnectionFactory(BROKER))
         .withPropertyValues("ksf.event.profile=" + PROFILE)
-        .run(ctx -> {
-          assertThat(ctx).hasNotFailed();
-          ctx.getBean(NovaEventTransport.class).send("jms.queue.brasi-nova." + PROFILE
-              + ".task-management." + category + "." + event, envelope,
-              NovaEventStandardHeaders.assemble(envelope, profile, "brasi-nova-application"));
-        });
+        .run(
+            ctx -> {
+              assertThat(ctx).hasNotFailed();
+              ctx.getBean(NovaEventTransport.class)
+                  .send(
+                      "jms.queue.brasi-nova."
+                          + PROFILE
+                          + ".task-management."
+                          + category
+                          + "."
+                          + event,
+                      envelope,
+                      NovaEventStandardHeaders.assemble(
+                          envelope, profile, "brasi-nova-application"));
+            });
   }
 
   @Configuration(proxyBeanMethods = false)
   @EnableConfigurationProperties(DivisionSyncProperties.class)
   static class ListenerBeans {
-    @Bean ConnectionFactory connectionFactory() {
+    @Bean
+    ConnectionFactory connectionFactory() {
       final var factory = new ActiveMQConnectionFactory(BROKER);
       factory.setDeserializationDenyList("*");
       return factory;
     }
-    @Bean NovaEventProfileGuard novaEventProfileGuard() {
+
+    @Bean
+    NovaEventProfileGuard novaEventProfileGuard() {
       final var properties = new KsfEventProperties();
       properties.setProfile(PROFILE);
       return new NovaEventProfileGuard(properties);
     }
-    @Bean MasterDataSignalGuard masterDataSignalGuard() { return spy(new MasterDataSignalGuard()); }
-    @Bean MasterDataProcessor masterDataProcessor() { return mock(MasterDataProcessor.class); }
-    @Bean FirmReadRepository firms() { return mock(FirmReadRepository.class); }
-    @Bean UserReadRepository users() { return mock(UserReadRepository.class); }
-    @Bean TaskMasterDataSyncStateRepository states() { return mock(TaskMasterDataSyncStateRepository.class); }
+
+    @Bean
+    MasterDataSignalGuard masterDataSignalGuard() {
+      return spy(new MasterDataSignalGuard());
+    }
+
+    @Bean
+    MasterDataProcessor masterDataProcessor() {
+      return mock(MasterDataProcessor.class);
+    }
+
+    @Bean
+    FirmReadRepository firms() {
+      return mock(FirmReadRepository.class);
+    }
+
+    @Bean
+    UserReadRepository users() {
+      return mock(UserReadRepository.class);
+    }
+
+    @Bean
+    TaskMasterDataSyncStateRepository states() {
+      return mock(TaskMasterDataSyncStateRepository.class);
+    }
   }
 }
