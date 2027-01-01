@@ -82,7 +82,7 @@ class TaskKeysetSqlTest {
         .hasSize(3);
   }
 
-  /** Ersetzt {@code [dbo].[NAME]} durch {@code NAME}. */
+  /** Der Firmenbezug der Beteiligung schraenkt den Stammnamen nicht ein. */
   @Test
   void archive_names_use_the_unique_person_row_inside_the_task_participant_scope()
       throws IllegalAccessException {

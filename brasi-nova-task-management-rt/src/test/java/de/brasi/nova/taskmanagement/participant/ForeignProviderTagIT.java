@@ -150,12 +150,12 @@ class ForeignProviderTagIT {
   private static final String USER_X_LOGIN = "foreign-tag-user-x@brasi.de";
   private static final long USER_X_DB_ID = 1771L;
 
-  /** Nutzer U: Benutzer in D und in X (zwei Zeilen im Benutzerstamm, dieselbe UUID). */
+  /** Nutzer U: Stammzeile in D und zusaetzliches Firmenpaar fuer X. */
   private static final UUID USER_U_REF = UUID.randomUUID();
 
   private static final String USER_U_LOGIN = "foreign-tag-user-u@brasi.de";
   private static final long USER_U_IN_D_DB_ID = 1772L;
-  private static final long USER_U_IN_X_DB_ID = 1773L;
+  private static final long USER_U_X_PAIR_ID = 1773L;
 
   private static final UUID USER_W_REF = UUID.randomUUID();
   private static final String USER_W_LOGIN = "foreign-tag-user-w@brasi.de";
@@ -238,7 +238,7 @@ class ForeignProviderTagIT {
     seedBenutzerIfAbsent(jt, USER_X_DB_ID, USER_X_REF, USER_X_LOGIN, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_U_IN_D_DB_ID, USER_U_REF, USER_U_LOGIN, TENANT_D_ID);
     de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
-        jt, USER_U_IN_X_DB_ID, USER_U_REF, TENANT_X_ID);
+        jt, USER_U_X_PAIR_ID, USER_U_REF, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_W_DB_ID, USER_W_REF, USER_W_LOGIN, TENANT_W_ID);
   }
 

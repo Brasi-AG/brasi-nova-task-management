@@ -1,9 +1,9 @@
 package de.brasi.nova.taskmanagement.repository;
 
-import io.keel.framework.api.annotation.db.NovaQuery;
-import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import de.brasi.nova.taskmanagement.personfirm.PersonFirmEligibilitySql;
 import de.brasi.nova.taskmanagement.personfirm.PersonFirmSelectionQueries;
+import io.keel.framework.api.annotation.db.NovaQuery;
+import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -31,6 +31,17 @@ public interface TaskDivisionMemberQueryRepository extends BaseTaskDivisionMembe
           "DELETE FROM [dbo].[TASK_ABTEILUNG_MITGLIED] WHERE TENANT_ID = :tenantId"
               + " AND ABTEILUNG_ID = :divisionId")
   int deleteByDivisionId(@Param("divisionId") Long divisionId);
+
+  /** Bestehende Grenzpruefung bei ausgeschaltetem Abgleich: alle aktiven Rohmitglieder. */
+  @NovaQuery(
+      value = "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED"
+          + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
+          + " AND ABTEILUNG_ID IN (:divisionIds)",
+      mssql = "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED]"
+          + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
+          + " AND ABTEILUNG_ID IN (:divisionIds)")
+  List<UUID> findRawEmployeeRefsByDivisionIds(@Param("divisionIds") Collection<Long> divisionIds,
+      @Param("limit") int limit);
 
   /** Aktive auswaehlbare Personen, vor der Groessengrenze mit derselben Regel wie die Vorschau. */
   @NovaQuery(

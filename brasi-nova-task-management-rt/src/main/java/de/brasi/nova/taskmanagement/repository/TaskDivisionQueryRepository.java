@@ -3,9 +3,9 @@ package de.brasi.nova.taskmanagement.repository;
 import de.brasi.nova.taskmanagement.entity.TaskDivision;
 import de.brasi.nova.taskmanagement.personfirm.PersonFirmEligibilitySql;
 import de.brasi.nova.taskmanagement.personfirm.PersonFirmSelectionQueries;
-import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
+import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -123,9 +123,9 @@ public interface TaskDivisionQueryRepository extends BaseTaskDivisionRepository 
 
   /**
    * Vorschlaege fuer die Abteilungserwaehnung: aktive Abteilungen des Kontext-Mandanten mit der
-   * Zahl ihrer Mitglieder, die einen aktiven Benutzer im selben Mandanten haben ({@code
-   * PROD_BENUTZER.EXTERNALID = MITARBEITER_REF}; die Zahl, die eine Erwaehnung hoechstens
-   * erreicht). Sortiert nach {@code NAME} (unbenannte zuletzt), dann nach {@code ABTEILUNG_REF}.
+   * Zahl ihrer auswaehlbaren aktiven Benutzer. Ausgeschaltet gilt nur die Stammfirma;
+   * eingeschaltet kommen aktive Firmenpaare hinzu. Sortiert nach {@code NAME} (unbenannte
+   * zuletzt), dann nach {@code ABTEILUNG_REF}.
    *
    * <p>{@code like} ist ein in Java vorbereitetes, klein geschriebenes Muster mit dem
    * Escape-Zeichen {@code !} (wie die Archivsuche); die Query vergleicht {@code LOWER(NAME) LIKE
@@ -194,12 +194,12 @@ public interface TaskDivisionQueryRepository extends BaseTaskDivisionRepository 
               + " ORDER BY CASE WHEN a.NAME IS NULL THEN 1 ELSE 0 END, a.NAME, a.ABTEILUNG_REF")
   List<DivisionCandidateRow> findEligibleCandidatesByRefs(@Param("refs") Collection<UUID> refs,
       @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
+
   /** Vorschlaege mit zentral gebundenem Auswahl-Schalter. */
   @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)
   List<DivisionCandidateRow> findCandidates(@Param("like") String like, @Param("limit") int limit);
 
-  /** Vorschau mit derselben Regel wie Zaehlung und Aufloesung. */
+  /** Vorschau mit zentral gebundenem Auswahl-Schalter. */
   @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)
   List<DivisionCandidateRow> findCandidatesByRefs(@Param("refs") Collection<UUID> refs);
-
 }

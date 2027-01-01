@@ -5,9 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.zaxxer.hikari.HikariDataSource;
 import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
-import de.brasi.nova.taskmanagement.repository.TaskPersonFirmRepository;
-import de.brasi.nova.taskmanagement.repository.TaskDivisionQueryRepository;
 import de.brasi.nova.taskmanagement.repository.TaskDivisionMemberQueryRepository;
+import de.brasi.nova.taskmanagement.repository.TaskDivisionQueryRepository;
+import de.brasi.nova.taskmanagement.repository.TaskPersonFirmRepository;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItDb;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnv;
@@ -23,10 +23,10 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
@@ -115,11 +115,18 @@ class PersonFirmProjectionIT {
   void v22_has_required_indexes_fk_and_global_user_uuid_remains_unique() {
     assertThat(jdbc.queryForList("SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA')", String.class))
         .contains("UQ_TASK_PERSON_FIRMA_PERSON", "IX_TASK_PERSON_FIRMA_FIRMA");
-    assertThat(jdbc.queryForList("SELECT c.name FROM sys.index_columns i JOIN sys.columns c"
-        + " ON c.object_id = i.object_id AND c.column_id = i.column_id"
-        + " JOIN sys.indexes x ON x.object_id = i.object_id AND x.index_id = i.index_id"
-        + " WHERE x.object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND x.name = 'IX_TASK_PERSON_FIRMA_FIRMA'"
-        + " ORDER BY i.key_ordinal", String.class)).containsExactly("TENANT_ID", "PERSON_REF");
+    assertThat(indexColumns("IX_TASK_PERSON_FIRMA_FIRMA")).containsExactly("TENANT_ID", "PERSON_REF");
+    assertThat(indexColumns("UQ_TASK_PERSON_FIRMA_PERSON")).containsExactly("PERSON_REF", "TENANT_ID");
+    assertThat(jdbc.queryForObject("SELECT is_unique FROM sys.indexes WHERE object_id ="
+        + " OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND name = 'UQ_TASK_PERSON_FIRMA_PERSON'", Boolean.class)).isTrue();
+    assertThat(jdbc.queryForList("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS"
+        + " WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'TASK_PERSON_FIRMA'", String.class))
+        .containsExactlyInAnyOrder("ID", "ENTITY_STATUS", "ANGELEGT_VON", "AKTUALISIERT_VON",
+            "GELOESCHT_VON", "ANGELEGT_AM", "AKTUALISIERT_AM", "GELOESCHT_AM", "EXTERNALID",
+            "VERSION", "TENANT_ID", "PERSON_REF", "ABGERUFEN_AM");
+    assertThat(jdbc.queryForObject("SELECT DATETIME_PRECISION FROM INFORMATION_SCHEMA.COLUMNS"
+        + " WHERE TABLE_NAME = 'TASK_PERSON_FIRMA' AND COLUMN_NAME = 'ABGERUFEN_AM'", Integer.class))
+        .isEqualTo(7);
     final UUID person = UUID.randomUUID();
     seedUser(person, 801L);
     assertThatThrownBy(() -> jdbc.update("INSERT INTO PROD_BENUTZER"
@@ -127,6 +134,14 @@ class PersonFirmProjectionIT {
         .isInstanceOf(DataIntegrityViolationException.class);
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys.foreign_keys WHERE name = 'FK_TASK_PERSON_FIRMA_Firma'", Integer.class))
         .isEqualTo(1);
+  }
+
+  private List<String> indexColumns(final String index) {
+    return jdbc.queryForList("SELECT c.name FROM sys.index_columns i JOIN sys.columns c"
+        + " ON c.object_id = i.object_id AND c.column_id = i.column_id"
+        + " JOIN sys.indexes x ON x.object_id = i.object_id AND x.index_id = i.index_id"
+        + " WHERE x.object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND x.name = ?"
+        + " ORDER BY i.key_ordinal", String.class, index);
   }
 
   private void seedUser(final UUID person, final long id) {

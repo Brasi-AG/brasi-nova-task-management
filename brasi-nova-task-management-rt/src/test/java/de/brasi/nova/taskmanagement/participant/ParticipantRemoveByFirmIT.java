@@ -52,8 +52,8 @@ import org.springframework.web.context.WebApplicationContext;
  * Integration-Test fuer eine Person mit Zeilen mehrerer Firmen an derselben Aufgabe (Thema {@code
  * tm-group-participants}, Intake #153, Bauplan 1a) gegen echtes MSSQL ueber die REST-API.
  *
- * <p>Dienstleister D betreut X und Y (laufend); dieselbe UUID u steht im Benutzerstamm von D, X und
- * Y. Belegt werden die zweite Firma per zweitem POST, die Grenze "zustaendig aus genau einer Firma"
+ * <p>Dienstleister D betreut X und Y (laufend); u hat eine Stammzeile in D und Firmenpaare fuer X
+ * und Y. Belegt werden die zweite Firma per zweitem POST, die Grenze "zustaendig aus genau einer Firma"
  * und {@code DELETE /{id}/participants/{userId}} mit und ohne {@code firmId}. "Entfernt" heisst wie
  * im Code: Zeile bleibt {@code ENTITY_STATUS=ACTIVE}, {@code EXIT_KIND=UNSUBSCRIBED}, {@code
  * ASSIGNEE_FLAG=0}; aktiv beteiligt ist eine Zeile mit {@code EXIT_KIND IS NULL}. Mit {@code
@@ -115,7 +115,7 @@ class ParticipantRemoveByFirmIT {
 
   private static final String ACTOR_LOGIN = "remove-by-firm-it-actor@brasi.de";
 
-  /** Mehrfirmen-Person u: dieselbe UUID in D, X und Y. */
+  /** Mehrfirmen-Person u: eine Stammzeile in D und Firmenpaare fuer X und Y. */
   private static final UUID USER_U_REF = UUID.randomUUID();
 
   private static final String EXITED = "UNSUBSCRIBED";

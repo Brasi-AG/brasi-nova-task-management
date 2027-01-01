@@ -1,8 +1,8 @@
 package de.brasi.nova.taskmanagement.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -10,11 +10,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
+import de.brasi.nova.taskmanagement.division.DivisionCandidateController;
+import de.brasi.nova.taskmanagement.division.DivisionCandidateService;
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
+import de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData;
+import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItDb;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnabled;
 import de.brasi.nova.taskmanagement.security.it.RefSchemaItEnv;
 import io.jsonwebtoken.Jwts;
+import io.keel.framework.api.security.tenant.TenantContextHolder;
+import io.keel.framework.api.security.tenant.TenantInfo;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,16 +29,13 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -47,15 +50,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
-
-import de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData;
-import de.brasi.nova.taskmanagement.refentity.UserReadRepository;
-import de.brasi.nova.taskmanagement.division.DivisionCandidateController;
-import de.brasi.nova.taskmanagement.division.DivisionCandidateService;
-import io.keel.framework.api.security.tenant.TenantContextHolder;
-import io.keel.framework.api.security.tenant.TenantInfo;
-import java.util.concurrent.atomic.AtomicLong;
-import org.springframework.test.context.TestPropertySource;
 
 /** REST- und SQL-Server-Vertrag fuer beide Schalterstellungen mit identischem Seed. */
 @SpringBootTest(
@@ -83,6 +77,7 @@ import org.springframework.test.context.TestPropertySource;
       "ksf.web-security.tenant.entity-class=de.brasi.nova.taskmanagement.refentity.Firm",
       "ksf.security.jwt.enabled=true",
       "ksf.module-registration.enabled=false",
+      "task-management.division-mentions.max-persons=3",
     })
 @RefSchemaItEnabled
 @Execution(ExecutionMode.SAME_THREAD)
@@ -228,6 +223,45 @@ abstract class PersonFirmSelectionITBase {
   }
 
   @Test
+  void division_limit_keeps_raw_members_when_disabled_and_filters_before_limit_when_enabled()
+      throws Exception {
+    final MockMvc mvc = mvc();
+    final UUID additional = seedPerson();
+    final UUID inactive = seedPerson();
+    jdbc.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
+        inactive.toString());
+    final UUID local = UUID.randomUUID();
+    jdbc.update("INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
+        + " VALUES (?, 'ACTIVE', ?, ?, ?, 'IT Stammziel')", IDS.incrementAndGet(), local.toString(),
+        TENANT_X_ID, local.toString());
+    final UUID division = UUID.randomUUID();
+    final long divisionId = IDS.incrementAndGet();
+    jdbc.update("INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM)"
+        + " VALUES (?, ?, ?, 'IT Grenzprobe', GETDATE())", divisionId, TENANT_X_ID, division.toString());
+    for (final UUID member : List.of(local, additional, inactive, UUID.randomUUID())) {
+      jdbc.update("INSERT INTO TASK_ABTEILUNG_MITGLIED"
+          + " (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED) VALUES (?, ?, ?, ?, 1)",
+          IDS.incrementAndGet(), TENANT_X_ID, divisionId, member.toString());
+    }
+    for (final boolean revoked : List.of(false, true)) {
+      if (revoked) {
+        jdbc.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+            additional.toString());
+      }
+      final int selectable = syncEnabled() && !revoked ? 2 : 1;
+      final JsonNode preview = read(mvc, get("/api/v1/tasks/divisions").param("ids", division.toString()));
+      assertThat(preview.path("items").get(0).path("memberCount").asInt()).isEqualTo(selectable);
+      final UUID task = create(mvc);
+      mvc.perform(auth(patch("/api/v1/tasks/" + task)).contentType(MediaType.APPLICATION_JSON)
+          .content(json(Map.of("description", "IT Grenzprobe", "divisionMentions", List.of(division)))))
+          .andExpect(syncEnabled() ? status().isNoContent() : status().isBadRequest());
+      assertThat(participantCount(task, local)).isEqualTo(syncEnabled() ? 1 : 0);
+      assertThat(participantCount(task, additional)).isEqualTo(syncEnabled() && !revoked ? 1 : 0);
+      assertThat(participantCount(task, inactive)).isZero();
+    }
+  }
+
+  @Test
   void existing_participation_keeps_name_and_token_access_after_revocation_and_deactivation() throws Exception {
     final MockMvc mvc = mvc();
     final UUID person = seedPerson();
@@ -236,6 +270,9 @@ abstract class PersonFirmSelectionITBase {
     jdbc.update("INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
         + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG) VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 0, 1)",
         IDS.incrementAndGet(), TENANT_X_ID, taskId, person.toString(), TENANT_X_ID);
+    jdbc.update("INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
+        + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG) VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 0, 1)",
+        IDS.incrementAndGet(), TENANT_X_ID, taskId, person.toString(), TENANT_Y_ID);
     jdbc.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?", person.toString());
     jdbc.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?", person.toString());
     TenantContextHolder.runWithTenant(new TenantInfo(TENANT_X_UUID, TENANT_X_ID), () -> {
@@ -243,6 +280,8 @@ abstract class PersonFirmSelectionITBase {
       assertThat(users.findByUuidsAnyStatus(List.of(person))).singleElement()
           .satisfies(user -> assertThat(user.getFullName()).isEqualTo("IT Ziel"));
       assertThat(users.findActiveParticipantsForTasks(List.of(taskId))).extracting(user -> user.getUuid()).contains(person);
+      assertThat(users.findActiveForeignParticipantsForTasks(List.of(taskId)))
+          .extracting(user -> user.getUuid()).contains(person);
       return null;
     });
     final String detail = mvc.perform(get("/api/v1/tasks/" + task)

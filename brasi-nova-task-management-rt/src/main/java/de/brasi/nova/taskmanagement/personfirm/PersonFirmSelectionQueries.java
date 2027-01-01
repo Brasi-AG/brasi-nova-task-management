@@ -44,6 +44,9 @@ public class PersonFirmSelectionQueries {
   }
 
   public List<UUID> findDistinctEmployeeRefsByDivisionIds(final Collection<Long> divisionIds, final int limit) {
-    return members.getObject().findEligibleEmployeeRefsByDivisionIds(divisionIds, limit, enabled);
+    final var repository = members.getObject();
+    return enabled
+        ? repository.findEligibleEmployeeRefsByDivisionIds(divisionIds, limit, true)
+        : repository.findRawEmployeeRefsByDivisionIds(divisionIds, limit);
   }
 }

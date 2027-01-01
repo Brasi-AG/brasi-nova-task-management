@@ -22,7 +22,9 @@ import org.springframework.stereotype.Service;
  * ({@code DEACTIVE}) und mandantenfremd ergeben denselben Fehler, damit kein Existenz-Leck
  * entsteht. Die Personen aller erwaehnten Abteilungen werden vereinigt und dedupliziert; ihre Zahl
  * ist durch {@link DivisionMentionProperties#maxPersons()} begrenzt. Gezaehlt werden die
- * verschiedenen auswaehlbaren aktiven Benutzer nach derselben Regel wie in der Vorschau. Die Mitglieder-Query liest hoechstens {@code maxPersons + 1} verschiedene Personen;
+ * verschiedenen Rohmitglieder bei ausgeschaltetem Personen-Firmen-Abgleich. Eingeschaltet zaehlen
+ * nur auswaehlbare aktive Benutzer nach derselben Regel wie in der Vorschau. Die Mitglieder-Query
+ * liest hoechstens {@code maxPersons + 1} verschiedene Personen;
  * mehr als {@code maxPersons} ergibt den Fehler, ohne dass alle Mitglieder geladen werden.
  *
  * <p>Laeuft in der Transaktion des Aufrufers und dort vor jeder Schreibung (Lock-Reihenfolge von

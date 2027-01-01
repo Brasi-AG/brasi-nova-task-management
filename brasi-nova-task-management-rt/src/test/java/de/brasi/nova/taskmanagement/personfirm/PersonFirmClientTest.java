@@ -67,4 +67,24 @@ class PersonFirmClientTest {
     assertThatThrownBy(() -> client.fetchPage(0)).isInstanceOf(PersonFirmFetchException.class).hasNoCause();
     server.verify();
   }
+
+  @ParameterizedTest
+  @ValueSource(ints = {204, 301, 401, 403, 500})
+  void single_fetch_errors_are_never_unknown_person(final int status) {
+    server.expect(requestTo(BASE + "/" + person))
+        .andRespond(withStatus(HttpStatusCode.valueOf(status)).body("synthetic-response-body"));
+    assertThatThrownBy(() -> client.fetchPerson(person)).isInstanceOf(PersonFirmFetchException.class)
+        .hasNoCause().hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
+    server.verify();
+  }
+
+  @Test
+  void transport_failure_has_no_connection_details_or_cause() {
+    server.expect(requestTo(BASE + "?page=0&size=50")).andRespond(request -> {
+      throw new java.net.SocketTimeoutException("synthetic-connection-detail");
+    });
+    assertThatThrownBy(() -> client.fetchPage(0)).isInstanceOf(PersonFirmFetchException.class)
+        .hasNoCause().hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
+    server.verify();
+  }
 }

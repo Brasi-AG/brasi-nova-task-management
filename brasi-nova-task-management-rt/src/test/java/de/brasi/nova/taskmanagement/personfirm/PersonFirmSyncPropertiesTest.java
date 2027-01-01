@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
-import java.util.Map;
 
 class PersonFirmSyncPropertiesTest {
   @Test
@@ -47,5 +49,17 @@ class PersonFirmSyncPropertiesTest {
     assertThatCode(properties::requireCompleteWhenEnabled).doesNotThrowAnyException();
     assertThat(properties.toString()).doesNotContain("synthetic", "example.test");
     assertThat(oauth.toString()).doesNotContain("synthetic", "example.test");
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {-1, 0, Long.MAX_VALUE})
+  void invalid_or_unrepresentable_timeouts_fail_with_the_setting_key(final long seconds) {
+    final var oauth = new PersonFirmSyncProperties.OAuth2(
+        "https://identity.example.test/token", "synthetic-client", "synthetic-secret",
+        PersonFirmSyncProperties.SCOPE);
+    final var properties = new PersonFirmSyncProperties(true, "https://identity.example.test", oauth,
+        Duration.ofMinutes(10), 50, Duration.ofSeconds(seconds), Duration.ofSeconds(30));
+    assertThatThrownBy(properties::requireCompleteWhenEnabled)
+        .isInstanceOf(IllegalStateException.class).hasMessageContaining("connect-timeout");
   }
 }

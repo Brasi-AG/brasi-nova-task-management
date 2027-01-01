@@ -1,11 +1,11 @@
 package de.brasi.nova.taskmanagement.refentity;
 
-import de.brasi.nova.taskmanagement.repository.MasterDataResyncRow;
 import de.brasi.nova.taskmanagement.personfirm.PersonFirmEligibilitySql;
 import de.brasi.nova.taskmanagement.personfirm.PersonFirmSelectionQueries;
-import io.keel.framework.api.annotation.db.NovaQueryDelegate;
+import de.brasi.nova.taskmanagement.repository.MasterDataResyncRow;
 import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
+import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import io.keel.framework.api.repository.NovaRepository;
 import java.util.Collection;
 import java.util.List;

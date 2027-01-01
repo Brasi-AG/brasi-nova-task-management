@@ -194,7 +194,7 @@ class InboxArchiveSearchIT {
   /** Ausgetretener fremder Teilnehmer aus X (kein Ersteller). */
   private static final UUID USER_XE_REF = UUID.randomUUID();
 
-  /** Fremder Teilnehmer aus X, dessen UUID auch einen Benutzer in D mit anderem Namen hat. */
+  /** Teilnehmer aus X mit Stammzeile in D und einem zusaetzlichen Firmenpaar. */
   private static final UUID USER_XD_REF = UUID.randomUUID();
 
   /** Anfrager F in D, dessen UUID zusaetzlich als fremde Zeile aus X an seiner Aufgabe haengt. */
@@ -216,7 +216,7 @@ class InboxArchiveSearchIT {
 
   /**
    * Anfrager K im Kontext-Mandanten X, fremder Teilnehmer an einer Aufgabe von D (Suche laeuft im
-   * fremden Zweig); seine UUID hat in Y einen Benutzer mit anderem Namen.
+   * fremden Zweig); seine Stammzeile steht in X und sein zusaetzliches Firmenpaar in Y.
    */
   private static final UUID USER_K_REF = UUID.randomUUID();
 
@@ -227,6 +227,10 @@ class InboxArchiveSearchIT {
 
   /** Aufgabe von D, die K nur ueber den fremden Zweig sieht (Beziehung D-X beendet). */
   private static final UUID T_D_FOREIGN_BRANCH = UUID.randomUUID();
+
+  /** Nur die dritte Firmenzeile ist aktiv; die eigene Beteiligung des Anfragers ist beendet. */
+  private static final UUID T_D_THIRD_FIRM_ONLY = UUID.randomUUID();
+  private static final UUID T_OWN_FOREIGN_FIRM_ONLY = UUID.randomUUID();
 
   /**
    * ID-Block: Aufgaben +1..+14 und +300.., Ersteller-Zeilen von S +100+n, States +200+n, weitere
@@ -477,13 +481,26 @@ class InboxArchiveSearchIT {
         jt, ID_BASE + 634, ID_BASE + 34, USER_K_REF, false, false, true, null, TENANT_X_ID);
     seedParticipant(
         jt, ID_BASE + 635, ID_BASE + 34, USER_K_REF, false, true, true, null, TENANT_Y_ID);
+
+    // Mit eindeutiger Stammzeile unterscheiden sich die Namen nicht mehr je Firmenzeile.
+    // Deshalb fuer beide Suchzweige ein sichtbarer Fall mit beendeter eigener Beteiligung:
+    // Die aktive dritte Firmenzeile darf den Namen des Anfragers nicht zum Treffer machen.
+    seedTask(jt, ID_BASE + 35, T_D_THIRD_FIRM_ONLY, done, base.plusMinutes(75), "Drittzweigprobe", null);
+    seedParticipant(jt, ID_BASE + 135, ID_BASE + 35, USER_X_REF, true, true, true, null);
+    seedParticipant(jt, ID_BASE + 636, ID_BASE + 35, USER_K_REF, false, false, true,
+        "UNSUBSCRIBED", TENANT_X_ID);
+    seedParticipant(jt, ID_BASE + 637, ID_BASE + 35, USER_K_REF, false, true, true, null, TENANT_Y_ID);
+    seedTask(jt, ID_BASE + 36, T_OWN_FOREIGN_FIRM_ONLY, done, base.plusMinutes(76), "Eigenzweigprobe", null);
+    seedParticipant(jt, ID_BASE + 136, ID_BASE + 36, USER_X_REF, true, true, true, null);
+    seedParticipant(jt, ID_BASE + 638, ID_BASE + 36, USER_F_REF, false, false, true, "UNSUBSCRIBED");
+    seedParticipant(jt, ID_BASE + 639, ID_BASE + 36, USER_F_REF, false, true, true, null, TENANT_X_ID);
   }
 
   /**
    * Fremder Zweig ({@code FOREIGN_MATCH}) mit demselben Anfrager-Filter wie {@code OWN_MATCH} und
    * {@code InboxSnapshotService#addForeignRows}: eine aktive Zeile mit der UUID des Anfragers aus
-   * einer dritten Firma Y (nicht sein Kontext-Mandant X) trifft nicht ueber ihren Namen aus dem
-   * Stamm von Y; der Name eines echten Mitteilnehmers aus D und der eigene Name aus X treffen.
+   * einer dritten Firma Y (nicht sein Kontext-Mandant X) trifft nicht ueber den Stammnamen.
+   * Der Name eines echten Mitteilnehmers und der eigene Name bei aktiver eigener Zeile treffen.
    */
   @Test
   @DisplayName("fremder_zweig_ignoriert_anfrager_zeile_aus_dritter_firma")
@@ -493,6 +510,7 @@ class InboxArchiveSearchIT {
     assertThat(search(tokenK, "mitwirkend", null)).containsExactly(T_D_FOREIGN_BRANCH.toString());
     assertThat(search(tokenK, "kontextsucher", null))
         .containsExactly(T_D_FOREIGN_BRANCH.toString());
+    assertThat(search(tokenK, "Drittzweigprobe", null)).containsExactly(T_D_THIRD_FIRM_ONLY.toString());
     // Die Zeile mit der UUID von K aus Y zaehlt nicht.
     assertThat(search(tokenK, "drittfirmenname", null)).isEmpty();
   }
@@ -505,7 +523,7 @@ class InboxArchiveSearchIT {
     // (b) ausgetretener fremder Teilnehmer (kein Ersteller) trifft nicht; ein ausgetretener
     // Ersteller (auch fremd) trifft weiterhin.
     assertThat(search(userS(), "ausgetreten", null)).isEmpty();
-    // (c) der Name kommt aus dem Benutzerstamm von X, nicht vom D-Benutzer derselben UUID.
+    // (c) der Name kommt aus der Stammzeile in D, obwohl die Beteiligung zu X gehoert.
     assertThat(search(userS(), "grenzgaengerin", null)).containsExactly(T_X_SAME_UUID.toString());
     assertThat(search(userS(), "doppelgaenger", null)).isEmpty();
     // (d) im eigenen Suchzweig zaehlt eine fremde Zeile mit der UUID des Anfragers nicht; seine
@@ -513,6 +531,24 @@ class InboxArchiveSearchIT {
     final String tokenF = jwt(USER_F_REF, USER_F_LOGIN);
     assertThat(search(tokenF, "spiegelname", null)).isEmpty();
     assertThat(search(tokenF, "fernsucher", null)).containsExactly(T_X_REQUESTER.toString());
+    assertThat(search(tokenF, "Eigenzweigprobe", null)).containsExactly(T_OWN_FOREIGN_FIRM_ONLY.toString());
+  }
+
+  @Test
+  void archive_name_from_home_firm_survives_revoked_pair_and_inactive_person() throws Exception {
+    try {
+      jdbcTemplate.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+          USER_XD_REF.toString());
+      jdbcTemplate.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
+          USER_XD_REF.toString());
+      assertThat(search(userS(), "grenzgaengerin", null)).containsExactly(T_X_SAME_UUID.toString());
+      assertThat(search(userS(), "doppelgaenger", null)).isEmpty();
+    } finally {
+      jdbcTemplate.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'ACTIVE' WHERE PERSON_REF = ?",
+          USER_XD_REF.toString());
+      jdbcTemplate.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'ACTIVE' WHERE EXTERNALID = ?",
+          USER_XD_REF.toString());
+    }
   }
 
   @Test

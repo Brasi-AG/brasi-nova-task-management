@@ -2,10 +2,10 @@ package de.brasi.nova.taskmanagement.personfirm;
 
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import io.keel.framework.security.liveauthz.EffectivePermissions;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.Objects;
 
 /** Leitet ausschliesslich Zugehoerigkeiten ab; Rechte bleiben nur im Abrufergebnis im Speicher. */
 public final class PersonFirmRule {

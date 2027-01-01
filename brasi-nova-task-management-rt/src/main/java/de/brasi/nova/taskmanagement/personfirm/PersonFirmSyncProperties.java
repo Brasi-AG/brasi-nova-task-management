@@ -43,7 +43,8 @@ public record PersonFirmSyncProperties(
   }
 
   private static boolean positive(final Duration value) {
-    return value != null && value.toMillis() > 0 && value.toMillis() <= Integer.MAX_VALUE;
+    return value != null && value.compareTo(Duration.ofMillis(1)) >= 0
+        && value.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) <= 0;
   }
 
   private static boolean blank(final String value) {
