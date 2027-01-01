@@ -29,6 +29,11 @@
 			<groupId>io.keel.framework</groupId>
 			<artifactId>ksf-web</artifactId>
 		</dependency>
+		<!-- Rechtekatalog-Vertrag direkt verwendet; Version aus dem KSF-BOM. -->
+		<dependency>
+			<groupId>io.keel.framework</groupId>
+			<artifactId>ksf-authz-contract</artifactId>
+		</dependency>
 		<!-- ksf-api explizit: Service-/Repository-/Model-/HATEOAS-/Exception-Vertraege. -->
 		<dependency>
 			<groupId>io.keel.framework</groupId>
