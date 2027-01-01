@@ -153,15 +153,16 @@ public class CommentController {
    *
    * <p>Optional als Antwort auf einen anderen Kommentar ({@code parentCommentId} im Body). Ein
    * Eltern-Kommentar loest eine REPLY-Benachrichtigung an dessen Autor aus. Die in {@code mentions}
-   * genannten Personen erhalten eine MENTION: Mitglieder der Aufgabe direkt; aktive Benutzer des
-   * eigenen Mandanten, die noch kein Mitglied sind, werden zuvor als Beteiligte hinzugefuegt (nur
-   * Teilnehmer, nie Assignee), wenn der Kommentierende dieselbe Berechtigung wie fuer {@code POST
-   * /participants} hat (Intake #156); sonst werden sie still verworfen. Unbekannte und inaktive
-   * UUIDs sowie mandantenfremde UUIDs ohne Beteiligung werden ebenfalls still verworfen; fremde
-   * Teilnehmer der Aufgabe mit Schreibrecht erhalten die MENTION in ihrer Firma und werden nie
-   * aufgenommen. Die in {@code divisionMentions} genannten Abteilungen stehen fuer ihre Personen
-   * laut lokaler Projektion; diese werden mit {@code mentions} vereinigt und genauso behandelt
-   * (Intake #190). Eine unbekannte oder inaktive Abteilung und zu viele Personen sind 400.
+   * genannten Personen erhalten eine MENTION: Mitglieder der Aufgabe direkt; fuer den Mandanten
+   * auswaehlbare aktive Personen, die noch kein Mitglied sind, werden zuvor als Beteiligte
+   * hinzugefuegt (nur Teilnehmer, nie Assignee), wenn der Kommentierende dieselbe Berechtigung wie
+   * fuer {@code POST /participants} hat (Intake #156); sonst werden sie still verworfen. Unbekannte
+   * und inaktive UUIDs sowie mandantenfremde UUIDs ohne Beteiligung werden ebenfalls still
+   * verworfen; fremde Teilnehmer der Aufgabe mit Schreibrecht erhalten die MENTION in ihrer Firma
+   * und werden nie aufgenommen. Die in {@code divisionMentions} genannten Abteilungen stehen fuer
+   * ihre Personen laut lokaler Projektion; diese werden mit {@code mentions} vereinigt und genauso
+   * behandelt (Intake #190). Eine unbekannte oder inaktive Abteilung und zu viele Personen sind
+   * 400.
    *
    * @param id externe UUID der Aufgabe
    * @param input Kommentar-Eingabe
@@ -180,8 +181,8 @@ public class CommentController {
               + " Empfaenger ist (Mandant, Person): hoechstens eine Benachrichtigung je (Mandant,"
               + " Person) und Ereignis, dabei hat REPLY Vorrang vor MENTION. Erwaehnungen sind"
               + " explizite UUIDs in mentions und werden nicht"
-              + " aus dem Text gelesen. Ist eine erwaehnte Person ein aktiver Benutzer des eigenen"
-              + " Mandanten, aber noch kein aktives Mitglied der Aufgabe (auch wer ausgetreten ist oder"
+              + " aus dem Text gelesen. Ist eine erwaehnte aktive Person fuer den Mandanten der Aufgabe"
+              + " auswaehlbar, aber noch kein aktives Mitglied der Aufgabe (auch wer ausgetreten ist oder"
               + " eine deaktivierte Teilnehmerzeile hat; der Benutzer selbst ist aktiv),"
               + " wird sie als Beteiligte hinzugefuegt, sofern die aufrufende Person Beteiligte"
               + " hinzufuegen darf, also dieselbe Berechtigung TASK_WRITE hat wie bei POST"
@@ -191,22 +192,24 @@ public class CommentController {
               + " Fehlt der aufrufenden Person die Berechtigung, werden erwaehnte Nicht-Mitglieder"
               + " still verworfen (kein Fehler, keine Aufnahme, keine Benachrichtigung), erwaehnte"
               + " Mitglieder werden weiter benachrichtigt. Dieselbe UUID erhaelt die MENTION als"
-              + " aktiver Benutzer im Mandanten der Aufgabe und zusaetzlich in jeder Firma, in der"
-              + " sie laufend (nicht ausgetreten) als fremde Teilnehmerin mit Schreibrecht an der"
-              + " Aufgabe beteiligt ist; fremde Teilnehmer werden nie als Beteiligte aufgenommen."
+              + " auswaehlbare aktive Person im Mandanten der Aufgabe und zusaetzlich in jeder Firma,"
+              + " in der sie laufend (nicht ausgetreten) als fremde Teilnehmerin mit Schreibrecht an"
+              + " der Aufgabe beteiligt ist; fremde Teilnehmer werden nie als Beteiligte aufgenommen."
               + " Unbekannte, inaktive oder mandantenfremde UUIDs ohne eine solche laufende"
               + " Beteiligung in mentions werden still verworfen (kein 400)."
               + " Abteilungen werden mit divisionMentions erwaehnt (UUIDs aus GET"
               + " /api/v1/tasks/divisions, hoechstens 10): jede steht fuer alle Personen ihres"
               + " Teilbaums laut dem Stand, den task-management zum Zeitpunkt des Kommentars kennt"
               + " (Momentaufnahme). Diese Personen werden mit mentions vereinigt, dedupliziert und"
-              + " danach genau wie mentions behandelt (Empfaenger ist (Mandant, Person): aktive"
-              + " Benutzer im Mandanten der Aufgabe, dazu fremde Teilnehmer mit Schreibrecht in"
-              + " ihrer Firma; alle anderen fallen still weg; Aufnahme nur mit TASK_WRITE, je"
-              + " (Mandant, Person) hoechstens eine MENTION). Anders als"
+              + " danach genau wie mentions behandelt (Empfaenger ist (Mandant, Person): fuer den"
+              + " Mandanten der Aufgabe auswaehlbare aktive Personen, dazu fremde Teilnehmer mit"
+              + " Schreibrecht in ihrer Firma; alle anderen fallen still weg; Aufnahme nur mit"
+              + " TASK_WRITE, je (Mandant, Person) hoechstens eine MENTION). Anders als"
               + " bei Personen ist eine unbekannte, nicht aktive oder mandantenfremde Abteilung ein"
               + " Fehler (400, ein Text fuer alle Faelle), ebenso mehr als 200 verschiedene Personen"
-              + " in den erwaehnten Abteilungen zusammen (Vorgabe); eine Abteilung ohne Mitglieder"
+              + " in den erwaehnten Abteilungen zusammen (Vorgabe). Die Personengrenze kann mehr"
+              + " Mitglieder als memberCount aus GET /api/v1/tasks/divisions zaehlen; ein Client darf"
+              + " memberCount nicht gegen diese Grenze vorpruefen. Eine Abteilung ohne Mitglieder"
               + " ist kein Fehler. Alles oder nichts: bei einem Fehler wird weder der Kommentar noch"
               + " eine Aufnahme gespeichert.")
   @ApiResponses({
@@ -396,15 +399,16 @@ public class CommentController {
               + " ohne Datei geht ueber POST"
               + " /api/v1/tasks/{id}/comments. Fuer den Kommentar gelten dieselben Regeln wie dort:"
               + " optional Antwort auf einen anderen Kommentar (parentCommentId), Erwaehnungen als"
-              + " explizite UUIDs in mentions (Empfaenger ist (Mandant, Person): aktive Benutzer"
-              + " des Mandanten der Aufgabe, Nicht-Mitglieder mit der Berechtigung TASK_WRITE als"
-              + " Beteiligte aufgenommen, sonst still verworfen; zusaetzlich fremde Teilnehmer mit"
-              + " Schreibrecht in ihrer Firma, nie aufgenommen; unbekannte, inaktive oder"
+              + " explizite UUIDs in mentions (Empfaenger ist (Mandant, Person): fuer den Mandanten"
+              + " der Aufgabe auswaehlbare aktive Personen, Nicht-Mitglieder mit der Berechtigung"
+              + " TASK_WRITE als Beteiligte aufgenommen, sonst still verworfen; zusaetzlich fremde"
+              + " Teilnehmer mit Schreibrecht in ihrer Firma, nie aufgenommen; unbekannte, inaktive oder"
               + " mandantenfremde UUIDs ohne laufende Beteiligung still verworfen),"
               + " Abteilungen in divisionMentions (ihre Personen werden mit mentions vereinigt;"
-              + " eine unbekannte oder nicht aktive Abteilung ist 400). Fuer"
-              + " die Dateien gelten dieselben Regeln wie beim Hochladen an der Aufgabe: erlaubt"
-              + " sind PDF, Excel (xls, xlsx), Word (doc, docx), PowerPoint (ppt, pptx), Text (txt,"
+              + " eine unbekannte oder nicht aktive Abteilung ist 400; die Personengrenze kann mehr"
+              + " Mitglieder als memberCount zaehlen; ein Client darf memberCount nicht gegen diese"
+              + " Grenze vorpruefen). Fuer die Dateien gelten dieselben Regeln wie beim Hochladen an"
+              + " der Aufgabe: erlaubt sind PDF, Excel (xls, xlsx), Word (doc, docx), PowerPoint (ppt, pptx), Text (txt,"
               + " csv), Bilder (png, jpg, jpeg) und Video (mp4); geprueft werden Endung und"
               + " Inhalt. Die Grenze"
               + " je Datei haengt vom Tarif des Mandanten ab (Vorgaben: STANDARD 5 MB, EXPERT bis"

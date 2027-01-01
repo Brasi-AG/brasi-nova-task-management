@@ -27,8 +27,8 @@ package de.brasi.nova.taskmanagement.repository;
  * eigene Zweig bleibt bei {@code :visibleTagOwnerIds} (Betrachter gleich Aufgaben-Mandant).
  *
  * <p>Namenssuche: in beiden Zweigen treffen eigene und fremde Teilnehmer der Aufgabe; der Name
- * kommt aus dem Benutzerstamm der Firma des Teilnehmers ({@code b.TENANT_ID =
- * sp.PARTICIPANT_TENANT_ID}, wie {@code UserReadRepository#findActiveForeignParticipantsForTasks}).
+ * kommt ueber die eindeutige Personen-UUID aus der Stammzeile, unabhaengig von Paar- und
+ * Benutzerstatus; der Join bleibt auf die Beteiligungen der geprueften Aufgabe begrenzt.
  * Ausgetretene Teilnehmer treffen nicht; Ausnahme ist der Ersteller ({@code CREATOR_FLAG = 1}),
  * auch ein ausgetretener fremder Ersteller trifft weiterhin ueber seinen Namen. In beiden Zweigen
  * ({@code OWN_MATCH} und {@code FOREIGN_MATCH}) zaehlt eine Zeile mit der UUID des Anfragers aus
@@ -148,7 +148,6 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
@@ -174,7 +173,6 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
@@ -407,7 +405,6 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = :tenantId"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
@@ -433,7 +430,6 @@ final class TaskKeysetSql {
             + " JOIN "
             + USER
             + " b ON b.EXTERNALID = sp.PARTICIPANT_REF"
-            + " AND b.TENANT_ID = sp.PARTICIPANT_TENANT_ID"
             + " WHERE sp.TASK_ID = t.ID AND sp.TENANT_ID = t.TENANT_ID"
             + " AND sp.PARTICIPANT_KIND = 'PERSON'"
             + " AND (sp.PARTICIPANT_REF <> :userRef OR sp.PARTICIPANT_TENANT_ID = :tenantId)"
