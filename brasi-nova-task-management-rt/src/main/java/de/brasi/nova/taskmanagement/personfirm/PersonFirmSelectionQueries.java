@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 
 /**
  * KSF-Query-Delegat bindet den Schalter zentral an die bestehenden Repository-Vertraege. Provider
@@ -22,8 +22,14 @@ public class PersonFirmSelectionQueries {
   @Autowired private ObjectProvider<TaskDivisionQueryRepository> divisions;
   @Autowired private ObjectProvider<TaskDivisionMemberQueryRepository> members;
 
-  @Value("${task-management.person-firm-sync.enabled:false}")
   private boolean enabled;
+
+  /** Repository-Delegaten koennen vor der Registrierung der Platzhalteraufloesung entstehen. */
+  @Autowired
+  void bindSelectionSwitch(final Environment environment) {
+    enabled =
+        environment.getProperty(PersonFirmSyncProperties.PREFIX + ".enabled", Boolean.class, false);
+  }
 
   public List<User> findActiveByUuids(final Collection<UUID> uuids) {
     return users.getObject().findEligibleByUuids(uuids, enabled);

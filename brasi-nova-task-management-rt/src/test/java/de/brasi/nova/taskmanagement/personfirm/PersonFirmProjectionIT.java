@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -75,21 +76,29 @@ class PersonFirmProjectionIT {
   static void database(final DynamicPropertyRegistry registry) {
     master = RefSchemaItDb.masterDataSource();
     database = RefSchemaItDb.createThrowawayDb(master);
-    try (var source = RefSchemaItDb.throwawayDataSource(database, 1)) {
-      final var seed = new JdbcTemplate(source);
-      seed.update(
-          "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (701, 'ACTIVE', ?, 701)",
-          HOME.toString());
-      seed.update(
-          "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (702, 'ACTIVE', ?, 702)",
-          EXTRA.toString());
-    }
     registry.add("spring.datasource.url", () -> RefSchemaItDb.throwawayJdbcUrl(database));
     registry.add("spring.datasource.username", RefSchemaItEnv::user);
     registry.add("spring.datasource.password", RefSchemaItEnv::password);
     registry.add(
         "spring.datasource.driver-class-name",
         () -> "com.microsoft.sqlserver.jdbc.SQLServerDriver");
+  }
+
+  @BeforeAll
+  static void seedFirms(@Autowired final JdbcTemplate seed) {
+    // Erst V21 erlaubt mehrere Firmen ohne Diamant-Mandantennummer.
+    assertThat(
+            seed.queryForObject(
+                "SELECT has_filter FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.PROD_FIRMA')"
+                    + " AND name = 'UX_PF_DIAMANT_MANDANT'",
+                Boolean.class))
+        .isTrue();
+    seed.update(
+        "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (701, 'ACTIVE', ?, 701)",
+        HOME.toString());
+    seed.update(
+        "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (702, 'ACTIVE', ?, 702)",
+        EXTRA.toString());
   }
 
   @AfterAll

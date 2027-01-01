@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -403,7 +404,31 @@ abstract class PersonFirmSelectionITBase {
             .andReturn()
             .getResponse()
             .getContentAsString();
-    assertThat(detail).contains("IT Ziel");
+    final JsonNode detailJson = new ObjectMapper().readTree(detail);
+    assertThat(detailJson.path("id").asText()).isEqualTo(task.toString());
+    assertThat(
+            StreamSupport.stream(detailJson.path("memberships").spliterator(), false)
+                .filter(membership -> person.toString().equals(membership.path("userRef").asText()))
+                .map(membership -> membership.path("firmId").asText())
+                .toList())
+        .containsExactlyInAnyOrder(TENANT_X_UUID.toString(), TENANT_Y_UUID.toString());
+
+    final JsonNode snapshot = read(mvc, get("/api/v1/tasks/snapshot"));
+    assertThat(
+            StreamSupport.stream(snapshot.path("tasks").path("items").spliterator(), false)
+                .map(item -> item.path("id").asText())
+                .toList())
+        .contains(task.toString());
+    assertThat(
+            StreamSupport.stream(snapshot.path("participantSummaries").spliterator(), false)
+                .filter(summary -> person.toString().equals(summary.path("userRef").asText()))
+                .toList())
+        .singleElement()
+        .satisfies(
+            summary -> {
+              assertThat(summary.path("fullName").asText()).isEqualTo("IT Ziel");
+              assertThat(summary.path("loginName").asText()).isEqualTo(person.toString());
+            });
     mvc.perform(
             get("/api/v1/tasks/" + task)
                 .header("Authorization", "Bearer " + token(person, TENANT_D_UUID, true)))
