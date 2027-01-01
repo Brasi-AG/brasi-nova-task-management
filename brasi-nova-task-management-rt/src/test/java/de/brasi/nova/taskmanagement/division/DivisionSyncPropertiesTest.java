@@ -48,10 +48,34 @@ class DivisionSyncPropertiesTest {
     assertThatThrownBy(
             () -> props(true, null, null, null, null).requireCompleteWhenEnabled("dev-ui"))
         .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Abteilungs-Abgleich")
+        .hasMessageContaining(PREFIX + ".enabled=true")
         .hasMessageContaining("application-base-url")
         .hasMessageContaining("oauth2.token-url")
         .hasMessageContaining("oauth2.client-id")
         .hasMessageContaining("oauth2.client-secret");
+  }
+
+  @Test
+  void master_data_connection_validation_names_its_own_enabled_switch() {
+    assertThatThrownBy(() -> props(false, null, null, null, null).requireConnectionSettings("test"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Stammdaten-Abgleich")
+        .hasMessageContaining("task-management.master-data-sync.enabled=true")
+        .hasMessageNotContaining(PREFIX + ".enabled=true")
+        .hasMessageNotContaining(PREFIX + ".destination")
+        .hasMessageNotContaining(PREFIX + ".subscription-name")
+        .hasMessageContaining(PREFIX + ".application-base-url")
+        .hasMessageContaining(PREFIX + ".oauth2.client-secret");
+    assertThatThrownBy(
+            () ->
+                props(false, BASE_URL, TOKEN_URL, CLIENT_ID, CLIENT_SECRET)
+                    .requireConnectionSettings(""))
+        .hasMessageContaining("Stammdaten-Abgleich")
+        .hasMessageContaining("ksf.event.profile")
+        .hasMessageNotContaining(BASE_URL)
+        .hasMessageNotContaining(CLIENT_SECRET)
+        .hasMessageNotContaining(CLIENT_ID);
   }
 
   @Test

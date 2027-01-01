@@ -62,9 +62,9 @@ class PersonalScopeTest {
   @BeforeEach
   void setUp() {
     TenantContextHolder.setTenant(new TenantInfo(D_UUID, D));
-    when(firmReadRepository.findUuidByTenantId(X)).thenReturn(Optional.of(X_UUID));
-    when(firmReadRepository.findUuidByTenantId(Y)).thenReturn(Optional.of(Y_UUID));
-    when(firmReadRepository.findUuidByTenantId(D)).thenReturn(Optional.of(D_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(X)).thenReturn(Optional.of(X_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(Y)).thenReturn(Optional.of(Y_UUID));
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(D)).thenReturn(Optional.of(D_UUID));
     scope =
         new PersonalScope(
             firmReadRepository, inboxGenerationService, inboxSignalService, notificationService);
@@ -94,6 +94,16 @@ class PersonalScopeTest {
 
     assertThat(result).isEqualTo("ok");
     assertThat(seen.get()).isEqualTo(new TenantInfo(X_UUID, X));
+    assertThat(contextTenantId()).contains(D);
+  }
+
+  @Test
+  void inactive_foreign_firm_still_allows_existing_personal_writes() {
+    when(firmReadRepository.findUuidByTenantId(X)).thenReturn(Optional.empty());
+    final String result = scope.inTenantOf(X, () -> "geschrieben");
+    assertThat(result).isEqualTo("geschrieben");
+    verify(firmReadRepository).findUuidByTenantIdAnyStatus(X);
+    verify(firmReadRepository, never()).findUuidByTenantId(X);
     assertThat(contextTenantId()).contains(D);
   }
 
@@ -129,7 +139,7 @@ class PersonalScopeTest {
   @Test
   @DisplayName("inTenantOf: unbekannte Firma ergibt IllegalStateException, Rumpf laeuft nicht")
   void unknownFirmFails() {
-    when(firmReadRepository.findUuidByTenantId(999L)).thenReturn(Optional.empty());
+    when(firmReadRepository.findUuidByTenantIdAnyStatus(999L)).thenReturn(Optional.empty());
     final AtomicReference<Boolean> ran = new AtomicReference<>(Boolean.FALSE);
 
     assertThatThrownBy(() -> scope.inTenantOf(999L, () -> ran.set(Boolean.TRUE)))
@@ -168,7 +178,7 @@ class PersonalScopeTest {
     assertThat(bumpedRefs)
         .containsExactly(List.of(REF_B, REF_C), List.of(REF_A, REF_B), List.of(REF_A, REF_C));
     assertThat(contextTenantId()).contains(D);
-    verify(firmReadRepository, never()).findUuidByTenantId(D);
+    verify(firmReadRepository, never()).findUuidByTenantIdAnyStatus(D);
   }
 
   @Test
@@ -188,7 +198,7 @@ class PersonalScopeTest {
     order.verify(inboxSignalService).invalidate(eq(D), eq(List.of(REF_C)));
     verify(inboxGenerationService, never()).bumpSorted(eq(Y), any());
     verify(inboxSignalService, never()).invalidate(eq(Y), any());
-    verify(firmReadRepository, never()).findUuidByTenantId(Y);
+    verify(firmReadRepository, never()).findUuidByTenantIdAnyStatus(Y);
   }
 
   @Test
@@ -214,7 +224,7 @@ class PersonalScopeTest {
     scope.emit(new Recipient(D, REF_A), 42L, "ASSIGN", "INFO", "Text", "Titel", actor);
 
     assertThat(seen.get()).contains(D);
-    verify(firmReadRepository, never()).findUuidByTenantId(D);
+    verify(firmReadRepository, never()).findUuidByTenantIdAnyStatus(D);
   }
 
   @Test

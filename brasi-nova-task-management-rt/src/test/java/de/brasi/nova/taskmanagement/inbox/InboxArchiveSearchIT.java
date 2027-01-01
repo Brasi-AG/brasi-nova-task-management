@@ -322,6 +322,7 @@ class InboxArchiveSearchIT {
    */
   @BeforeAll
   static void seed(@Autowired final JdbcTemplate jt) {
+    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirmaIfAbsent(jt, TENANT_ID, TENANT_UUID);
     seedBenutzer(jt, USER_S_DB_ID, USER_S_REF, USER_S_LOGIN, "Sabine Suchende");
     seedBenutzer(jt, USER_M_DB_ID, USER_M_REF, USER_M_LOGIN, "Mara Mustermann");
@@ -522,6 +523,33 @@ class InboxArchiveSearchIT {
     // Name des aktiven Assignees trifft; Name des ausgetretenen Teilnehmers trifft nicht.
     assertThat(search(userS(), "mustermann", null)).containsExactly(T_NAME.toString());
     assertThat(search(userS(), "ehemaliger", null)).isEmpty();
+  }
+
+  @Test
+  void archive_search_keeps_departed_person_names_in_own_and_foreign_branches() throws Exception {
+    final String tokenK = jwt(USER_K_REF, USER_K_LOGIN, TENANT_X_UUID);
+    for (final String state : List.of("DEACTIVE", "LOGICALDELETED")) {
+      try {
+        jdbcTemplate.update(
+            "UPDATE PROD_BENUTZER SET ENTITY_STATUS = ? WHERE EXTERNALID IN (?, ?, ?)",
+            state,
+            USER_M_REF.toString(),
+            USER_XA_REF.toString(),
+            USER_DG_REF.toString());
+        assertThat(search(userS(), "mustermann", null)).containsExactly(T_NAME.toString());
+        assertThat(search(userS(), "auswaertig", null)).containsExactly(T_X_ACTIVE.toString());
+        assertThat(search(tokenK, "mitwirkend", null))
+            .containsExactly(T_D_FOREIGN_BRANCH.toString());
+        // Der Austritt aus der Aufgabe bleibt fuer Namen weiterhin massgeblich.
+        assertThat(search(userS(), "ehemaliger", null)).isEmpty();
+      } finally {
+        jdbcTemplate.update(
+            "UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'ACTIVE' WHERE EXTERNALID IN (?, ?, ?)",
+            USER_M_REF.toString(),
+            USER_XA_REF.toString(),
+            USER_DG_REF.toString());
+      }
+    }
   }
 
   @Test

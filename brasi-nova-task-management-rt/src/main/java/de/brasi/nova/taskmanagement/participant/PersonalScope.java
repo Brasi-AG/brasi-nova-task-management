@@ -60,13 +60,14 @@ public class PersonalScope {
    * der Rumpf direkt. Sonst wird die UUID des Mandanten unter {@code runAsSystem} gelesen (wie in
    * {@code TaskMembershipGuard#resolveForeign}) und der Rumpf unter {@link
    * TenantContextHolder#runWithTenant} ausgefuehrt; danach ist der vorige Kontext
-   * wiederhergestellt, auch bei einer Exception.
+   * wiederhergestellt, auch bei einer Exception. Die Aufloesung umfasst jeden Firmenstatus, damit
+   * eine spaetere Deaktivierung bestehende Aufgaben nicht blockiert.
    *
    * @param personTenantId interne ID des Mandanten der Person ({@code PROD_FIRMA.ID})
    * @param work Rumpf
    * @param <T> Ergebnistyp
    * @return Ergebnis des Rumpfs
-   * @throws IllegalStateException wenn die Firma unbekannt oder nicht aktiv ist
+   * @throws IllegalStateException wenn die Firma unbekannt ist
    */
   public <T> T inTenantOf(final long personTenantId, final Supplier<T> work) {
     Objects.requireNonNull(work, "work");
@@ -79,14 +80,15 @@ public class PersonalScope {
       return work.get();
     }
     final UUID tenantUuid =
-        TenantContextHolder.runAsSystem(() -> firmReadRepository.findUuidByTenantId(personTenantId))
+        TenantContextHolder.runAsSystem(
+                () -> firmReadRepository.findUuidByTenantIdAnyStatus(personTenantId))
             .orElseThrow(
                 () ->
                     new IllegalStateException(
                         "PersonalScope: Mandant "
                             + personTenantId
-                            + " unbekannt oder nicht aktiv; persoenliche Schreibung abgebrochen."));
-    log.debug("PersonalScope.inTenantOf: persoenliche Schreibung im Mandanten {}.", personTenantId);
+                            + " unbekannt; persoenliche Schreibung abgebrochen."));
+    log.debug("PersonalScope.inTenantOf: persoenliche Schreibung im Mandanten {}.", tenantUuid);
     return TenantContextHolder.runWithTenant(new TenantInfo(tenantUuid, personTenantId), work);
   }
 
@@ -96,7 +98,7 @@ public class PersonalScope {
    *
    * @param personTenantId interne ID des Mandanten der Person ({@code PROD_FIRMA.ID})
    * @param work Rumpf ohne Ergebnis
-   * @throws IllegalStateException wenn die Firma unbekannt oder nicht aktiv ist
+   * @throws IllegalStateException wenn die Firma unbekannt ist
    */
   public void inTenantOf(final long personTenantId, final Runnable work) {
     Objects.requireNonNull(work, "work");
@@ -152,7 +154,7 @@ public class PersonalScope {
    * @param readersByTenant Leser je Mandant der Person; leere oder {@code null}-Mengen werden
    *     uebersprungen, doppelte Refs einmal gebumpt. {@code null}-Schluessel oder -Refs sind nicht
    *     zulaessig.
-   * @throws IllegalStateException wenn ein Mandant unbekannt oder nicht aktiv ist
+   * @throws IllegalStateException wenn ein Mandant unbekannt ist
    */
   public void bumpAndSignal(final Map<Long, ? extends Collection<UUID>> readersByTenant) {
     if (readersByTenant == null || readersByTenant.isEmpty()) {
@@ -186,7 +188,7 @@ public class PersonalScope {
    * @param preview optionale Vorschau (z. B. Aufgabentitel)
    * @param actorRef optionale UUID des Akteurs
    * @return externe UUID der persistierten Benachrichtigung
-   * @throws IllegalStateException wenn der Mandant unbekannt oder nicht aktiv ist
+   * @throws IllegalStateException wenn der Mandant unbekannt ist
    */
   public UUID emit(
       final long recipientTenantId,

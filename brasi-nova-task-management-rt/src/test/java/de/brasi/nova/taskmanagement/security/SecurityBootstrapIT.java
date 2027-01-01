@@ -42,6 +42,7 @@ import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.aop.AopAutoConfiguration;
+import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration;
 import org.springframework.boot.autoconfigure.http.HttpMessageConvertersAutoConfiguration;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
@@ -90,6 +91,10 @@ import org.springframework.web.context.WebApplicationContext;
       "eureka.client.enabled=false",
       "ksf.persistence.dialect=MSSQL",
       "ksf.persistence.ddl-auto=none",
+      "spring.flyway.enabled=true",
+      "spring.flyway.baseline-on-migrate=true",
+      "spring.flyway.baseline-version=0",
+      "spring.flyway.locations=classpath:db/migration",
       "ksf.module-registration.enabled=false",
       // KSF Filterchain (FILTER-Modus, identisch zu application.properties)
       "ksf.web-security.enabled=true",
@@ -387,6 +392,7 @@ class SecurityBootstrapIT {
     DataSourceAutoConfiguration.class,
     DataSourceTransactionManagerAutoConfiguration.class,
     JdbcTemplateAutoConfiguration.class,
+    FlywayAutoConfiguration.class,
     // KSF Persistence (NovaRepository-Implementierung, CachingIdMappingService)
     KsfPersistenceAutoConfiguration.class,
     // Web-Stack

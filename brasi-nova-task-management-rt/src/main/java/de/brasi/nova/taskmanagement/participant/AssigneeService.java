@@ -369,25 +369,30 @@ public class AssigneeService {
     toAdd.sort(PAIR_ORDER);
 
     // Intake #180: Namen-Snapshot fuer den Verlauf der neu zuzuweisenden und der abgewaehlten
-    // Personen in EINER Abfrage des Benutzerstamms, vor der ersten Schreibung (Sperrfolge). Ein
-    // No-Op-PUT liest nichts. Nicht (mehr) aktive Personen fehlen in der Antwort; fuer abgewaehlte
-    // steht dann die UUID im Verlauf.
+    // Personen vor der ersten Schreibung (Sperrfolge). Auswahl und reine Anzeige sind getrennt. Ein
+    // No-Op-PUT liest nichts. Abgewaehlte Personen werden in jedem Benutzerstatus aufgeloest,
+    // damit ihr Name auch nach dem Ausscheiden im Verlauf steht.
     //
     // Intake #153, Thema 5: neu zuzuweisende Personen mit Firmenfeld einer anderen Firma
     // sind fremde Assignees; ihre Firma muss bekannt und per Aufnahme-Regel zugelassen sein,
     // ihr Name kommt aus dem Benutzerstamm IHRER Firma. Abgewaehlte fremde Assignees bekommen
     // ihren Namen ebenso aus ihrer Firma.
-    final Set<UUID> ownNameRefs = new LinkedHashSet<>();
+    final Set<UUID> ownAddedRefs = new LinkedHashSet<>();
     toAdd.stream()
         .filter(pair -> pair.tenantId() == tenantId)
         .map(Recipient::ref)
-        .forEach(ownNameRefs::add);
+        .forEach(ownAddedRefs::add);
+    final Map<UUID, String> activeOwnNames =
+        ownAddedRefs.isEmpty() ? Map.of() : resolveActiveDisplayNames(ownAddedRefs);
+    final Set<UUID> ownRemovedRefs = new LinkedHashSet<>();
     toRemove.stream()
         .filter(step -> step.firm() == tenantId)
         .map(AssigneeStep::ref)
-        .forEach(ownNameRefs::add);
-    final Map<UUID, String> ownNames =
-        ownNameRefs.isEmpty() ? Map.of() : resolveDisplayNames(ownNameRefs);
+        .forEach(ownRemovedRefs::add);
+    final Map<UUID, String> ownNames = new HashMap<>(activeOwnNames);
+    if (!ownRemovedRefs.isEmpty()) {
+      ownNames.putAll(resolveDisplayNames(ownRemovedRefs));
+    }
     // Namen je Beteiligung (Firma, Person): dieselbe Person kann ueber mehrere Firmen beteiligt
     // sein und hat dann je Firma den Namen aus deren Benutzerstamm.
     final Map<Recipient, String> historyNames = new HashMap<>();
@@ -403,7 +408,7 @@ public class AssigneeService {
     // Final-Review P1-2: neu zuzuweisende UUIDs muessen aktive Benutzer DES Mandanten sein.
     // Sonst entstuenden orphan-/cross-tenant-Participant/UserState/Notification. Unbekannt/fremd/
     // inaktiv -> 400 (EntityValidationException), bevor irgendetwas angelegt wird. Die aktiven
-    // Benutzer sind genau die Schluessel des Namen-Snapshots (dieselbe Abfrage). Fremde Assignees
+    // Benutzer sind genau die Schluessel von activeOwnNames (dieselbe Abfrage). Fremde Assignees
     // (Intake #153, Thema 5): aktive Benutzer ihrer zugelassenen Firma, je Paar geprueft.
     if (!toAdd.isEmpty()) {
       final Set<UUID> unknown =
@@ -411,7 +416,7 @@ public class AssigneeService {
               .filter(
                   pair ->
                       pair.tenantId() == tenantId
-                          ? !ownNames.containsKey(pair.ref())
+                          ? !activeOwnNames.containsKey(pair.ref())
                           : !foreignAdd.names().containsKey(pair))
               .map(Recipient::ref)
               .collect(Collectors.toSet());
@@ -2857,13 +2862,24 @@ public class AssigneeService {
 
   /**
    * Loest die Anzeigenamen der Personen in EINER Abfrage des Benutzerstamms auf (Namen-Snapshot).
-   * Nur aktive Benutzer des Mandanten erscheinen; ohne Namen (auch leer) steht die UUID als Name.
+   * Benutzer werden in jedem Status gelesen; ohne Namen (auch leer) steht die UUID als Name.
    *
    * @param refs die Personen (nicht leer, sonst entstuende ein leeres {@code IN ()})
-   * @return Anzeigename je aktiver Person
+   * @return Anzeigename je bekannter Person des Mandanten
    */
   private Map<UUID, String> resolveDisplayNames(final Collection<UUID> refs) {
-    return userReadRepository.findActiveByUuids(refs).stream()
+    return displayNames(userReadRepository.findByUuidsAnyStatus(refs));
+  }
+
+  /**
+   * Aktive Ziele fuer Aufnahme und Zuweisung; der Namen-Snapshot dient zugleich der Validierung.
+   */
+  private Map<UUID, String> resolveActiveDisplayNames(final Collection<UUID> refs) {
+    return displayNames(userReadRepository.findActiveByUuids(refs));
+  }
+
+  private static Map<UUID, String> displayNames(final List<User> users) {
+    return users.stream()
         .filter(u -> u.getUuid() != null)
         .collect(
             Collectors.toMap(
@@ -2952,7 +2968,8 @@ public class AssigneeService {
     final Map<Recipient, String> names = new HashMap<>();
     for (final Map.Entry<Long, List<UUID>> entry : admittedRefs.entrySet()) {
       final long firm = entry.getKey();
-      FirmTenantScope.call(firmUuids.get(firm), firm, () -> resolveDisplayNames(entry.getValue()))
+      FirmTenantScope.call(
+              firmUuids.get(firm), firm, () -> resolveActiveDisplayNames(entry.getValue()))
           .forEach((ref, name) -> names.put(new Recipient(firm, ref), name));
     }
     return new ForeignTargets(firms, names);
@@ -2961,9 +2978,9 @@ public class AssigneeService {
   /**
    * Anzeigenamen fremder Teilnehmer aus dem Benutzerstamm ihrer Firma (Intake #153, Thema 5): je
    * Firma ({@code PARTICIPANT_TENANT_ID} der Zeilen) die Firmen-UUID per {@link
-   * FirmReadRepository#findUuidByTenantId} unter {@code runAsSystem}, dann {@code
-   * findActiveByUuids} unter dem Mandanten der Firma. Ist die Firma nicht mehr aktiv, fehlen ihre
-   * Personen (im Verlauf steht dann die UUID). Ohne Zeilen keine Lesung.
+   * FirmReadRepository#findUuidByTenantIdAnyStatus} unter {@code runAsSystem}, dann {@code
+   * findByUuidsAnyStatus} unter dem Mandanten der Firma. Auch bei inaktiver Firma und
+   * ausgeschiedener Person bleibt der Name im Verlauf erhalten. Ohne Zeilen keine Lesung.
    *
    * @param rows fremde Teilnehmerzeilen
    * @return Anzeigename je gefundenem Paar (Firma der Zeile, Person)
@@ -2982,7 +2999,8 @@ public class AssigneeService {
     for (final Map.Entry<Long, List<UUID>> entry : refsByFirm.entrySet()) {
       final long firm = entry.getKey();
       final Optional<UUID> firmUuid =
-          TenantContextHolder.runAsSystem(() -> firmReadRepository.findUuidByTenantId(firm));
+          TenantContextHolder.runAsSystem(
+              () -> firmReadRepository.findUuidByTenantIdAnyStatus(firm));
       if (firmUuid.isEmpty()) {
         continue;
       }
@@ -2995,10 +3013,10 @@ public class AssigneeService {
   /**
    * Detail eines Verlaufseintrags zu einer Beteiligung (Intake #180; je Firma seit Thema {@code
    * tm-multi-firm-participation}): der Name der Person aus dem Namen-Snapshot ihrer Firma. Fehlt er
-   * dort (die Person ist in dieser Firma nicht mehr aktiv), gilt ihr Name aus einer anderen Firma,
-   * wie vor der Umstellung auf Paare, als der Snapshot je UUID galt (kleinste Firma zuerst, damit
-   * der Verlauf stabil bleibt). Ohne jeden Namen steht ihre UUID da. Gekuerzt auf die Spaltenbreite
-   * von {@code CHANGE_DETAIL}.
+   * dort (die Person ist in dieser Firma unbekannt), gilt ihr Name aus einer anderen Firma, wie vor
+   * der Umstellung auf Paare, als der Snapshot je UUID galt (kleinste Firma zuerst, damit der
+   * Verlauf stabil bleibt). Ohne jeden Namen steht ihre UUID da. Gekuerzt auf die Spaltenbreite von
+   * {@code CHANGE_DETAIL}.
    *
    * @param pair Beteiligung (Firma, Person)
    * @param names Namen-Snapshot je Beteiligung

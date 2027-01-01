@@ -1,8 +1,7 @@
 package de.brasi.nova.taskmanagement.refentity.query;
 
-import io.keel.framework.api.query.path.StringProperty;
-import io.keel.framework.api.query.path.IntegerProperty;
 import io.keel.framework.api.query.path.LongProperty;
+import io.keel.framework.api.query.path.StringProperty;
 import io.keel.framework.persistence.query.path.NovaPropertyFactory;
 import io.keel.framework.persistence.query.path.QNovaValidityEntity;
 
@@ -20,10 +19,6 @@ public final class QFirm extends QNovaValidityEntity {
 
   /** Kuerzel. */
   public final StringProperty abbreviation = NovaPropertyFactory.createString("abbreviation");
-
-  /** Diamant-Mandantennummer. */
-  public final IntegerProperty diamandMandantNr =
-      NovaPropertyFactory.createInteger("diamandMandantNr");
 
   /** Verarbeitende Firma-ID. */
   public final LongProperty processingFirmId = NovaPropertyFactory.createLong("processingFirmId");
