@@ -406,7 +406,10 @@ abstract class PersonFirmSelectionITBase {
         person.toString());
     TenantContextHolder.runWithTenant(
         new TenantInfo(TENANT_X_UUID, TENANT_X_ID),
-        () -> assertThat(users.findActiveByUuids(List.of(person))).isEmpty());
+        () -> {
+          assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
+          return null;
+        });
     final int notificationsBefore = notificationCount(taskId, person);
     mvc.perform(
             auth(post("/api/v1/tasks/" + task + "/comments"))
