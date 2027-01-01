@@ -8,8 +8,8 @@ import java.util.UUID;
  *
  * @param divisionId UUID der Abteilung in application (Wert fuer {@code divisionMentions})
  * @param name Anzeigename, {@code null}, solange application keinen liefert
- * @param memberCount auswaehlbare aktive Benutzer im Mandanten; bei ausgeschaltetem
- *     Personen-Firmen-Abgleich zaehlt die Personengrenze weiterhin alle Rohmitglieder
+ * @param memberCount auswaehlbare aktive Personen; die Personengrenze kann mehr Mitglieder zaehlen,
+ *     daher darf ein Client memberCount nicht gegen diese Grenze vorpruefen
  */
 @Schema(
     description =
@@ -32,10 +32,9 @@ public record DivisionCandidateModel(
         String name,
     @Schema(
             description =
-                "Zahl der Mitglieder der Abteilung (mit Unterabteilungen) mit aktivem Benutzer im"
-                    + " eigenen Mandanten: so viele Personen erreicht eine Erwaehnung hoechstens."
-                    + " Zaehlt nur aktive Benutzer; die Personengrenze der Erwaehnung am Kommentar"
-                    + " zaehlt dagegen alle Mitglieder, auch solche ohne aktiven Benutzer. Ein"
+                "Zahl der auswaehlbaren aktiven Personen der Abteilung (mit Unterabteilungen):"
+                    + " so viele Personen erreicht eine Erwaehnung hoechstens. Die Personengrenze"
+                    + " der Erwaehnung kann mehr Mitglieder zaehlen. Ein"
                     + " Client darf memberCount daher nicht gegen diese Grenze vorpruefen.",
             example = "12",
             requiredMode = Schema.RequiredMode.REQUIRED)

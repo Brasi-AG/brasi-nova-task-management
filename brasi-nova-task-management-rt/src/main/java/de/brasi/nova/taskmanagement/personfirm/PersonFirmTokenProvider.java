@@ -71,13 +71,13 @@ public class PersonFirmTokenProvider {
           || body.accessToken() == null
           || body.accessToken().isBlank()
           || body.expiresIn() <= 0) {
-        throw new PersonFirmFetchException();
+        throw new PersonFirmFetchException(PersonFirmFetchException.Kind.TOKEN);
       }
       token = body.accessToken();
       renewAt = now.plusSeconds(body.expiresIn()).minusSeconds(30);
       return token;
     } catch (final RestClientException failure) {
-      throw new PersonFirmFetchException();
+      throw PersonFirmFetchException.token(failure);
     }
   }
 

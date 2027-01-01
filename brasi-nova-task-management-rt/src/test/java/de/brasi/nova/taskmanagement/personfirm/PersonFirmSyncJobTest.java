@@ -11,6 +11,10 @@ import ch.qos.logback.core.read.ListAppender;
 import de.brasi.nova.taskmanagement.repository.TaskPersonFirmRepository;
 import de.brasi.nova.taskmanagement.security.TaskManagementPermissions;
 import io.keel.framework.security.liveauthz.EffectivePermissions;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -18,7 +22,12 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 class PersonFirmSyncJobTest {
   private final PersonFirmClient client = mock(PersonFirmClient.class);
@@ -112,6 +121,74 @@ class PersonFirmSyncJobTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(PersonFirmFetchException.Kind.class)
+  void known_fetch_failure_logs_only_safe_kind_and_status(
+      final PersonFirmFetchException.Kind kind) {
+    final String[] protectedValues = {
+      "synthetic-response-body",
+      "https://identity.example.test/private",
+      "synthetic-token",
+      TaskManagementPermissions.TASK_READ,
+      present.toString()
+    };
+    final String unsafe = String.join(" ", protectedValues);
+    final var http =
+        new RestClientResponseException(
+            unsafe,
+            503,
+            unsafe,
+            null,
+            unsafe.getBytes(StandardCharsets.UTF_8),
+            StandardCharsets.UTF_8);
+    final PersonFirmFetchException failure =
+        switch (kind) {
+          case HTTP -> PersonFirmFetchException.from(http);
+          case TOKEN -> PersonFirmFetchException.token(http);
+          case TIMEOUT ->
+              PersonFirmFetchException.from(
+                  new ResourceAccessException(unsafe, new SocketTimeoutException(unsafe)));
+          case CONNECTION ->
+              PersonFirmFetchException.from(
+                  new ResourceAccessException(unsafe, new ConnectException(unsafe)));
+          case FORMAT -> PersonFirmFetchException.from(new RestClientException(unsafe));
+        };
+    assertThat(failure.kind()).isEqualTo(kind);
+    assertThat(failure.getMessage()).doesNotContain(protectedValues);
+    assertThat(failure.getCause()).isNull();
+    when(client.fetchPage(0)).thenThrow(failure);
+    final Logger logger = (Logger) LoggerFactory.getLogger(PersonFirmSyncJob.class);
+    final ListAppender<ILoggingEvent> capture = new ListAppender<>();
+    capture.start();
+    logger.addAppender(capture);
+    try {
+      job.run();
+      assertThat(capture.list)
+          .allSatisfy(
+              event -> {
+                assertThat(event.getFormattedMessage()).doesNotContain(protectedValues);
+                assertThat(event.getThrowableProxy()).isNull();
+              });
+      assertThat(capture.list)
+          .filteredOn(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN)
+          .singleElement()
+          .satisfies(
+              event -> {
+                assertThat(event.getFormattedMessage()).contains("Fehlerart: " + kind);
+                final String status =
+                    kind == PersonFirmFetchException.Kind.HTTP
+                            || kind == PersonFirmFetchException.Kind.TOKEN
+                        ? "503"
+                        : "-";
+                assertThat(event.getFormattedMessage()).contains("HTTP-Status: " + status);
+              });
+      verify(client, never()).fetchPerson(any());
+    } finally {
+      logger.detachAppender(capture);
+      capture.stop();
+    }
+  }
+
   private EffectivePermissions response(final UUID person) {
     return new EffectivePermissions(person, 1, List.of(), List.of(), Map.of());
   }
@@ -131,10 +208,52 @@ class PersonFirmSyncJobTest {
   }
 
   @Test
-  void duplicate_or_unidentifiable_page_is_incomplete_for_absence_detection() {
-    when(client.fetchPage(0)).thenReturn(List.of(response(present), response(present)));
+  void malformed_entries_and_duplicates_do_not_skip_later_pages_or_missing_person_checks() {
+    final UUID later = UUID.randomUUID();
+    final UUID revoked = UUID.randomUUID();
+    final UUID firm = UUID.randomUUID();
+    when(client.fetchPage(0))
+        .thenReturn(Arrays.asList(response(present), null, response(null), response(present)));
+    when(client.fetchPage(1))
+        .thenReturn(
+            List.of(
+                new EffectivePermissions(
+                    later,
+                    1,
+                    List.of(TaskManagementPermissions.TASK_READ),
+                    List.of(firm),
+                    Map.of()),
+                response(revoked)));
+    when(client.fetchPage(2)).thenReturn(List.of());
+    when(client.fetchPerson(missing)).thenReturn(Optional.empty());
+    final List<ILoggingEvent> events = runAndCapture();
+    verify(writer, times(1)).apply(eq(present), any(), any());
+    verify(writer).apply(eq(later), eq(Set.of(firm)), any());
+    verify(writer).apply(eq(revoked), eq(Set.of()), any());
+    verify(writer).apply(eq(missing), eq(Set.of()), any());
+    verify(client).fetchPage(2);
+    verify(client).fetchPerson(missing);
+    assertThat(events)
+        .anySatisfy(
+            event -> assertThat(event.getFormattedMessage()).contains("gelesen=7", "Fehler=3"));
+  }
+
+  @Test
+  void page_without_identifiable_person_is_incomplete_and_never_fetches_missing_people() {
+    when(client.fetchPage(0)).thenReturn(Arrays.asList(null, response(null)));
+    job.run();
+    verify(client, never()).fetchPage(1);
+    verify(client, never()).fetchPerson(any());
+    verifyNoInteractions(writer);
+  }
+
+  @Test
+  void repeated_nonempty_page_without_new_person_ends_without_single_fetches() {
+    when(client.fetchPage(anyInt())).thenReturn(List.of(response(present)));
     job.run();
     verify(writer, times(1)).apply(eq(present), any(), any());
+    verify(client, times(2)).fetchPage(anyInt());
+    verify(client, never()).fetchPage(2);
     verify(client, never()).fetchPerson(any());
   }
 
@@ -163,5 +282,19 @@ class PersonFirmSyncJobTest {
     job.run();
     verifyNoInteractions(writer);
     verify(client, never()).fetchPerson(any());
+  }
+
+  private List<ILoggingEvent> runAndCapture() {
+    final Logger logger = (Logger) LoggerFactory.getLogger(PersonFirmSyncJob.class);
+    final ListAppender<ILoggingEvent> capture = new ListAppender<>();
+    capture.start();
+    logger.addAppender(capture);
+    try {
+      job.run();
+      return List.copyOf(capture.list);
+    } finally {
+      logger.detachAppender(capture);
+      capture.stop();
+    }
   }
 }

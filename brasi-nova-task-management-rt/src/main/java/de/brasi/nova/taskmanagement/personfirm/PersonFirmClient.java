@@ -49,13 +49,13 @@ public class PersonFirmClient {
       final var response =
           template.exchange(
               RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), PAGE);
-      if (response.getStatusCode().value() != 200
-          || response.getBody() == null
-          || response.getBody().size() > properties.pageSize())
+      if (response.getStatusCode().value() != 200)
+        throw PersonFirmFetchException.http(response.getStatusCode().value());
+      if (response.getBody() == null || response.getBody().size() > properties.pageSize())
         throw new PersonFirmFetchException();
       return response.getBody();
     } catch (final RestClientException failure) {
-      throw new PersonFirmFetchException();
+      throw PersonFirmFetchException.from(failure);
     }
   }
 
@@ -73,16 +73,17 @@ public class PersonFirmClient {
               RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(),
               EffectivePermissions.class);
       final var body = response.getBody();
-      if (response.getStatusCode().value() != 200
-          || body == null
-          || !person.equals(body.userExternalId())) throw new PersonFirmFetchException();
+      if (response.getStatusCode().value() != 200)
+        throw PersonFirmFetchException.http(response.getStatusCode().value());
+      if (body == null || !person.equals(body.userExternalId()))
+        throw new PersonFirmFetchException();
       PersonFirmRule.firms(body);
       return Optional.of(body);
     } catch (final RestClientResponseException failure) {
       if (failure.getStatusCode().value() == 404) return Optional.empty();
-      throw new PersonFirmFetchException();
+      throw PersonFirmFetchException.from(failure);
     } catch (final RestClientException failure) {
-      throw new PersonFirmFetchException();
+      throw PersonFirmFetchException.from(failure);
     }
   }
 }

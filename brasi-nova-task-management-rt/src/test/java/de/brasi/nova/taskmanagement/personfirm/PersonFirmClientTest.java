@@ -61,7 +61,12 @@ class PersonFirmClientTest {
         .expect(requestTo(BASE + "?page=0&size=50"))
         .andRespond(withStatus(HttpStatusCode.valueOf(status)).body("synthetic-response-body"));
     assertThatThrownBy(() -> client.fetchPage(0))
-        .isInstanceOf(PersonFirmFetchException.class)
+        .isInstanceOfSatisfying(
+            PersonFirmFetchException.class,
+            failure -> {
+              assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.HTTP);
+              assertThat(failure.httpStatus()).isEqualTo(status);
+            })
         .hasNoCause()
         .hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
     server.verify();
@@ -89,7 +94,9 @@ class PersonFirmClientTest {
         .expect(requestTo(BASE + "?page=0&size=50"))
         .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
     assertThatThrownBy(() -> client.fetchPage(0))
-        .isInstanceOf(PersonFirmFetchException.class)
+        .isInstanceOfSatisfying(
+            PersonFirmFetchException.class,
+            failure -> assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.FORMAT))
         .hasNoCause();
     server.verify();
   }
@@ -101,7 +108,12 @@ class PersonFirmClientTest {
         .expect(requestTo(BASE + "/" + person))
         .andRespond(withStatus(HttpStatusCode.valueOf(status)).body("synthetic-response-body"));
     assertThatThrownBy(() -> client.fetchPerson(person))
-        .isInstanceOf(PersonFirmFetchException.class)
+        .isInstanceOfSatisfying(
+            PersonFirmFetchException.class,
+            failure -> {
+              assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.HTTP);
+              assertThat(failure.httpStatus()).isEqualTo(status);
+            })
         .hasNoCause()
         .hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
     server.verify();
@@ -116,7 +128,29 @@ class PersonFirmClientTest {
               throw new java.net.SocketTimeoutException("synthetic-connection-detail");
             });
     assertThatThrownBy(() -> client.fetchPage(0))
-        .isInstanceOf(PersonFirmFetchException.class)
+        .isInstanceOfSatisfying(
+            PersonFirmFetchException.class,
+            failure -> assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.TIMEOUT))
+        .hasNoCause()
+        .hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
+    server.verify();
+  }
+
+  @Test
+  void connection_failure_is_distinguishable_without_connection_details() {
+    server
+        .expect(requestTo(BASE + "?page=0&size=50"))
+        .andRespond(
+            request -> {
+              throw new java.net.ConnectException("synthetic-connection-detail");
+            });
+    assertThatThrownBy(() -> client.fetchPage(0))
+        .isInstanceOfSatisfying(
+            PersonFirmFetchException.class,
+            failure -> {
+              assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.CONNECTION);
+              assertThat(failure.httpStatus()).isNull();
+            })
         .hasNoCause()
         .hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
     server.verify();

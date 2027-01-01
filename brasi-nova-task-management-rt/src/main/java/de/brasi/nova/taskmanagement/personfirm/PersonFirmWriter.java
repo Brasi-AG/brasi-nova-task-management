@@ -64,6 +64,9 @@ public class PersonFirmWriter {
                   for (final long tenantId : ordered) {
                     final boolean active = desired.containsKey(tenantId);
                     TaskPersonFirm row = existing.get(tenantId);
+                    final boolean wasActive =
+                        row != null && row.getEntityState() == EntityState.ACTIVE;
+                    if (!active && !wasActive) continue;
                     final UUID tenantRef =
                         active
                             ? desired.get(tenantId)
@@ -71,8 +74,6 @@ public class PersonFirmWriter {
                                 .findUuidByTenantIdAnyStatus(tenantId)
                                 .orElseThrow(PersonFirmFetchException::new);
                     final TaskPersonFirm previous = row;
-                    final boolean wasActive =
-                        row != null && row.getEntityState() == EntityState.ACTIVE;
                     TenantContextHolder.runWithTenant(
                         new TenantInfo(tenantRef, tenantId),
                         () -> {

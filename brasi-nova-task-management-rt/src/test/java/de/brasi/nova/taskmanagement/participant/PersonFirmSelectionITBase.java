@@ -10,6 +10,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
+import de.brasi.nova.taskmanagement.comment.CommentAttachmentService;
+import de.brasi.nova.taskmanagement.comment.CommentController;
+import de.brasi.nova.taskmanagement.comment.CommentPartReader;
+import de.brasi.nova.taskmanagement.comment.CommentQueryService;
+import de.brasi.nova.taskmanagement.comment.CommentService;
 import de.brasi.nova.taskmanagement.division.DivisionCandidateController;
 import de.brasi.nova.taskmanagement.division.DivisionCandidateService;
 import de.brasi.nova.taskmanagement.firmrelation.FirmRelationReadService;
@@ -29,6 +34,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +64,12 @@ import org.springframework.web.context.WebApplicationContext;
       AssigneeControllerIT.ItConfig.class,
       FirmRelationReadService.class,
       DivisionCandidateController.class,
-      DivisionCandidateService.class
+      DivisionCandidateService.class,
+      CommentController.class,
+      CommentService.class,
+      CommentQueryService.class,
+      CommentAttachmentService.class,
+      CommentPartReader.class
     },
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = {
@@ -348,6 +359,81 @@ abstract class PersonFirmSelectionITBase {
       assertThat(participantCount(task, additional)).isEqualTo(syncEnabled() && !revoked ? 1 : 0);
       assertThat(participantCount(task, inactive)).isZero();
     }
+  }
+
+  @Test
+  void existing_additional_firm_assignee_keeps_notifications_and_inbox_after_revocation()
+      throws Exception {
+    final MockMvc mvc = mvc();
+    final UUID person = seedPerson();
+    final UUID task = create(mvc);
+    final long taskId =
+        jdbc.queryForObject(
+            "SELECT ID FROM TASK WHERE EXTERNALID = ?", Long.class, task.toString());
+    final LocalDateTime createdAt = LocalDateTime.now().minusMinutes(1);
+    // Bestehende Beteiligung in X, unabhaengig vom Schalter fuer neue Auswahlziele.
+    jdbc.update(
+        "INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
+            + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG, ANGELEGT_AM)"
+            + " VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 1, 1, ?)",
+        IDS.incrementAndGet(),
+        TENANT_X_ID,
+        taskId,
+        person.toString(),
+        TENANT_X_ID,
+        createdAt);
+    jdbc.update(
+        "INSERT INTO TASK_USER_STATE (ID, TENANT_ID, TASK_ID, USER_REF, USER_TENANT_ID,"
+            + " IS_PINNED, IS_FLAGGED, IS_MUTED, ANGELEGT_AM) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)",
+        IDS.incrementAndGet(),
+        TENANT_X_ID,
+        taskId,
+        person.toString(),
+        TENANT_X_ID,
+        createdAt);
+    final String authorization = "Bearer " + token(person, TENANT_X_UUID, true);
+    final JsonNode before =
+        new ObjectMapper()
+            .readTree(
+                mvc.perform(get("/api/v1/tasks/snapshot").header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString());
+    assertThat(before.path("tasks").path("items").findValuesAsText("id")).contains(task.toString());
+    jdbc.update(
+        "UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+        person.toString());
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(TENANT_X_UUID, TENANT_X_ID),
+        () -> assertThat(users.findActiveByUuids(List.of(person))).isEmpty());
+    final int notificationsBefore = notificationCount(taskId, person);
+    mvc.perform(
+            auth(post("/api/v1/tasks/" + task + "/comments"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("text", "IT Kommentar nach Entzug"))))
+        .andExpect(status().isCreated());
+    assertThat(notificationCount(taskId, person)).isEqualTo(notificationsBefore + 1);
+    final JsonNode after =
+        new ObjectMapper()
+            .readTree(
+                mvc.perform(get("/api/v1/tasks/snapshot").header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString());
+    assertThat(after.path("tasks").path("items").findValuesAsText("id")).contains(task.toString());
+    assertThat(participantCount(task, person)).isEqualTo(1);
+  }
+
+  private int notificationCount(final long taskId, final UUID person) {
+    return jdbc.queryForObject(
+        "SELECT COUNT(*) FROM TASK_NOTIFICATION WHERE TASK_ID = ? AND TENANT_ID = ?"
+            + " AND RECIPIENT_REF = ?",
+        Integer.class,
+        taskId,
+        TENANT_X_ID,
+        person.toString());
   }
 
   @Test

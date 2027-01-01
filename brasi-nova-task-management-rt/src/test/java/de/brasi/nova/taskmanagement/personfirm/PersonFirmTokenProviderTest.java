@@ -64,7 +64,12 @@ class PersonFirmTokenProviderTest {
         .expect(requestTo(oauth.tokenUrl()))
         .andRespond(withStatus(HttpStatus.BAD_REQUEST).body("synthetic-token-response-body"));
     assertThatThrownBy(failed::accessToken)
-        .isInstanceOf(PersonFirmFetchException.class)
+        .isInstanceOfSatisfying(
+            PersonFirmFetchException.class,
+            failure -> {
+              assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.TOKEN);
+              assertThat(failure.httpStatus()).isEqualTo(400);
+            })
         .hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.")
         .hasNoCause();
     server.verify();

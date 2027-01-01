@@ -122,6 +122,12 @@ class PersonFirmProjectionIT {
     assertThat(rows(person).getFirst().getId()).isEqualTo(first.getId());
     assertThat(writer.apply(person, Set.of(), FETCHED.plusMinutes(20)).revoked()).isEqualTo(1);
     assertThat(TenantContextHolder.runAsSystem(pairs::findActivePersonRefs)).doesNotContain(person);
+    final var revoked = rows(person).getFirst();
+    assertThat(writer.apply(person, Set.of(), FETCHED.plusMinutes(25)))
+        .isEqualTo(new PersonFirmWriter.Counts(0, 0, 0));
+    assertThat(rows(person)).hasSize(1);
+    assertThat(rows(person).getFirst().getVersion()).isEqualTo(revoked.getVersion());
+    assertThat(rows(person).getFirst().getFetchedAt()).isEqualTo(revoked.getFetchedAt());
     writer.apply(person, Set.of(EXTRA), FETCHED.plusMinutes(30));
     assertThat(rows(person)).hasSize(1);
     assertThat(rows(person).getFirst().getId()).isEqualTo(first.getId());
@@ -130,6 +136,16 @@ class PersonFirmProjectionIT {
 
   @Test
   void v22_has_required_indexes_fk_and_global_user_uuid_remains_unique() {
+    assertThat(indexColumns("TASK_PARTICIPANT", "IX_TASK_PARTICIPANT_PERSON", false))
+        .containsExactly("PARTICIPANT_REF", "PARTICIPANT_TENANT_ID");
+    assertThat(indexColumns("TASK_PARTICIPANT", "IX_TASK_PARTICIPANT_PERSON", true))
+        .containsExactly("TENANT_ID", "PARTICIPANT_KIND");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT type FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.TASK_PARTICIPANT')"
+                    + " AND name = 'IX_TASK_PARTICIPANT_PERSON'",
+                Integer.class))
+        .isEqualTo(2);
     assertThat(
             jdbc.queryForList(
                 "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA')",
@@ -187,14 +203,21 @@ class PersonFirmProjectionIT {
   }
 
   private List<String> indexColumns(final String index) {
+    return indexColumns("TASK_PERSON_FIRMA", index, false);
+  }
+
+  private List<String> indexColumns(
+      final String table, final String index, final boolean included) {
     return jdbc.queryForList(
         "SELECT c.name FROM sys.index_columns i JOIN sys.columns c"
             + " ON c.object_id = i.object_id AND c.column_id = i.column_id"
             + " JOIN sys.indexes x ON x.object_id = i.object_id AND x.index_id = i.index_id"
-            + " WHERE x.object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND x.name = ?"
-            + " ORDER BY i.key_ordinal",
+            + " WHERE x.object_id = OBJECT_ID(?) AND x.name = ? AND i.is_included_column = ?"
+            + " ORDER BY i.key_ordinal, i.index_column_id",
         String.class,
-        index);
+        "dbo." + table,
+        index,
+        included);
   }
 
   private void seedUser(final UUID person, final long id) {

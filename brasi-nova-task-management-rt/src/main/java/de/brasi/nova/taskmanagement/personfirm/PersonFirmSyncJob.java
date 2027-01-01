@@ -59,16 +59,16 @@ public class PersonFirmSyncJob {
           complete = true;
           break;
         }
-        boolean malformed = false;
+        boolean newPerson = false;
         for (final EffectivePermissions person : response) {
           totals.read++;
           if (person == null
               || person.userExternalId() == null
               || !seen.add(person.userExternalId())) {
             failed(totals, new PersonFirmFetchException());
-            malformed = true;
             continue;
           }
+          newPerson = true;
           try {
             totals.add(
                 writer.apply(person.userExternalId(), PersonFirmRule.firms(person), fetchedAt));
@@ -76,8 +76,8 @@ public class PersonFirmSyncJob {
             failed(totals, failure);
           }
         }
-        // Ein ungueltiger Schluessel macht den Bulk fuer die Fehlmengenpruefung unvollstaendig.
-        if (malformed) break;
+        // Wiederholte Seiten ohne neue Person duerfen weder endlos laufen noch Entzuege ausloesen.
+        if (!newPerson) break;
       }
       if (complete) {
         final List<UUID> known = TenantContextHolder.runAsSystem(pairs::findActivePersonRefs);
@@ -109,9 +109,16 @@ public class PersonFirmSyncJob {
 
   private static void failed(final Totals totals, final RuntimeException failure) {
     totals.errors++;
-    log.warn(
-        "Personen-Firmen-Abgleich wird fortgesetzt; Ausnahmeklasse: {}.",
-        failure.getClass().getName());
+    if (failure instanceof PersonFirmFetchException fetch) {
+      log.warn(
+          "Personen-Firmen-Abgleich wird fortgesetzt; Fehlerart: {}, HTTP-Status: {}.",
+          fetch.kind(),
+          fetch.httpStatus() == null ? "-" : fetch.httpStatus());
+    } else {
+      log.warn(
+          "Personen-Firmen-Abgleich wird fortgesetzt; Ausnahmeklasse: {}.",
+          failure.getClass().getName());
+    }
   }
 
   private static final class Totals {

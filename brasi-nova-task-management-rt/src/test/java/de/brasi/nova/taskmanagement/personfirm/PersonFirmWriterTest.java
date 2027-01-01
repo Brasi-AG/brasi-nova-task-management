@@ -50,5 +50,13 @@ class PersonFirmWriterTest {
     verify(pairs).deactivateAllByIds(List.of(123L));
     assertThat(row.getFetchedAt()).isEqualTo(timestamp.plusMinutes(20));
     assertThat(row.getEntityState()).isEqualTo(EntityState.ACTIVE);
+    row.setEntityState(EntityState.DEACTIVE);
+    clearInvocations(pairs, firms);
+    assertThat(writer.apply(person, Set.of(), timestamp.plusMinutes(30)))
+        .isEqualTo(new PersonFirmWriter.Counts(0, 0, 0));
+    verify(pairs, never()).save(any());
+    verify(pairs, never()).deactivateAllByIds(any());
+    verifyNoInteractions(firms);
+    assertThat(row.getFetchedAt()).isEqualTo(timestamp.plusMinutes(20));
   }
 }
