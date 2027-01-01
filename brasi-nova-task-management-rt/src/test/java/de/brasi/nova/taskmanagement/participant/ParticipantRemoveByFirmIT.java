@@ -72,6 +72,7 @@ import org.springframework.web.context.WebApplicationContext;
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = {
       "spring.main.banner-mode=off",
+      "task-management.person-firm-sync.enabled=true",
       "spring.cloud.config.enabled=false",
       "spring.cloud.bootstrap.enabled=false",
       "spring.cloud.config.import-check.enabled=false",
@@ -184,7 +185,6 @@ class ParticipantRemoveByFirmIT {
 
   @BeforeAll
   static void seedPrerequisites(@Autowired JdbcTemplate jt) {
-    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirm(jt, TENANT_D_ID, TENANT_D_UUID);
     seedFirm(jt, TENANT_X_ID, TENANT_X_UUID);
     seedFirm(jt, TENANT_Y_ID, TENANT_Y_UUID);
@@ -193,10 +193,10 @@ class ParticipantRemoveByFirmIT {
     seedProvider(jt, 1740L, TENANT_X_ID, TENANT_X_UUID);
     seedProvider(jt, 1741L, TENANT_Y_ID, TENANT_Y_UUID);
     seedUser(jt, 1750L, ACTOR_REF, ACTOR_LOGIN, TENANT_D_ID);
-    // Mehrfirmen-Person: dieselbe UUID mit verschiedenen IDs in D, X und Y.
+    // Eine Stammzeile in D und zusaetzliche Identity-Paare fuer X und Y.
     seedUser(jt, 1751L, USER_U_REF, "remove-by-firm-it-u-d@brasi.de", TENANT_D_ID);
-    seedUser(jt, 1752L, USER_U_REF, "remove-by-firm-it-u-x@brasi.de", TENANT_X_ID);
-    seedUser(jt, 1753L, USER_U_REF, "remove-by-firm-it-u-y@brasi.de", TENANT_Y_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 1752L, USER_U_REF, TENANT_X_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 1753L, USER_U_REF, TENANT_Y_ID);
   }
 
   @Test

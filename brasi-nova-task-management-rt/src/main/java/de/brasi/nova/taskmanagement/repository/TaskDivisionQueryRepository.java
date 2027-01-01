@@ -1,6 +1,9 @@
 package de.brasi.nova.taskmanagement.repository;
 
 import de.brasi.nova.taskmanagement.entity.TaskDivision;
+import de.brasi.nova.taskmanagement.personfirm.PersonFirmEligibilitySql;
+import de.brasi.nova.taskmanagement.personfirm.PersonFirmSelectionQueries;
+import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import io.keel.framework.api.annotation.db.GlobalQuery;
 import io.keel.framework.api.annotation.db.NovaQuery;
 import java.util.Collection;
@@ -137,7 +140,7 @@ public interface TaskDivisionQueryRepository extends BaseTaskDivisionRepository 
           "SELECT TOP (:limit) a.ABTEILUNG_REF AS divisionRef, a.NAME AS name,"
               + " (SELECT COUNT(DISTINCT m.MITARBEITER_REF) FROM TASK_ABTEILUNG_MITGLIED m"
               + " JOIN PROD_BENUTZER b ON b.EXTERNALID = m.MITARBEITER_REF"
-              + " AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND " + PersonFirmEligibilitySql.STANDARD + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " WHERE m.ABTEILUNG_ID = a.ID AND m.TENANT_ID = :tenantId"
               + " AND m.ENTITY_STATUS = 'ACTIVE') AS memberCount"
               + " FROM TASK_ABTEILUNG a WHERE a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
@@ -147,14 +150,15 @@ public interface TaskDivisionQueryRepository extends BaseTaskDivisionRepository 
           "SELECT TOP (:limit) a.ABTEILUNG_REF AS divisionRef, a.NAME AS name,"
               + " (SELECT COUNT(DISTINCT m.MITARBEITER_REF) FROM [dbo].[TASK_ABTEILUNG_MITGLIED] m"
               + " JOIN [dbo].[PROD_BENUTZER] b ON b.EXTERNALID = m.MITARBEITER_REF"
-              + " AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND " + PersonFirmEligibilitySql.MSSQL + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " WHERE m.ABTEILUNG_ID = a.ID AND m.TENANT_ID = :tenantId"
               + " AND m.ENTITY_STATUS = 'ACTIVE') AS memberCount"
               + " FROM [dbo].[TASK_ABTEILUNG] a WHERE a.TENANT_ID = :tenantId"
               + " AND a.ENTITY_STATUS = 'ACTIVE'"
               + " AND (:like IS NULL OR LOWER(a.NAME) LIKE :like ESCAPE '!')"
               + " ORDER BY CASE WHEN a.NAME IS NULL THEN 1 ELSE 0 END, a.NAME, a.ABTEILUNG_REF")
-  List<DivisionCandidateRow> findCandidates(@Param("like") String like, @Param("limit") int limit);
+  List<DivisionCandidateRow> findEligibleCandidates(@Param("like") String like, @Param("limit") int limit,
+      @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
 
   /**
    * Vorschau bekannter Abteilungen: wie {@link #findCandidates}, aber fuer die angegebenen UUIDs
@@ -172,7 +176,7 @@ public interface TaskDivisionQueryRepository extends BaseTaskDivisionRepository 
           "SELECT a.ABTEILUNG_REF AS divisionRef, a.NAME AS name,"
               + " (SELECT COUNT(DISTINCT m.MITARBEITER_REF) FROM TASK_ABTEILUNG_MITGLIED m"
               + " JOIN PROD_BENUTZER b ON b.EXTERNALID = m.MITARBEITER_REF"
-              + " AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND " + PersonFirmEligibilitySql.STANDARD + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " WHERE m.ABTEILUNG_ID = a.ID AND m.TENANT_ID = :tenantId"
               + " AND m.ENTITY_STATUS = 'ACTIVE') AS memberCount"
               + " FROM TASK_ABTEILUNG a WHERE a.TENANT_ID = :tenantId AND a.ENTITY_STATUS = 'ACTIVE'"
@@ -182,11 +186,20 @@ public interface TaskDivisionQueryRepository extends BaseTaskDivisionRepository 
           "SELECT a.ABTEILUNG_REF AS divisionRef, a.NAME AS name,"
               + " (SELECT COUNT(DISTINCT m.MITARBEITER_REF) FROM [dbo].[TASK_ABTEILUNG_MITGLIED] m"
               + " JOIN [dbo].[PROD_BENUTZER] b ON b.EXTERNALID = m.MITARBEITER_REF"
-              + " AND b.TENANT_ID = :tenantId AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND " + PersonFirmEligibilitySql.MSSQL + " AND b.ENTITY_STATUS = 'ACTIVE'"
               + " WHERE m.ABTEILUNG_ID = a.ID AND m.TENANT_ID = :tenantId"
               + " AND m.ENTITY_STATUS = 'ACTIVE') AS memberCount"
               + " FROM [dbo].[TASK_ABTEILUNG] a WHERE a.TENANT_ID = :tenantId"
               + " AND a.ENTITY_STATUS = 'ACTIVE' AND a.ABTEILUNG_REF IN (:refs)"
               + " ORDER BY CASE WHEN a.NAME IS NULL THEN 1 ELSE 0 END, a.NAME, a.ABTEILUNG_REF")
+  List<DivisionCandidateRow> findEligibleCandidatesByRefs(@Param("refs") Collection<UUID> refs,
+      @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
+  /** Vorschlaege mit zentral gebundenem Auswahl-Schalter. */
+  @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)
+  List<DivisionCandidateRow> findCandidates(@Param("like") String like, @Param("limit") int limit);
+
+  /** Vorschau mit derselben Regel wie Zaehlung und Aufloesung. */
+  @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)
   List<DivisionCandidateRow> findCandidatesByRefs(@Param("refs") Collection<UUID> refs);
+
 }

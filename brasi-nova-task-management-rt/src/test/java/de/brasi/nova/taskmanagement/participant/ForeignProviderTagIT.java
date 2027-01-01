@@ -85,6 +85,7 @@ import org.springframework.web.context.WebApplicationContext;
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = {
       "spring.main.banner-mode=off",
+      "task-management.person-firm-sync.enabled=true",
       "spring.cloud.config.enabled=false",
       "spring.cloud.bootstrap.enabled=false",
       "spring.cloud.config.import-check.enabled=false",
@@ -227,7 +228,6 @@ class ForeignProviderTagIT {
 
   @BeforeAll
   static void seedPrerequisites(@Autowired final JdbcTemplate jt) {
-    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirmaIfAbsent(jt, TENANT_D_ID, TENANT_D_UUID);
     seedFirmaIfAbsent(jt, TENANT_X_ID, TENANT_X_UUID);
     seedFirmaIfAbsent(jt, TENANT_W_ID, TENANT_W_UUID);
@@ -237,7 +237,8 @@ class ForeignProviderTagIT {
     seedBenutzerIfAbsent(jt, ACTOR_D_DB_ID, ACTOR_D_REF, ACTOR_D_LOGIN, TENANT_D_ID);
     seedBenutzerIfAbsent(jt, USER_X_DB_ID, USER_X_REF, USER_X_LOGIN, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_U_IN_D_DB_ID, USER_U_REF, USER_U_LOGIN, TENANT_D_ID);
-    seedBenutzerIfAbsent(jt, USER_U_IN_X_DB_ID, USER_U_REF, USER_U_LOGIN, TENANT_X_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
+        jt, USER_U_IN_X_DB_ID, USER_U_REF, TENANT_X_ID);
     seedBenutzerIfAbsent(jt, USER_W_DB_ID, USER_W_REF, USER_W_LOGIN, TENANT_W_ID);
   }
 

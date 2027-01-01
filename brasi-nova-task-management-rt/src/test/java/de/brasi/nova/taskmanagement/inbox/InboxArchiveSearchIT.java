@@ -322,7 +322,6 @@ class InboxArchiveSearchIT {
    */
   @BeforeAll
   static void seed(@Autowired final JdbcTemplate jt) {
-    RefSchemaItDb.allowSharedUserUuidsForMultiFirmTests(jt);
     seedFirmaIfAbsent(jt, TENANT_ID, TENANT_UUID);
     seedBenutzer(jt, USER_S_DB_ID, USER_S_REF, USER_S_LOGIN, "Sabine Suchende");
     seedBenutzer(jt, USER_M_DB_ID, USER_M_REF, USER_M_LOGIN, "Mara Mustermann");
@@ -426,13 +425,15 @@ class InboxArchiveSearchIT {
     seedBenutzer(
         jt, 550L, USER_XA_REF, "user-xa-search@brasi.de", "Ximena Auswaertig", TENANT_X_ID);
     seedBenutzer(jt, 551L, USER_XE_REF, "user-xe-search@brasi.de", "Xeno Ausgetreten", TENANT_X_ID);
-    // Dieselbe UUID in D und X mit verschiedenen Namen: der Name kommt aus dem Stamm von X.
-    seedBenutzer(jt, 552L, USER_XD_REF, "user-xd-search@brasi.de", "Dirk Doppelgaenger", TENANT_ID);
+    // Eine Stammzeile in D; die Beteiligung liegt in X. Ein unbeteiligter Namenssatz trifft nicht.
+    seedBenutzer(jt, 552L, USER_XD_REF, "user-xd-search@brasi.de", "Xandra Grenzgaengerin", TENANT_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 552L, USER_XD_REF, TENANT_X_ID);
     seedBenutzer(
-        jt, 553L, USER_XD_REF, "user-xd-search@brasi.de", "Xandra Grenzgaengerin", TENANT_X_ID);
-    // Anfrager F: Benutzer in D und (mit anderem Namen) in X.
+        jt, 553L, UUID.randomUUID(), "unrelated-xd@example.test", "Dirk Doppelgaenger", TENANT_X_ID);
+    // Anfrager F: Stammzeile in D, Paar in X und unbeteiligter Satz als negative Namenskontrolle.
     seedBenutzer(jt, 554L, USER_F_REF, USER_F_LOGIN, "Frieda Fernsucher", TENANT_ID);
-    seedBenutzer(jt, 555L, USER_F_REF, USER_F_LOGIN, "Frieda Spiegelname", TENANT_X_ID);
+    seedBenutzer(jt, 555L, UUID.randomUUID(), "unrelated-f@example.test", "Frieda Spiegelname", TENANT_X_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 555L, USER_F_REF, TENANT_X_ID);
     // (a) aktiver fremder Teilnehmer.
     archivedFor(jt, 30, T_X_ACTIVE, done, base.plusMinutes(70), "Fremdname eins", null);
     seedParticipant(
@@ -466,7 +467,8 @@ class InboxArchiveSearchIT {
     // X). Dieselbe Aufgabe traegt eine aktive Zeile mit der UUID von K aus der dritten Firma Y.
     seedFirmaIfAbsent(jt, TENANT_Y_ID, TENANT_Y_UUID);
     seedBenutzer(jt, 556L, USER_K_REF, USER_K_LOGIN, "Konrad Kontextsucher", TENANT_X_ID);
-    seedBenutzer(jt, 557L, USER_K_REF, USER_K_LOGIN, "Konrad Drittfirmenname", TENANT_Y_ID);
+    seedBenutzer(jt, 557L, UUID.randomUUID(), "unrelated-k@example.test", "Konrad Drittfirmenname", TENANT_Y_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 557L, USER_K_REF, TENANT_Y_ID);
     seedBenutzer(jt, 558L, USER_DG_REF, "user-dg-search@brasi.de", "Gundula Mitwirkend", TENANT_ID);
     seedTask(jt, ID_BASE + 34, T_D_FOREIGN_BRANCH, done, base.plusMinutes(74), "Zweigprobe", null);
     seedParticipant(jt, ID_BASE + 134, ID_BASE + 34, USER_DG_REF, true, true, true, null);

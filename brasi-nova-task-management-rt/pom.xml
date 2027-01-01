@@ -38,6 +38,11 @@
 			<groupId>io.keel.framework</groupId>
 			<artifactId>ksf-integration</artifactId>
 		</dependency>
+		<!-- Nur das Antwortformat des lesenden Identity-Abrufs; Version aus dem KSF-BOM. -->
+		<dependency>
+			<groupId>io.keel.framework</groupId>
+			<artifactId>ksf-live-authz-core</artifactId>
+		</dependency>
 		<!-- ksf-security-web-starter: Anti-Spoofing, Live-Authz-SPI (Task-1-Pflicht laut Brief). -->
 		<dependency>
 			<groupId>io.keel.framework</groupId>

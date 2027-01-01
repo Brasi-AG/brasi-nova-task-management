@@ -1,0 +1,70 @@
+package de.brasi.nova.taskmanagement.personfirm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import java.time.Duration;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestTemplate;
+
+class PersonFirmClientTest {
+  private static final String BASE = "https://identity.example.test/api/v1/security/effective-permissions";
+  private final UUID person = UUID.randomUUID();
+  private MockRestServiceServer server;
+  private PersonFirmClient client;
+
+  @BeforeEach
+  void setUp() {
+    final var template = new RestTemplate();
+    server = MockRestServiceServer.bindTo(template).build();
+    client = new PersonFirmClient(template, new PersonFirmSyncProperties(true,
+        "https://identity.example.test", null, Duration.ofMinutes(10), 50,
+        Duration.ofSeconds(5), Duration.ofSeconds(30)));
+  }
+
+  @Test
+  void empty_page_ends_bulk_and_only_single_404_means_absent_person() {
+    server.expect(requestTo(BASE + "?page=2&size=50")).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+    server.expect(requestTo(BASE + "/" + person)).andRespond(withStatus(HttpStatusCode.valueOf(404)));
+    assertThat(client.fetchPage(2)).isEmpty();
+    assertThat(client.fetchPerson(person)).isEmpty();
+    server.verify();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {204, 301, 401, 403, 404, 500})
+  void non_200_page_is_not_an_empty_page(final int status) {
+    server.expect(requestTo(BASE + "?page=0&size=50"))
+        .andRespond(withStatus(HttpStatusCode.valueOf(status)).body("synthetic-response-body"));
+    assertThatThrownBy(() -> client.fetchPage(0)).isInstanceOf(PersonFirmFetchException.class)
+        .hasNoCause().hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
+    server.verify();
+  }
+
+  @Test
+  void wrong_person_is_rejected_without_exposing_response() {
+    server.expect(requestTo(BASE + "/" + person)).andRespond(withSuccess(
+        "{\"userExternalId\":\"" + UUID.randomUUID()
+            + "\",\"global\":[],\"members\":[],\"grantsByTenant\":{}}", MediaType.APPLICATION_JSON));
+    assertThatThrownBy(() -> client.fetchPerson(person)).isInstanceOf(PersonFirmFetchException.class);
+    server.verify();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "null", "{", "{}"})
+  void empty_or_malformed_bulk_is_a_failure(final String body) {
+    server.expect(requestTo(BASE + "?page=0&size=50")).andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+    assertThatThrownBy(() -> client.fetchPage(0)).isInstanceOf(PersonFirmFetchException.class).hasNoCause();
+    server.verify();
+  }
+}
