@@ -119,6 +119,36 @@ class PersonFirmClientTest {
     server.verify();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"application/json", "text/html", "application/octet-stream"})
+  void redirect_status_precedes_body_decoding_for_page_and_single_fetch(final String contentType) {
+    server
+        .expect(requestTo(BASE + "?page=0&size=50"))
+        .andRespond(
+            withStatus(HttpStatusCode.valueOf(301))
+                .contentType(MediaType.parseMediaType(contentType))
+                .body("synthetic-invalid-response-body"));
+    server
+        .expect(requestTo(BASE + "/" + person))
+        .andRespond(
+            withStatus(HttpStatusCode.valueOf(301))
+                .contentType(MediaType.parseMediaType(contentType))
+                .body("synthetic-invalid-response-body"));
+    for (final Runnable fetch :
+        new Runnable[] {() -> client.fetchPage(0), () -> client.fetchPerson(person)}) {
+      assertThatThrownBy(fetch::run)
+          .isInstanceOfSatisfying(
+              PersonFirmFetchException.class,
+              failure -> {
+                assertThat(failure.kind()).isEqualTo(PersonFirmFetchException.Kind.HTTP);
+                assertThat(failure.httpStatus()).isEqualTo(301);
+              })
+          .hasNoCause()
+          .hasMessage("Personen-Firmen-Abruf nicht vollstaendig verarbeitbar.");
+    }
+    server.verify();
+  }
+
   @Test
   void transport_failure_has_no_connection_details_or_cause() {
     server

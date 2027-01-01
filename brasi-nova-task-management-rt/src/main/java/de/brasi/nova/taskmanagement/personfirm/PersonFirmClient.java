@@ -8,9 +8,10 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.http.RequestEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpMessageConverterExtractor;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
@@ -46,14 +47,22 @@ public class PersonFirmClient {
             .encode()
             .toUri();
     try {
-      final var response =
-          template.exchange(
-              RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), PAGE);
-      if (response.getStatusCode().value() != 200)
-        throw PersonFirmFetchException.http(response.getStatusCode().value());
-      if (response.getBody() == null || response.getBody().size() > properties.pageSize())
-        throw new PersonFirmFetchException();
-      return response.getBody();
+      return template.execute(
+          uri,
+          HttpMethod.GET,
+          request -> request.getHeaders().setAccept(List.of(MediaType.APPLICATION_JSON)),
+          response -> {
+            // Auch 3xx vor der Dekodierung ablehnen, unabhaengig vom Format des Antwortkoerpers.
+            if (response.getStatusCode().value() != 200)
+              throw PersonFirmFetchException.http(response.getStatusCode().value());
+            final var body =
+                new HttpMessageConverterExtractor<List<EffectivePermissions>>(
+                        PAGE.getType(), template.getMessageConverters())
+                    .extractData(response);
+            if (body == null || body.size() > properties.pageSize())
+              throw new PersonFirmFetchException();
+            return body;
+          });
     } catch (final RestClientException failure) {
       throw PersonFirmFetchException.from(failure);
     }
@@ -68,17 +77,23 @@ public class PersonFirmClient {
             .encode()
             .toUri();
     try {
-      final var response =
-          template.exchange(
-              RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(),
-              EffectivePermissions.class);
-      final var body = response.getBody();
-      if (response.getStatusCode().value() != 200)
-        throw PersonFirmFetchException.http(response.getStatusCode().value());
-      if (body == null || !person.equals(body.userExternalId()))
-        throw new PersonFirmFetchException();
-      PersonFirmRule.firms(body);
-      return Optional.of(body);
+      return template.execute(
+          uri,
+          HttpMethod.GET,
+          request -> request.getHeaders().setAccept(List.of(MediaType.APPLICATION_JSON)),
+          response -> {
+            if (response.getStatusCode().value() == 404) return Optional.empty();
+            if (response.getStatusCode().value() != 200)
+              throw PersonFirmFetchException.http(response.getStatusCode().value());
+            final var body =
+                new HttpMessageConverterExtractor<EffectivePermissions>(
+                        EffectivePermissions.class, template.getMessageConverters())
+                    .extractData(response);
+            if (body == null || !person.equals(body.userExternalId()))
+              throw new PersonFirmFetchException();
+            PersonFirmRule.firms(body);
+            return Optional.of(body);
+          });
     } catch (final RestClientResponseException failure) {
       if (failure.getStatusCode().value() == 404) return Optional.empty();
       throw PersonFirmFetchException.from(failure);
