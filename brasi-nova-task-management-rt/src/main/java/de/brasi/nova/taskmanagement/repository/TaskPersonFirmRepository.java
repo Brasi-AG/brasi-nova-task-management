@@ -14,13 +14,16 @@ public interface TaskPersonFirmRepository extends NovaRepository<TaskPersonFirm>
   @GlobalQuery(reason = "Identity-Abgleich je Person ueber alle Firmen unter runAsSystem.")
   @NovaQuery(
       value = "SELECT * FROM TASK_PERSON_FIRMA WHERE PERSON_REF = :personRef ORDER BY TENANT_ID",
-      mssql = "SELECT * FROM [dbo].[TASK_PERSON_FIRMA] WITH (UPDLOCK, HOLDLOCK)"
-          + " WHERE PERSON_REF = :personRef ORDER BY TENANT_ID")
+      mssql =
+          "SELECT * FROM [dbo].[TASK_PERSON_FIRMA] WITH (UPDLOCK, HOLDLOCK)"
+              + " WHERE PERSON_REF = :personRef ORDER BY TENANT_ID")
   List<TaskPersonFirm> findForPersonForUpdate(@Param("personRef") UUID personRef);
 
   @GlobalQuery(reason = "Nach vollstaendigem Bulk fehlende Personen einzeln pruefen; nur UUIDs.")
   @NovaQuery(
-      value = "SELECT DISTINCT PERSON_REF FROM TASK_PERSON_FIRMA WHERE ENTITY_STATUS = 'ACTIVE' ORDER BY PERSON_REF",
-      mssql = "SELECT DISTINCT PERSON_REF FROM [dbo].[TASK_PERSON_FIRMA] WHERE ENTITY_STATUS = 'ACTIVE' ORDER BY PERSON_REF")
+      value =
+          "SELECT DISTINCT PERSON_REF FROM TASK_PERSON_FIRMA WHERE ENTITY_STATUS = 'ACTIVE' ORDER BY PERSON_REF",
+      mssql =
+          "SELECT DISTINCT PERSON_REF FROM [dbo].[TASK_PERSON_FIRMA] WHERE ENTITY_STATUS = 'ACTIVE' ORDER BY PERSON_REF")
   List<UUID> findActivePersonRefs();
 }

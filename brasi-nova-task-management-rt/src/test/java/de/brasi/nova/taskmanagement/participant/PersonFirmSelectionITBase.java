@@ -53,8 +53,12 @@ import org.springframework.web.context.WebApplicationContext;
 
 /** REST- und SQL-Server-Vertrag fuer beide Schalterstellungen mit identischem Seed. */
 @SpringBootTest(
-    classes = {AssigneeControllerIT.ItConfig.class, FirmRelationReadService.class,
-        DivisionCandidateController.class, DivisionCandidateService.class},
+    classes = {
+      AssigneeControllerIT.ItConfig.class,
+      FirmRelationReadService.class,
+      DivisionCandidateController.class,
+      DivisionCandidateService.class
+    },
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = {
       "spring.main.banner-mode=off",
@@ -161,61 +165,122 @@ abstract class PersonFirmSelectionITBase {
 
   @BeforeAll
   static void seed(@Autowired final JdbcTemplate jdbc) {
-    for (final var entry : Map.of(TENANT_D_ID, TENANT_D_UUID, TENANT_X_ID, TENANT_X_UUID,
-        TENANT_Y_ID, TENANT_Y_UUID).entrySet()) {
-      jdbc.update("INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, GUELTIG_VON)"
-          + " VALUES (?, 'ACTIVE', ?, ?, CAST(GETDATE() AS DATE))",
-          entry.getKey(), entry.getValue().toString(), entry.getKey());
+    for (final var entry :
+        Map.of(TENANT_D_ID, TENANT_D_UUID, TENANT_X_ID, TENANT_X_UUID, TENANT_Y_ID, TENANT_Y_UUID)
+            .entrySet()) {
+      jdbc.update(
+          "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, GUELTIG_VON)"
+              + " VALUES (?, 'ACTIVE', ?, ?, CAST(GETDATE() AS DATE))",
+          entry.getKey(),
+          entry.getValue().toString(),
+          entry.getKey());
     }
-    jdbc.update("INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
-        + " VALUES (1904, 'ACTIVE', ?, ?, ?, 'IT Akteur')", ACTOR_REF.toString(), TENANT_X_ID, ACTOR_LOGIN);
-    jdbc.update("INSERT INTO TASK_FIRMA_DIENSTLEISTER (ID, TENANT_ID, FIRMA_REF, DIENSTLEISTER_REF, BEGINN)"
-        + " VALUES (1905, ?, ?, ?, DATEADD(day, -1, GETDATE()))", TENANT_Y_ID, TENANT_Y_UUID.toString(), TENANT_X_UUID.toString());
+    jdbc.update(
+        "INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
+            + " VALUES (1904, 'ACTIVE', ?, ?, ?, 'IT Akteur')",
+        ACTOR_REF.toString(),
+        TENANT_X_ID,
+        ACTOR_LOGIN);
+    jdbc.update(
+        "INSERT INTO TASK_FIRMA_DIENSTLEISTER (ID, TENANT_ID, FIRMA_REF, DIENSTLEISTER_REF, BEGINN)"
+            + " VALUES (1905, ?, ?, ?, DATEADD(day, -1, GETDATE()))",
+        TENANT_Y_ID,
+        TENANT_Y_UUID.toString(),
+        TENANT_X_UUID.toString());
   }
 
   @Test
-  void selection_commands_handover_mentions_and_divisions_follow_switch_and_revocation() throws Exception {
+  void selection_commands_handover_mentions_and_divisions_follow_switch_and_revocation()
+      throws Exception {
     final MockMvc mvc = mvc();
     final UUID person = seedPerson();
     final UUID division = UUID.randomUUID();
     final long divisionId = IDS.incrementAndGet();
-    jdbc.update("INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM)"
-        + " VALUES (?, ?, ?, 'IT Abteilung', GETDATE())", divisionId, TENANT_X_ID, division.toString());
-    jdbc.update("INSERT INTO TASK_ABTEILUNG_MITGLIED (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED)"
-        + " VALUES (?, ?, ?, ?, 1)", IDS.incrementAndGet(), TENANT_X_ID, divisionId, person.toString());
+    jdbc.update(
+        "INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM)"
+            + " VALUES (?, ?, ?, 'IT Abteilung', GETDATE())",
+        divisionId,
+        TENANT_X_ID,
+        division.toString());
+    jdbc.update(
+        "INSERT INTO TASK_ABTEILUNG_MITGLIED (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED)"
+            + " VALUES (?, ?, ?, ?, 1)",
+        IDS.incrementAndGet(),
+        TENANT_X_ID,
+        divisionId,
+        person.toString());
     for (final boolean revoked : List.of(false, true)) {
       final boolean eligible = syncEnabled() && !revoked;
-      if (revoked) jdbc.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?", person.toString());
-      final JsonNode found = read(mvc, get("/api/v1/tasks/participants").param("q", person.toString()));
+      if (revoked)
+        jdbc.update(
+            "UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+            person.toString());
+      final JsonNode found =
+          read(mvc, get("/api/v1/tasks/participants").param("q", person.toString()));
       assertThat(found.path("items").size()).isEqualTo(eligible ? 1 : 0);
-      if (eligible) assertThat(found.path("items").get(0).path("firmId").asText()).isEqualTo(TENANT_X_UUID.toString());
-      final JsonNode preview = read(mvc, get("/api/v1/tasks/divisions").param("ids", division.toString()));
-      assertThat(preview.path("items").get(0).path("memberCount").asInt()).isEqualTo(eligible ? 1 : 0);
+      if (eligible)
+        assertThat(found.path("items").get(0).path("firmId").asText())
+            .isEqualTo(TENANT_X_UUID.toString());
+      final JsonNode preview =
+          read(mvc, get("/api/v1/tasks/divisions").param("ids", division.toString()));
+      assertThat(preview.path("items").get(0).path("memberCount").asInt())
+          .isEqualTo(eligible ? 1 : 0);
 
-      mvc.perform(auth(post("/api/v1/tasks")).contentType(MediaType.APPLICATION_JSON)
-          .content(json(Map.of("title", "IT Anlegen", "assignees", List.of(person)))))
+      mvc.perform(
+              auth(post("/api/v1/tasks"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(json(Map.of("title", "IT Anlegen", "assignees", List.of(person)))))
           .andExpect(eligible ? status().isCreated() : status().isBadRequest());
       final UUID assigned = create(mvc);
-      mvc.perform(auth(put("/api/v1/tasks/" + assigned + "/assignees")).contentType(MediaType.APPLICATION_JSON)
-          .content(json(Map.of("assignees", List.of(person)))))
+      mvc.perform(
+              auth(put("/api/v1/tasks/" + assigned + "/assignees"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(json(Map.of("assignees", List.of(person)))))
           .andExpect(eligible ? status().isNoContent() : status().isBadRequest());
       final UUID added = create(mvc);
-      mvc.perform(auth(post("/api/v1/tasks/" + added + "/participants")).contentType(MediaType.APPLICATION_JSON)
-          .content(json(Map.of("participantIds", List.of(person)))))
+      mvc.perform(
+              auth(post("/api/v1/tasks/" + added + "/participants"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(json(Map.of("participantIds", List.of(person)))))
           .andExpect(eligible ? status().isNoContent() : status().isBadRequest());
       final UUID foreign = create(mvc);
-      mvc.perform(auth(post("/api/v1/tasks/" + foreign + "/participants")).contentType(MediaType.APPLICATION_JSON)
-          .content(json(Map.of("participantIds", List.of(person), "participantFirms", Map.of(person.toString(), TENANT_Y_UUID.toString())))))
+      mvc.perform(
+              auth(post("/api/v1/tasks/" + foreign + "/participants"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(
+                      json(
+                          Map.of(
+                              "participantIds",
+                              List.of(person),
+                              "participantFirms",
+                              Map.of(person.toString(), TENANT_Y_UUID.toString())))))
           .andExpect(eligible ? status().isNoContent() : status().isBadRequest());
       final UUID handedOver = create(mvc);
-      mvc.perform(auth(post("/api/v1/tasks/" + handedOver + "/exit")).contentType(MediaType.APPLICATION_JSON)
-          .content(json(Map.of("exitKind", "HANDOVER", "handedOverToIds", List.of(person), "shouldStay", true))))
+      mvc.perform(
+              auth(post("/api/v1/tasks/" + handedOver + "/exit"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(
+                      json(
+                          Map.of(
+                              "exitKind",
+                              "HANDOVER",
+                              "handedOverToIds",
+                              List.of(person),
+                              "shouldStay",
+                              true))))
           .andExpect(eligible ? status().isNoContent() : status().isBadRequest());
       for (final boolean byDivision : List.of(false, true)) {
         final UUID mentioned = create(mvc);
-        mvc.perform(auth(patch("/api/v1/tasks/" + mentioned)).contentType(MediaType.APPLICATION_JSON)
-            .content(json(Map.of("description", "IT Erwaehnung",
-                byDivision ? "divisionMentions" : "mentions", List.of(byDivision ? division : person)))))
+        mvc.perform(
+                auth(patch("/api/v1/tasks/" + mentioned))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        json(
+                            Map.of(
+                                "description",
+                                "IT Erwaehnung",
+                                byDivision ? "divisionMentions" : "mentions",
+                                List.of(byDivision ? division : person)))))
             .andExpect(status().isNoContent());
         assertThat(participantCount(mentioned, person)).isEqualTo(eligible ? 1 : 0);
       }
@@ -228,32 +293,55 @@ abstract class PersonFirmSelectionITBase {
     final MockMvc mvc = mvc();
     final UUID additional = seedPerson();
     final UUID inactive = seedPerson();
-    jdbc.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
+    jdbc.update(
+        "UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
         inactive.toString());
     final UUID local = UUID.randomUUID();
-    jdbc.update("INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
-        + " VALUES (?, 'ACTIVE', ?, ?, ?, 'IT Stammziel')", IDS.incrementAndGet(), local.toString(),
-        TENANT_X_ID, local.toString());
+    jdbc.update(
+        "INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
+            + " VALUES (?, 'ACTIVE', ?, ?, ?, 'IT Stammziel')",
+        IDS.incrementAndGet(),
+        local.toString(),
+        TENANT_X_ID,
+        local.toString());
     final UUID division = UUID.randomUUID();
     final long divisionId = IDS.incrementAndGet();
-    jdbc.update("INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM)"
-        + " VALUES (?, ?, ?, 'IT Grenzprobe', GETDATE())", divisionId, TENANT_X_ID, division.toString());
+    jdbc.update(
+        "INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM)"
+            + " VALUES (?, ?, ?, 'IT Grenzprobe', GETDATE())",
+        divisionId,
+        TENANT_X_ID,
+        division.toString());
     for (final UUID member : List.of(local, additional, inactive, UUID.randomUUID())) {
-      jdbc.update("INSERT INTO TASK_ABTEILUNG_MITGLIED"
-          + " (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED) VALUES (?, ?, ?, ?, 1)",
-          IDS.incrementAndGet(), TENANT_X_ID, divisionId, member.toString());
+      jdbc.update(
+          "INSERT INTO TASK_ABTEILUNG_MITGLIED"
+              + " (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED) VALUES (?, ?, ?, ?, 1)",
+          IDS.incrementAndGet(),
+          TENANT_X_ID,
+          divisionId,
+          member.toString());
     }
     for (final boolean revoked : List.of(false, true)) {
       if (revoked) {
-        jdbc.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+        jdbc.update(
+            "UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
             additional.toString());
       }
       final int selectable = syncEnabled() && !revoked ? 2 : 1;
-      final JsonNode preview = read(mvc, get("/api/v1/tasks/divisions").param("ids", division.toString()));
+      final JsonNode preview =
+          read(mvc, get("/api/v1/tasks/divisions").param("ids", division.toString()));
       assertThat(preview.path("items").get(0).path("memberCount").asInt()).isEqualTo(selectable);
       final UUID task = create(mvc);
-      mvc.perform(auth(patch("/api/v1/tasks/" + task)).contentType(MediaType.APPLICATION_JSON)
-          .content(json(Map.of("description", "IT Grenzprobe", "divisionMentions", List.of(division)))))
+      mvc.perform(
+              auth(patch("/api/v1/tasks/" + task))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(
+                      json(
+                          Map.of(
+                              "description",
+                              "IT Grenzprobe",
+                              "divisionMentions",
+                              List.of(division)))))
           .andExpect(syncEnabled() ? status().isNoContent() : status().isBadRequest());
       assertThat(participantCount(task, local)).isEqualTo(syncEnabled() ? 1 : 0);
       assertThat(participantCount(task, additional)).isEqualTo(syncEnabled() && !revoked ? 1 : 0);
@@ -262,70 +350,124 @@ abstract class PersonFirmSelectionITBase {
   }
 
   @Test
-  void existing_participation_keeps_name_and_token_access_after_revocation_and_deactivation() throws Exception {
+  void existing_participation_keeps_name_and_token_access_after_revocation_and_deactivation()
+      throws Exception {
     final MockMvc mvc = mvc();
     final UUID person = seedPerson();
     final UUID task = create(mvc);
-    final long taskId = jdbc.queryForObject("SELECT ID FROM TASK WHERE EXTERNALID = ?", Long.class, task.toString());
-    jdbc.update("INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
-        + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG) VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 0, 1)",
-        IDS.incrementAndGet(), TENANT_X_ID, taskId, person.toString(), TENANT_X_ID);
-    jdbc.update("INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
-        + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG) VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 0, 1)",
-        IDS.incrementAndGet(), TENANT_X_ID, taskId, person.toString(), TENANT_Y_ID);
-    jdbc.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?", person.toString());
-    jdbc.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?", person.toString());
-    TenantContextHolder.runWithTenant(new TenantInfo(TENANT_X_UUID, TENANT_X_ID), () -> {
-      assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
-      assertThat(users.findByUuidsAnyStatus(List.of(person))).singleElement()
-          .satisfies(user -> assertThat(user.getFullName()).isEqualTo("IT Ziel"));
-      assertThat(users.findActiveParticipantsForTasks(List.of(taskId))).extracting(user -> user.getUuid()).contains(person);
-      assertThat(users.findActiveForeignParticipantsForTasks(List.of(taskId)))
-          .extracting(user -> user.getUuid()).contains(person);
-      return null;
-    });
-    final String detail = mvc.perform(get("/api/v1/tasks/" + task)
-        .header("Authorization", "Bearer " + token(person, TENANT_X_UUID, true)))
-        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    final long taskId =
+        jdbc.queryForObject(
+            "SELECT ID FROM TASK WHERE EXTERNALID = ?", Long.class, task.toString());
+    jdbc.update(
+        "INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
+            + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG) VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 0, 1)",
+        IDS.incrementAndGet(),
+        TENANT_X_ID,
+        taskId,
+        person.toString(),
+        TENANT_X_ID);
+    jdbc.update(
+        "INSERT INTO TASK_PARTICIPANT (ID, TENANT_ID, TASK_ID, PARTICIPANT_REF, PARTICIPANT_KIND,"
+            + " PARTICIPANT_TENANT_ID, CREATOR_FLAG, ASSIGNEE_FLAG, PARTICIPANT_FLAG) VALUES (?, ?, ?, ?, 'PERSON', ?, 0, 0, 1)",
+        IDS.incrementAndGet(),
+        TENANT_X_ID,
+        taskId,
+        person.toString(),
+        TENANT_Y_ID);
+    jdbc.update(
+        "UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+        person.toString());
+    jdbc.update(
+        "UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
+        person.toString());
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(TENANT_X_UUID, TENANT_X_ID),
+        () -> {
+          assertThat(users.findActiveByUuids(List.of(person))).isEmpty();
+          assertThat(users.findByUuidsAnyStatus(List.of(person)))
+              .singleElement()
+              .satisfies(user -> assertThat(user.getFullName()).isEqualTo("IT Ziel"));
+          assertThat(users.findActiveParticipantsForTasks(List.of(taskId)))
+              .extracting(user -> user.getUuid())
+              .contains(person);
+          assertThat(users.findActiveForeignParticipantsForTasks(List.of(taskId)))
+              .extracting(user -> user.getUuid())
+              .contains(person);
+          return null;
+        });
+    final String detail =
+        mvc.perform(
+                get("/api/v1/tasks/" + task)
+                    .header("Authorization", "Bearer " + token(person, TENANT_X_UUID, true)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
     assertThat(detail).contains("IT Ziel");
-    mvc.perform(get("/api/v1/tasks/" + task).header("Authorization", "Bearer " + token(person, TENANT_D_UUID, true)))
+    mvc.perform(
+            get("/api/v1/tasks/" + task)
+                .header("Authorization", "Bearer " + token(person, TENANT_D_UUID, true)))
         .andExpect(status().isNotFound());
-    mvc.perform(get("/api/v1/tasks/participants").header("Authorization", "Bearer " + token(person, TENANT_X_UUID, false)))
+    mvc.perform(
+            get("/api/v1/tasks/participants")
+                .header("Authorization", "Bearer " + token(person, TENANT_X_UUID, false)))
         .andExpect(status().isForbidden());
   }
 
   private UUID seedPerson() {
     final UUID person = UUID.randomUUID();
-    jdbc.update("INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
-        + " VALUES (?, 'ACTIVE', ?, ?, ?, 'IT Ziel')", IDS.incrementAndGet(), person.toString(), TENANT_D_ID, person.toString());
+    jdbc.update(
+        "INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
+            + " VALUES (?, 'ACTIVE', ?, ?, ?, 'IT Ziel')",
+        IDS.incrementAndGet(),
+        person.toString(),
+        TENANT_D_ID,
+        person.toString());
     PersonFirmTestData.seedPair(jdbc, IDS.incrementAndGet(), person, TENANT_X_ID);
     PersonFirmTestData.seedPair(jdbc, IDS.incrementAndGet(), person, TENANT_Y_ID);
     return person;
   }
 
   private int participantCount(final UUID task, final UUID person) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM TASK_PARTICIPANT p JOIN TASK t ON t.ID = p.TASK_ID"
-        + " WHERE t.EXTERNALID = ? AND p.PARTICIPANT_REF = ? AND p.ENTITY_STATUS = 'ACTIVE' AND p.EXIT_KIND IS NULL",
-        Integer.class, task.toString(), person.toString());
+    return jdbc.queryForObject(
+        "SELECT COUNT(*) FROM TASK_PARTICIPANT p JOIN TASK t ON t.ID = p.TASK_ID"
+            + " WHERE t.EXTERNALID = ? AND p.PARTICIPANT_REF = ? AND p.ENTITY_STATUS = 'ACTIVE' AND p.EXIT_KIND IS NULL",
+        Integer.class,
+        task.toString(),
+        person.toString());
   }
 
   private MockMvc mvc() {
-    return MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build();
+    return MockMvcBuilders.webAppContextSetup(context)
+        .apply(SecurityMockMvcConfigurers.springSecurity())
+        .build();
   }
 
   private static MockHttpServletRequestBuilder auth(final MockHttpServletRequestBuilder request) {
     return request.header("Authorization", "Bearer " + token(ACTOR_REF, TENANT_X_UUID, true));
   }
 
-  private static JsonNode read(final MockMvc mvc, final MockHttpServletRequestBuilder request) throws Exception {
-    return new ObjectMapper().readTree(mvc.perform(auth(request)).andExpect(status().isOk())
-        .andReturn().getResponse().getContentAsString());
+  private static JsonNode read(final MockMvc mvc, final MockHttpServletRequestBuilder request)
+      throws Exception {
+    return new ObjectMapper()
+        .readTree(
+            mvc.perform(auth(request))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
   }
 
   private static UUID create(final MockMvc mvc) throws Exception {
-    final String result = mvc.perform(auth(post("/api/v1/tasks")).contentType(MediaType.APPLICATION_JSON)
-        .content(json(Map.of("title", "IT Aufgabe")))).andExpect(status().isCreated())
-        .andReturn().getResponse().getContentAsString();
+    final String result =
+        mvc.perform(
+                auth(post("/api/v1/tasks"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json(Map.of("title", "IT Aufgabe"))))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
     return UUID.fromString(new ObjectMapper().readTree(result).path("id").asText());
   }
 
@@ -336,12 +478,29 @@ abstract class PersonFirmSelectionITBase {
   private static String token(final UUID person, final UUID tenant, final boolean canRead) {
     final Instant now = Instant.now();
     final String login = person.equals(ACTOR_REF) ? ACTOR_LOGIN : person.toString();
-    final String profile = "{\"userId\":\"" + person + "\",\"username\":\"" + login
-        + "\",\"firstName\":\"IT\",\"lastName\":\"Test\",\"is2faEnabled\":false,\"is2faVerified\":true}";
-    return Jwts.builder().header().keyId(TEST_KID).and().subject(login)
-        .issuedAt(Date.from(now.minusSeconds(60))).expiration(Date.from(now.plusSeconds(600)))
-        .claim("lastActiveTenantId", tenant.toString()).claim("profile", profile)
-        .claim("authorities", canRead ? List.of("task-management:TASK_READ", "task-management:TASK_WRITE") : List.of())
-        .claim("global", List.of()).claim("byTenant", Map.of()).signWith(RSA_KEY_PAIR.getPrivate()).compact();
+    final String profile =
+        "{\"userId\":\""
+            + person
+            + "\",\"username\":\""
+            + login
+            + "\",\"firstName\":\"IT\",\"lastName\":\"Test\",\"is2faEnabled\":false,\"is2faVerified\":true}";
+    return Jwts.builder()
+        .header()
+        .keyId(TEST_KID)
+        .and()
+        .subject(login)
+        .issuedAt(Date.from(now.minusSeconds(60)))
+        .expiration(Date.from(now.plusSeconds(600)))
+        .claim("lastActiveTenantId", tenant.toString())
+        .claim("profile", profile)
+        .claim(
+            "authorities",
+            canRead
+                ? List.of("task-management:TASK_READ", "task-management:TASK_WRITE")
+                : List.of())
+        .claim("global", List.of())
+        .claim("byTenant", Map.of())
+        .signWith(RSA_KEY_PAIR.getPrivate())
+        .compact();
   }
 }

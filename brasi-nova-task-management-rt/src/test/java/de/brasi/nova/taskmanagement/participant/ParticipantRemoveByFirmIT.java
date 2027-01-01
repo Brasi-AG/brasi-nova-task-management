@@ -53,10 +53,10 @@ import org.springframework.web.context.WebApplicationContext;
  * tm-group-participants}, Intake #153, Bauplan 1a) gegen echtes MSSQL ueber die REST-API.
  *
  * <p>Dienstleister D betreut X und Y (laufend); u hat eine Stammzeile in D und Firmenpaare fuer X
- * und Y. Belegt werden die zweite Firma per zweitem POST, die Grenze "zustaendig aus genau einer Firma"
- * und {@code DELETE /{id}/participants/{userId}} mit und ohne {@code firmId}. "Entfernt" heisst wie
- * im Code: Zeile bleibt {@code ENTITY_STATUS=ACTIVE}, {@code EXIT_KIND=UNSUBSCRIBED}, {@code
- * ASSIGNEE_FLAG=0}; aktiv beteiligt ist eine Zeile mit {@code EXIT_KIND IS NULL}. Mit {@code
+ * und Y. Belegt werden die zweite Firma per zweitem POST, die Grenze "zustaendig aus genau einer
+ * Firma" und {@code DELETE /{id}/participants/{userId}} mit und ohne {@code firmId}. "Entfernt"
+ * heisst wie im Code: Zeile bleibt {@code ENTITY_STATUS=ACTIVE}, {@code EXIT_KIND=UNSUBSCRIBED},
+ * {@code ASSIGNEE_FLAG=0}; aktiv beteiligt ist eine Zeile mit {@code EXIT_KIND IS NULL}. Mit {@code
  * firmId} entstehen State-Abmeldung und REMOVED-Benachrichtigung von u nur in der gewaehlten Firma
  * (Vorher/Nachher je Firma per JDBC).
  *
@@ -195,8 +195,10 @@ class ParticipantRemoveByFirmIT {
     seedUser(jt, 1750L, ACTOR_REF, ACTOR_LOGIN, TENANT_D_ID);
     // Eine Stammzeile in D und zusaetzliche Identity-Paare fuer X und Y.
     seedUser(jt, 1751L, USER_U_REF, "remove-by-firm-it-u-d@brasi.de", TENANT_D_ID);
-    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 1752L, USER_U_REF, TENANT_X_ID);
-    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 1753L, USER_U_REF, TENANT_Y_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
+        jt, 1752L, USER_U_REF, TENANT_X_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
+        jt, 1753L, USER_U_REF, TENANT_Y_ID);
   }
 
   @Test

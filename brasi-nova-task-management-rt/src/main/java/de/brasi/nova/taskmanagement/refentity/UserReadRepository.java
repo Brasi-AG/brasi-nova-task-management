@@ -62,11 +62,16 @@ public interface UserReadRepository extends NovaRepository<User> {
 
   /** Gemeinsame Regel: Stammfirma oder eingeschaltetes aktives Paar. */
   @NovaQuery(
-      value = "SELECT b.* FROM PROD_BENUTZER b WHERE b.EXTERNALID IN (:uuids)"
-          + " AND b.ENTITY_STATUS = 'ACTIVE' AND " + PersonFirmEligibilitySql.STANDARD,
-      mssql = "SELECT b.* FROM [dbo].[PROD_BENUTZER] b WHERE b.EXTERNALID IN (:uuids)"
-          + " AND b.ENTITY_STATUS = 'ACTIVE' AND " + PersonFirmEligibilitySql.MSSQL)
-  List<User> findEligibleByUuids(@Param("uuids") Collection<UUID> uuids,
+      value =
+          "SELECT b.* FROM PROD_BENUTZER b WHERE b.EXTERNALID IN (:uuids)"
+              + " AND b.ENTITY_STATUS = 'ACTIVE' AND "
+              + PersonFirmEligibilitySql.STANDARD,
+      mssql =
+          "SELECT b.* FROM [dbo].[PROD_BENUTZER] b WHERE b.EXTERNALID IN (:uuids)"
+              + " AND b.ENTITY_STATUS = 'ACTIVE' AND "
+              + PersonFirmEligibilitySql.MSSQL)
+  List<User> findEligibleByUuids(
+      @Param("uuids") Collection<UUID> uuids,
       @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
 
   /**
@@ -75,14 +80,16 @@ public interface UserReadRepository extends NovaRepository<User> {
    * Der Paarstatus ist fuer diese Anzeige ohne Bedeutung.
    */
   @NovaQuery(
-      value = "SELECT b.* FROM PROD_BENUTZER b WHERE b.EXTERNALID IN (:uuids)"
-          + " AND (b.TENANT_ID = :tenantId OR EXISTS (SELECT 1 FROM TASK_PARTICIPANT p"
-          + " WHERE p.PARTICIPANT_REF = b.EXTERNALID AND p.PARTICIPANT_KIND = 'PERSON'"
-          + " AND (p.TENANT_ID = :tenantId OR p.PARTICIPANT_TENANT_ID = :tenantId)))",
-      mssql = "SELECT b.* FROM [dbo].[PROD_BENUTZER] b WHERE b.EXTERNALID IN (:uuids)"
-          + " AND (b.TENANT_ID = :tenantId OR EXISTS (SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
-          + " WHERE p.PARTICIPANT_REF = b.EXTERNALID AND p.PARTICIPANT_KIND = 'PERSON'"
-          + " AND (p.TENANT_ID = :tenantId OR p.PARTICIPANT_TENANT_ID = :tenantId)))")
+      value =
+          "SELECT b.* FROM PROD_BENUTZER b WHERE b.EXTERNALID IN (:uuids)"
+              + " AND (b.TENANT_ID = :tenantId OR EXISTS (SELECT 1 FROM TASK_PARTICIPANT p"
+              + " WHERE p.PARTICIPANT_REF = b.EXTERNALID AND p.PARTICIPANT_KIND = 'PERSON'"
+              + " AND (p.TENANT_ID = :tenantId OR p.PARTICIPANT_TENANT_ID = :tenantId)))",
+      mssql =
+          "SELECT b.* FROM [dbo].[PROD_BENUTZER] b WHERE b.EXTERNALID IN (:uuids)"
+              + " AND (b.TENANT_ID = :tenantId OR EXISTS (SELECT 1 FROM [dbo].[TASK_PARTICIPANT] p"
+              + " WHERE p.PARTICIPANT_REF = b.EXTERNALID AND p.PARTICIPANT_KIND = 'PERSON'"
+              + " AND (p.TENANT_ID = :tenantId OR p.PARTICIPANT_TENANT_ID = :tenantId)))")
   List<User> findByUuidsAnyStatus(@Param("uuids") Collection<UUID> uuids);
 
   /** Erste Seite der Suche mit unveraenderter UUID-Sortierung. */
@@ -90,35 +97,50 @@ public interface UserReadRepository extends NovaRepository<User> {
   List<User> findFirstPage(@Param("like") String like, @Param("limit") int limit);
 
   @NovaQuery(
-      value = "SELECT TOP (:limit) b.* FROM PROD_BENUTZER b WHERE "
-          + PersonFirmEligibilitySql.STANDARD + " AND b.ENTITY_STATUS = 'ACTIVE'"
-          + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
-          + " ORDER BY b.EXTERNALID ASC",
-      mssql = "SELECT TOP (:limit) b.* FROM [dbo].[PROD_BENUTZER] b WHERE "
-          + PersonFirmEligibilitySql.MSSQL + " AND b.ENTITY_STATUS = 'ACTIVE'"
-          + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
-          + " ORDER BY b.EXTERNALID ASC")
-  List<User> findEligibleFirstPage(@Param("like") String like, @Param("limit") int limit,
+      value =
+          "SELECT TOP (:limit) b.* FROM PROD_BENUTZER b WHERE "
+              + PersonFirmEligibilitySql.STANDARD
+              + " AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
+              + " ORDER BY b.EXTERNALID ASC",
+      mssql =
+          "SELECT TOP (:limit) b.* FROM [dbo].[PROD_BENUTZER] b WHERE "
+              + PersonFirmEligibilitySql.MSSQL
+              + " AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
+              + " ORDER BY b.EXTERNALID ASC")
+  List<User> findEligibleFirstPage(
+      @Param("like") String like,
+      @Param("limit") int limit,
       @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
 
   /** Folgeseite mit unveraendertem Keyset. */
   @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)
-  List<User> findPage(@Param("like") String like, @Param("afterExternalId") UUID afterExternalId,
+  List<User> findPage(
+      @Param("like") String like,
+      @Param("afterExternalId") UUID afterExternalId,
       @Param("limit") int limit);
 
   @NovaQuery(
-      value = "SELECT TOP (:limit) b.* FROM PROD_BENUTZER b WHERE "
-          + PersonFirmEligibilitySql.STANDARD + " AND b.ENTITY_STATUS = 'ACTIVE'"
-          + " AND b.EXTERNALID > :afterExternalId"
-          + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
-          + " ORDER BY b.EXTERNALID ASC",
-      mssql = "SELECT TOP (:limit) b.* FROM [dbo].[PROD_BENUTZER] b WHERE "
-          + PersonFirmEligibilitySql.MSSQL + " AND b.ENTITY_STATUS = 'ACTIVE'"
-          + " AND b.EXTERNALID > :afterExternalId"
-          + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
-          + " ORDER BY b.EXTERNALID ASC")
-  List<User> findEligiblePage(@Param("like") String like, @Param("afterExternalId") UUID afterExternalId,
-      @Param("limit") int limit, @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
+      value =
+          "SELECT TOP (:limit) b.* FROM PROD_BENUTZER b WHERE "
+              + PersonFirmEligibilitySql.STANDARD
+              + " AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND b.EXTERNALID > :afterExternalId"
+              + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
+              + " ORDER BY b.EXTERNALID ASC",
+      mssql =
+          "SELECT TOP (:limit) b.* FROM [dbo].[PROD_BENUTZER] b WHERE "
+              + PersonFirmEligibilitySql.MSSQL
+              + " AND b.ENTITY_STATUS = 'ACTIVE'"
+              + " AND b.EXTERNALID > :afterExternalId"
+              + " AND (:like IS NULL OR b.LOGIN_NAME LIKE :like OR b.VOLLER_NAME LIKE :like)"
+              + " ORDER BY b.EXTERNALID ASC")
+  List<User> findEligiblePage(
+      @Param("like") String like,
+      @Param("afterExternalId") UUID afterExternalId,
+      @Param("limit") int limit,
+      @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
 
   /** Namen eigener aktiver Beteiligungen aus der eindeutigen Stammzeile in jedem Benutzerstatus. */
   @NovaQuery(

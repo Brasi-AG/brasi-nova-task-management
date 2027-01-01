@@ -16,7 +16,8 @@ class PersonFirmSelectionQueriesTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void division_limit_uses_legacy_raw_members_only_when_disabled(final boolean enabled) {
-    final TaskDivisionMemberQueryRepository repository = mock(TaskDivisionMemberQueryRepository.class);
+    final TaskDivisionMemberQueryRepository repository =
+        mock(TaskDivisionMemberQueryRepository.class);
     @SuppressWarnings("unchecked")
     final ObjectProvider<TaskDivisionMemberQueryRepository> provider = mock(ObjectProvider.class);
     when(provider.getObject()).thenReturn(repository);

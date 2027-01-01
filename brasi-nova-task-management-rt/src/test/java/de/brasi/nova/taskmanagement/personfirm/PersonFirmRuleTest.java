@@ -20,32 +20,43 @@ class PersonFirmRuleTest {
     assertThat(PersonFirmRule.firms(response(List.of(), Map.of()))).isEmpty();
     assertThat(PersonFirmRule.firms(response(List.of(), Map.of(FIRM, List.of("TASK_READ")))))
         .isEmpty();
-    assertThat(PersonFirmRule.firms(response(List.of(), Map.of(FIRM, List.of("task-management:task_read")))))
+    assertThat(
+            PersonFirmRule.firms(
+                response(List.of(), Map.of(FIRM, List.of("task-management:task_read")))))
         .isEmpty();
-    assertThat(PersonFirmRule.firms(response(List.of(), Map.of(OTHER, List.of(TaskManagementPermissions.TASK_READ)))))
+    assertThat(
+            PersonFirmRule.firms(
+                response(List.of(), Map.of(OTHER, List.of(TaskManagementPermissions.TASK_READ)))))
         .isEmpty();
-    assertThat(PersonFirmRule.firms(response(List.of(), Map.of(FIRM, List.of(TaskManagementPermissions.TASK_READ)))))
+    assertThat(
+            PersonFirmRule.firms(
+                response(List.of(), Map.of(FIRM, List.of(TaskManagementPermissions.TASK_READ)))))
         .containsExactly(FIRM);
-    assertThat(PersonFirmRule.firms(response(List.of(TaskManagementPermissions.TASK_READ), Map.of())))
+    assertThat(
+            PersonFirmRule.firms(response(List.of(TaskManagementPermissions.TASK_READ), Map.of())))
         .containsExactly(FIRM);
-    assertThat(PersonFirmRule.firms(new EffectivePermissions(PERSON, 1,
-        List.of(TaskManagementPermissions.TASK_READ), List.of(), Map.of())))
+    assertThat(
+            PersonFirmRule.firms(
+                new EffectivePermissions(
+                    PERSON, 1, List.of(TaskManagementPermissions.TASK_READ), List.of(), Map.of())))
         .isEmpty();
   }
 
   @Test
   void incomplete_response_never_means_revocation() {
-    for (final EffectivePermissions invalid : List.of(
-        new EffectivePermissions(PERSON, 1, null, List.of(), Map.of()),
-        new EffectivePermissions(PERSON, 1, List.of(), null, Map.of()),
-        new EffectivePermissions(PERSON, 1, List.of(), List.of(), null),
-        new EffectivePermissions(null, 1, List.of(), List.of(), Map.of()))) {
+    for (final EffectivePermissions invalid :
+        List.of(
+            new EffectivePermissions(PERSON, 1, null, List.of(), Map.of()),
+            new EffectivePermissions(PERSON, 1, List.of(), null, Map.of()),
+            new EffectivePermissions(PERSON, 1, List.of(), List.of(), null),
+            new EffectivePermissions(null, 1, List.of(), List.of(), Map.of()))) {
       assertThatThrownBy(() -> PersonFirmRule.firms(invalid))
           .isInstanceOf(PersonFirmFetchException.class);
     }
   }
 
-  private EffectivePermissions response(final List<String> global, final Map<UUID, List<String>> grants) {
+  private EffectivePermissions response(
+      final List<String> global, final Map<UUID, List<String>> grants) {
     return new EffectivePermissions(PERSON, 1, global, List.of(FIRM), grants);
   }
 }

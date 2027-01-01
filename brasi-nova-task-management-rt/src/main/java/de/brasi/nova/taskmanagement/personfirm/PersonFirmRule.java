@@ -13,13 +13,19 @@ public final class PersonFirmRule {
 
   /** Fehlende Felder sind ein Fehler, niemals eine vollstaendige leere Antwort. */
   public static Set<UUID> firms(final EffectivePermissions response) {
-    if (response == null || response.userExternalId() == null || response.members() == null
-        || response.global() == null || response.grantsByTenant() == null
+    if (response == null
+        || response.userExternalId() == null
+        || response.members() == null
+        || response.global() == null
+        || response.grantsByTenant() == null
         || response.members().stream().anyMatch(Objects::isNull)
         || response.global().stream().anyMatch(Objects::isNull)
-        || response.grantsByTenant().entrySet().stream().anyMatch(
-            entry -> entry.getKey() == null || entry.getValue() == null
-                || entry.getValue().stream().anyMatch(Objects::isNull))) {
+        || response.grantsByTenant().entrySet().stream()
+            .anyMatch(
+                entry ->
+                    entry.getKey() == null
+                        || entry.getValue() == null
+                        || entry.getValue().stream().anyMatch(Objects::isNull))) {
       throw new PersonFirmFetchException();
     }
     final Set<UUID> result = new TreeSet<>();

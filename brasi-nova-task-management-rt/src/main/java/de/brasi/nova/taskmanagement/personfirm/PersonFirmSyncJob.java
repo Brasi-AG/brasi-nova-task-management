@@ -18,7 +18,10 @@ import org.springframework.stereotype.Component;
 
 /** Regelmaessiger Abruf, ohne Broker; ein Fehler je Person beendet den Lauf nicht. */
 @Component
-@ConditionalOnProperty(prefix = PersonFirmSyncProperties.PREFIX, name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+    prefix = PersonFirmSyncProperties.PREFIX,
+    name = "enabled",
+    havingValue = "true")
 public class PersonFirmSyncJob {
   private static final Logger log = LoggerFactory.getLogger(PersonFirmSyncJob.class);
   private final PersonFirmClient client;
@@ -26,7 +29,9 @@ public class PersonFirmSyncJob {
   private final TaskPersonFirmRepository pairs;
   private final ZoneId zone;
 
-  public PersonFirmSyncJob(final PersonFirmClient client, final PersonFirmWriter writer,
+  public PersonFirmSyncJob(
+      final PersonFirmClient client,
+      final PersonFirmWriter writer,
       final TaskPersonFirmRepository pairs,
       @Value("${app.time.persistence-zone:Europe/Berlin}") final String zone) {
     this.client = client;
@@ -57,13 +62,16 @@ public class PersonFirmSyncJob {
         boolean malformed = false;
         for (final EffectivePermissions person : response) {
           totals.read++;
-          if (person == null || person.userExternalId() == null || !seen.add(person.userExternalId())) {
+          if (person == null
+              || person.userExternalId() == null
+              || !seen.add(person.userExternalId())) {
             failed(totals, new PersonFirmFetchException());
             malformed = true;
             continue;
           }
           try {
-            totals.add(writer.apply(person.userExternalId(), PersonFirmRule.firms(person), fetchedAt));
+            totals.add(
+                writer.apply(person.userExternalId(), PersonFirmRule.firms(person), fetchedAt));
           } catch (final RuntimeException failure) {
             failed(totals, failure);
           }
@@ -78,7 +86,9 @@ public class PersonFirmSyncJob {
           try {
             final var response = client.fetchPerson(person);
             totals.read++;
-            totals.add(writer.apply(person, response.map(PersonFirmRule::firms).orElse(Set.of()), fetchedAt));
+            totals.add(
+                writer.apply(
+                    person, response.map(PersonFirmRule::firms).orElse(Set.of()), fetchedAt));
           } catch (final RuntimeException failure) {
             failed(totals, failure);
           }
@@ -87,14 +97,21 @@ public class PersonFirmSyncJob {
     } catch (final RuntimeException failure) {
       failed(totals, failure);
     } finally {
-      log.info("Personen-Firmen-Abgleich: gelesen={}, gesetzt={}, entzogen={}, uebersprungen={}, Fehler={}.",
-          totals.read, totals.set, totals.revoked, totals.skipped, totals.errors);
+      log.info(
+          "Personen-Firmen-Abgleich: gelesen={}, gesetzt={}, entzogen={}, uebersprungen={}, Fehler={}.",
+          totals.read,
+          totals.set,
+          totals.revoked,
+          totals.skipped,
+          totals.errors);
     }
   }
 
   private static void failed(final Totals totals, final RuntimeException failure) {
     totals.errors++;
-    log.warn("Personen-Firmen-Abgleich wird fortgesetzt; Ausnahmeklasse: {}.", failure.getClass().getName());
+    log.warn(
+        "Personen-Firmen-Abgleich wird fortgesetzt; Ausnahmeklasse: {}.",
+        failure.getClass().getName());
   }
 
   private static final class Totals {

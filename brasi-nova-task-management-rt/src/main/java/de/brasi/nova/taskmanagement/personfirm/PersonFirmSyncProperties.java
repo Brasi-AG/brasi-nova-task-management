@@ -37,13 +37,18 @@ public record PersonFirmSyncProperties(
     if (!positive(connectTimeout)) invalid.add("connect-timeout");
     if (!positive(readTimeout)) invalid.add("read-timeout");
     if (!invalid.isEmpty()) {
-      throw new IllegalStateException("Personen-Firmen-Abgleich ist eingeschaltet; unvollstaendige"
-          + " oder ungueltige Schluessel unter " + PREFIX + ": " + String.join(", ", invalid));
+      throw new IllegalStateException(
+          "Personen-Firmen-Abgleich ist eingeschaltet; unvollstaendige"
+              + " oder ungueltige Schluessel unter "
+              + PREFIX
+              + ": "
+              + String.join(", ", invalid));
     }
   }
 
   private static boolean positive(final Duration value) {
-    return value != null && value.compareTo(Duration.ofMillis(1)) >= 0
+    return value != null
+        && value.compareTo(Duration.ofMillis(1)) >= 0
         && value.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) <= 0;
   }
 
@@ -56,8 +61,10 @@ public record PersonFirmSyncProperties(
     try {
       final URI uri = URI.create(value);
       return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
-          && uri.getHost() != null && uri.getUserInfo() == null
-          && uri.getQuery() == null && uri.getFragment() == null;
+          && uri.getHost() != null
+          && uri.getUserInfo() == null
+          && uri.getQuery() == null
+          && uri.getFragment() == null;
     } catch (final IllegalArgumentException ignored) {
       return false;
     }

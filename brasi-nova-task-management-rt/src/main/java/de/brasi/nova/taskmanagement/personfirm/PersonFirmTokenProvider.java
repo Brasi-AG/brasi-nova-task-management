@@ -19,7 +19,10 @@ import org.springframework.web.client.RestTemplate;
 
 /** Eigener OAuth-Token-Cache; keine Mitnutzung des Abteilungs-Zugangs. */
 @Component
-@ConditionalOnProperty(prefix = PersonFirmSyncProperties.PREFIX, name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+    prefix = PersonFirmSyncProperties.PREFIX,
+    name = "enabled",
+    havingValue = "true")
 public class PersonFirmTokenProvider {
   private final PersonFirmSyncProperties properties;
   private final RestTemplate template;
@@ -28,17 +31,20 @@ public class PersonFirmTokenProvider {
   private Instant renewAt;
 
   @Autowired
-  public PersonFirmTokenProvider(final PersonFirmSyncProperties properties,
-      final RestTemplateBuilder builder) {
+  public PersonFirmTokenProvider(
+      final PersonFirmSyncProperties properties, final RestTemplateBuilder builder) {
     properties.requireCompleteWhenEnabled();
     this.properties = properties;
-    this.template = builder.connectTimeout(properties.connectTimeout())
-        .readTimeout(properties.readTimeout()).build();
+    this.template =
+        builder
+            .connectTimeout(properties.connectTimeout())
+            .readTimeout(properties.readTimeout())
+            .build();
     this.clock = Clock.systemUTC();
   }
 
-  PersonFirmTokenProvider(final PersonFirmSyncProperties properties, final RestTemplate template,
-      final Clock clock) {
+  PersonFirmTokenProvider(
+      final PersonFirmSyncProperties properties, final RestTemplate template, final Clock clock) {
     this.properties = properties;
     this.template = template;
     this.clock = clock;
@@ -56,11 +62,15 @@ public class PersonFirmTokenProvider {
     form.add("grant_type", "client_credentials");
     form.add("scope", oauth.scope());
     try {
-      final var response = template.postForEntity(oauth.tokenUrl(),
-          new HttpEntity<>(form, headers), TokenResponse.class);
+      final var response =
+          template.postForEntity(
+              oauth.tokenUrl(), new HttpEntity<>(form, headers), TokenResponse.class);
       final var body = response.getBody();
-      if (response.getStatusCode().value() != 200 || body == null || body.accessToken() == null
-          || body.accessToken().isBlank() || body.expiresIn() <= 0) {
+      if (response.getStatusCode().value() != 200
+          || body == null
+          || body.accessToken() == null
+          || body.accessToken().isBlank()
+          || body.expiresIn() <= 0) {
         throw new PersonFirmFetchException();
       }
       token = body.accessToken();
@@ -72,8 +82,12 @@ public class PersonFirmTokenProvider {
   }
 
   @JsonIgnoreProperties(ignoreUnknown = true)
-  record TokenResponse(@JsonProperty("access_token") String accessToken,
+  record TokenResponse(
+      @JsonProperty("access_token") String accessToken,
       @JsonProperty("expires_in") long expiresIn) {
-    @Override public String toString() { return "TokenResponse[geschuetzt]"; }
+    @Override
+    public String toString() {
+      return "TokenResponse[geschuetzt]";
+    }
   }
 }

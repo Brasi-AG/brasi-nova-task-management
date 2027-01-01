@@ -13,15 +13,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 
 /**
- * KSF-Query-Delegat bindet den Schalter zentral an die bestehenden Repository-Vertraege.
- * Provider vermeiden die Aufloesung des eigenen Repositorys waehrend dessen Erstellung.
- * Die SQL-Abfragen binden ihren Mandanten weiter ausschliesslich aus dem KSF-Kontext.
+ * KSF-Query-Delegat bindet den Schalter zentral an die bestehenden Repository-Vertraege. Provider
+ * vermeiden die Aufloesung des eigenen Repositorys waehrend dessen Erstellung. Die SQL-Abfragen
+ * binden ihren Mandanten weiter ausschliesslich aus dem KSF-Kontext.
  */
 public class PersonFirmSelectionQueries {
   @Autowired private ObjectProvider<UserReadRepository> users;
   @Autowired private ObjectProvider<TaskDivisionQueryRepository> divisions;
   @Autowired private ObjectProvider<TaskDivisionMemberQueryRepository> members;
-  @Value("${task-management.person-firm-sync.enabled:false}") private boolean enabled;
+
+  @Value("${task-management.person-firm-sync.enabled:false}")
+  private boolean enabled;
 
   public List<User> findActiveByUuids(final Collection<UUID> uuids) {
     return users.getObject().findEligibleByUuids(uuids, enabled);
@@ -43,7 +45,8 @@ public class PersonFirmSelectionQueries {
     return divisions.getObject().findEligibleCandidatesByRefs(refs, enabled);
   }
 
-  public List<UUID> findDistinctEmployeeRefsByDivisionIds(final Collection<Long> divisionIds, final int limit) {
+  public List<UUID> findDistinctEmployeeRefsByDivisionIds(
+      final Collection<Long> divisionIds, final int limit) {
     final var repository = members.getObject();
     return enabled
         ? repository.findEligibleEmployeeRefsByDivisionIds(divisionIds, limit, true)

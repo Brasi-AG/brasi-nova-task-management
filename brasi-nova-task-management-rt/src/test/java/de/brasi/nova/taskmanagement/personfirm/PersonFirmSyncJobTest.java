@@ -68,9 +68,13 @@ class PersonFirmSyncJobTest {
   @Test
   void person_failure_continues_and_logs_only_counts_and_exception_class() {
     final UUID firm = UUID.randomUUID();
-    final var sensitiveResponse = new EffectivePermissions(present, 1,
-        List.of(TaskManagementPermissions.TASK_READ), List.of(firm),
-        Map.of(firm, List.of("synthetic-module:SYNTHETIC_PERMISSION")));
+    final var sensitiveResponse =
+        new EffectivePermissions(
+            present,
+            1,
+            List.of(TaskManagementPermissions.TASK_READ),
+            List.of(firm),
+            Map.of(firm, List.of("synthetic-module:SYNTHETIC_PERMISSION")));
     when(client.fetchPage(0)).thenReturn(List.of(sensitiveResponse, response(missing)));
     when(client.fetchPage(1)).thenReturn(List.of());
     when(writer.apply(eq(present), any(), any()))
@@ -82,16 +86,26 @@ class PersonFirmSyncJobTest {
     try {
       job.run();
       verify(writer).apply(eq(missing), any(), any());
-      assertThat(capture.list).allSatisfy(event -> {
-        assertThat(event.getFormattedMessage()).doesNotContain("synthetic-rights-and-response-body",
-            present.toString(), firm.toString(), TaskManagementPermissions.TASK_READ,
-            "synthetic-module:SYNTHETIC_PERMISSION");
-        assertThat(event.getThrowableProxy()).isNull();
-      });
-      assertThat(capture.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
-          .contains("gelesen=2", "Fehler=1"));
-      assertThat(capture.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
-          .contains(IllegalStateException.class.getName()));
+      assertThat(capture.list)
+          .allSatisfy(
+              event -> {
+                assertThat(event.getFormattedMessage())
+                    .doesNotContain(
+                        "synthetic-rights-and-response-body",
+                        present.toString(),
+                        firm.toString(),
+                        TaskManagementPermissions.TASK_READ,
+                        "synthetic-module:SYNTHETIC_PERMISSION");
+                assertThat(event.getThrowableProxy()).isNull();
+              });
+      assertThat(capture.list)
+          .anySatisfy(
+              event -> assertThat(event.getFormattedMessage()).contains("gelesen=2", "Fehler=1"));
+      assertThat(capture.list)
+          .anySatisfy(
+              event ->
+                  assertThat(event.getFormattedMessage())
+                      .contains(IllegalStateException.class.getName()));
     } finally {
       logger.detachAppender(capture);
       capture.stop();
@@ -104,8 +118,11 @@ class PersonFirmSyncJobTest {
 
   @Test
   void incomplete_person_response_does_not_revoke_and_later_person_is_processed() {
-    when(client.fetchPage(0)).thenReturn(List.of(
-        new EffectivePermissions(present, 1, List.of(), null, Map.of()), response(missing)));
+    when(client.fetchPage(0))
+        .thenReturn(
+            List.of(
+                new EffectivePermissions(present, 1, List.of(), null, Map.of()),
+                response(missing)));
     when(client.fetchPage(1)).thenReturn(List.of());
     job.run();
     verify(writer, never()).apply(eq(present), any(), any());
@@ -126,8 +143,15 @@ class PersonFirmSyncJobTest {
     final UUID firm = UUID.randomUUID();
     when(pairs.findActivePersonRefs()).thenReturn(List.of(missing));
     when(client.fetchPage(0)).thenReturn(List.of());
-    when(client.fetchPerson(missing)).thenReturn(Optional.of(new EffectivePermissions(
-        missing, 1, List.of(), List.of(firm), Map.of(firm, List.of(TaskManagementPermissions.TASK_READ)))));
+    when(client.fetchPerson(missing))
+        .thenReturn(
+            Optional.of(
+                new EffectivePermissions(
+                    missing,
+                    1,
+                    List.of(),
+                    List.of(firm),
+                    Map.of(firm, List.of(TaskManagementPermissions.TASK_READ)))));
     job.run();
     verify(writer).apply(eq(missing), eq(Set.of(firm)), any());
   }

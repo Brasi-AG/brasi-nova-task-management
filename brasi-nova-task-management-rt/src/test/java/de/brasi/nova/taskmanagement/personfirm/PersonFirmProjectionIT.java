@@ -44,8 +44,10 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** Echte KSF-Projektion und V22 gegen die isolierte SQL-Server-Testdatenbank. */
-@SpringBootTest(classes = PersonFirmProjectionIT.ItConfig.class,
-    webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+@SpringBootTest(
+    classes = PersonFirmProjectionIT.ItConfig.class,
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    properties = {
       "spring.main.banner-mode=off", "spring.cloud.config.enabled=false",
       "spring.cloud.bootstrap.enabled=false", "spring.cloud.config.import-check.enabled=false",
       "spring.cloud.discovery.enabled=false", "spring.flyway.enabled=true",
@@ -75,13 +77,19 @@ class PersonFirmProjectionIT {
     database = RefSchemaItDb.createThrowawayDb(master);
     try (var source = RefSchemaItDb.throwawayDataSource(database, 1)) {
       final var seed = new JdbcTemplate(source);
-      seed.update("INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (701, 'ACTIVE', ?, 701)", HOME.toString());
-      seed.update("INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (702, 'ACTIVE', ?, 702)", EXTRA.toString());
+      seed.update(
+          "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (701, 'ACTIVE', ?, 701)",
+          HOME.toString());
+      seed.update(
+          "INSERT INTO PROD_FIRMA (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID) VALUES (702, 'ACTIVE', ?, 702)",
+          EXTRA.toString());
     }
     registry.add("spring.datasource.url", () -> RefSchemaItDb.throwawayJdbcUrl(database));
     registry.add("spring.datasource.username", RefSchemaItEnv::user);
     registry.add("spring.datasource.password", RefSchemaItEnv::password);
-    registry.add("spring.datasource.driver-class-name", () -> "com.microsoft.sqlserver.jdbc.SQLServerDriver");
+    registry.add(
+        "spring.datasource.driver-class-name",
+        () -> "com.microsoft.sqlserver.jdbc.SQLServerDriver");
   }
 
   @AfterAll
@@ -113,40 +121,80 @@ class PersonFirmProjectionIT {
 
   @Test
   void v22_has_required_indexes_fk_and_global_user_uuid_remains_unique() {
-    assertThat(jdbc.queryForList("SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA')", String.class))
+    assertThat(
+            jdbc.queryForList(
+                "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA')",
+                String.class))
         .contains("UQ_TASK_PERSON_FIRMA_PERSON", "IX_TASK_PERSON_FIRMA_FIRMA");
-    assertThat(indexColumns("IX_TASK_PERSON_FIRMA_FIRMA")).containsExactly("TENANT_ID", "PERSON_REF");
-    assertThat(indexColumns("UQ_TASK_PERSON_FIRMA_PERSON")).containsExactly("PERSON_REF", "TENANT_ID");
-    assertThat(jdbc.queryForObject("SELECT is_unique FROM sys.indexes WHERE object_id ="
-        + " OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND name = 'UQ_TASK_PERSON_FIRMA_PERSON'", Boolean.class)).isTrue();
-    assertThat(jdbc.queryForList("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS"
-        + " WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'TASK_PERSON_FIRMA'", String.class))
-        .containsExactlyInAnyOrder("ID", "ENTITY_STATUS", "ANGELEGT_VON", "AKTUALISIERT_VON",
-            "GELOESCHT_VON", "ANGELEGT_AM", "AKTUALISIERT_AM", "GELOESCHT_AM", "EXTERNALID",
-            "VERSION", "TENANT_ID", "PERSON_REF", "ABGERUFEN_AM");
-    assertThat(jdbc.queryForObject("SELECT DATETIME_PRECISION FROM INFORMATION_SCHEMA.COLUMNS"
-        + " WHERE TABLE_NAME = 'TASK_PERSON_FIRMA' AND COLUMN_NAME = 'ABGERUFEN_AM'", Integer.class))
+    assertThat(indexColumns("IX_TASK_PERSON_FIRMA_FIRMA"))
+        .containsExactly("TENANT_ID", "PERSON_REF");
+    assertThat(indexColumns("UQ_TASK_PERSON_FIRMA_PERSON"))
+        .containsExactly("PERSON_REF", "TENANT_ID");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT is_unique FROM sys.indexes WHERE object_id ="
+                    + " OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND name = 'UQ_TASK_PERSON_FIRMA_PERSON'",
+                Boolean.class))
+        .isTrue();
+    assertThat(
+            jdbc.queryForList(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS"
+                    + " WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'TASK_PERSON_FIRMA'",
+                String.class))
+        .containsExactlyInAnyOrder(
+            "ID",
+            "ENTITY_STATUS",
+            "ANGELEGT_VON",
+            "AKTUALISIERT_VON",
+            "GELOESCHT_VON",
+            "ANGELEGT_AM",
+            "AKTUALISIERT_AM",
+            "GELOESCHT_AM",
+            "EXTERNALID",
+            "VERSION",
+            "TENANT_ID",
+            "PERSON_REF",
+            "ABGERUFEN_AM");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT DATETIME_PRECISION FROM INFORMATION_SCHEMA.COLUMNS"
+                    + " WHERE TABLE_NAME = 'TASK_PERSON_FIRMA' AND COLUMN_NAME = 'ABGERUFEN_AM'",
+                Integer.class))
         .isEqualTo(7);
     final UUID person = UUID.randomUUID();
     seedUser(person, 801L);
-    assertThatThrownBy(() -> jdbc.update("INSERT INTO PROD_BENUTZER"
-        + " (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME) VALUES (802, 'ACTIVE', ?, 702, 'duplicate-it')", person.toString()))
+    assertThatThrownBy(
+            () ->
+                jdbc.update(
+                    "INSERT INTO PROD_BENUTZER"
+                        + " (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME) VALUES (802, 'ACTIVE', ?, 702, 'duplicate-it')",
+                    person.toString()))
         .isInstanceOf(DataIntegrityViolationException.class);
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys.foreign_keys WHERE name = 'FK_TASK_PERSON_FIRMA_Firma'", Integer.class))
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM sys.foreign_keys WHERE name = 'FK_TASK_PERSON_FIRMA_Firma'",
+                Integer.class))
         .isEqualTo(1);
   }
 
   private List<String> indexColumns(final String index) {
-    return jdbc.queryForList("SELECT c.name FROM sys.index_columns i JOIN sys.columns c"
-        + " ON c.object_id = i.object_id AND c.column_id = i.column_id"
-        + " JOIN sys.indexes x ON x.object_id = i.object_id AND x.index_id = i.index_id"
-        + " WHERE x.object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND x.name = ?"
-        + " ORDER BY i.key_ordinal", String.class, index);
+    return jdbc.queryForList(
+        "SELECT c.name FROM sys.index_columns i JOIN sys.columns c"
+            + " ON c.object_id = i.object_id AND c.column_id = i.column_id"
+            + " JOIN sys.indexes x ON x.object_id = i.object_id AND x.index_id = i.index_id"
+            + " WHERE x.object_id = OBJECT_ID('dbo.TASK_PERSON_FIRMA') AND x.name = ?"
+            + " ORDER BY i.key_ordinal",
+        String.class,
+        index);
   }
 
   private void seedUser(final UUID person, final long id) {
-    jdbc.update("INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
-        + " VALUES (?, 'ACTIVE', ?, 701, ?, 'IT Person')", id, person.toString(), "person-" + person);
+    jdbc.update(
+        "INSERT INTO PROD_BENUTZER (ID, ENTITY_STATUS, EXTERNALID, TENANT_ID, LOGIN_NAME, VOLLER_NAME)"
+            + " VALUES (?, 'ACTIVE', ?, 701, ?, 'IT Person')",
+        id,
+        person.toString(),
+        "person-" + person);
   }
 
   @ParameterizedTest
@@ -157,29 +205,53 @@ class PersonFirmProjectionIT {
     seedUser(person, id);
     writer.apply(person, Set.of(EXTRA), FETCHED);
     final UUID division = UUID.randomUUID();
-    jdbc.update("INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM) VALUES (?, 702, ?, 'IT Abteilung', ?)",
-        id, division.toString(), FETCHED);
-    jdbc.update("INSERT INTO TASK_ABTEILUNG_MITGLIED (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED) VALUES (?, 702, ?, ?, 1)",
-        id, id, person.toString());
-    TenantContextHolder.runWithTenant(new TenantInfo(EXTRA, 702L), () -> {
-      assertThat(users.findEligibleByUuids(List.of(person), enabled)).hasSize(enabled ? 1 : 0);
-      assertThat(users.findEligibleFirstPage("%" + person + "%", 50, enabled)).hasSize(enabled ? 1 : 0);
-      assertThat(users.findEligiblePage("%" + person + "%", new UUID(0, 0), 50, enabled)).hasSize(enabled ? 1 : 0);
-      assertThat(divisions.findEligibleCandidatesByRefs(List.of(division), enabled).getFirst().memberCount())
-          .isEqualTo(enabled ? 1 : 0);
-      assertThat(members.findEligibleEmployeeRefsByDivisionIds(List.of(id), 2, enabled)).hasSize(enabled ? 1 : 0);
-      return null;
-    });
+    jdbc.update(
+        "INSERT INTO TASK_ABTEILUNG (ID, TENANT_ID, ABTEILUNG_REF, NAME, ABGERUFEN_AM) VALUES (?, 702, ?, 'IT Abteilung', ?)",
+        id,
+        division.toString(),
+        FETCHED);
+    jdbc.update(
+        "INSERT INTO TASK_ABTEILUNG_MITGLIED (ID, TENANT_ID, ABTEILUNG_ID, MITARBEITER_REF, KERNMITGLIED) VALUES (?, 702, ?, ?, 1)",
+        id,
+        id,
+        person.toString());
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(EXTRA, 702L),
+        () -> {
+          assertThat(users.findEligibleByUuids(List.of(person), enabled)).hasSize(enabled ? 1 : 0);
+          assertThat(users.findEligibleFirstPage("%" + person + "%", 50, enabled))
+              .hasSize(enabled ? 1 : 0);
+          assertThat(users.findEligiblePage("%" + person + "%", new UUID(0, 0), 50, enabled))
+              .hasSize(enabled ? 1 : 0);
+          assertThat(
+                  divisions
+                      .findEligibleCandidatesByRefs(List.of(division), enabled)
+                      .getFirst()
+                      .memberCount())
+              .isEqualTo(enabled ? 1 : 0);
+          assertThat(members.findEligibleEmployeeRefsByDivisionIds(List.of(id), 2, enabled))
+              .hasSize(enabled ? 1 : 0);
+          return null;
+        });
     writer.apply(person, Set.of(), FETCHED.plusMinutes(10));
-    TenantContextHolder.runWithTenant(new TenantInfo(EXTRA, 702L), () -> {
-      assertThat(users.findEligibleByUuids(List.of(person), enabled)).isEmpty();
-      assertThat(users.findEligibleFirstPage("%" + person + "%", 50, enabled)).isEmpty();
-      assertThat(divisions.findEligibleCandidatesByRefs(List.of(division), enabled).getFirst().memberCount()).isZero();
-      assertThat(members.findEligibleEmployeeRefsByDivisionIds(List.of(id), 2, enabled)).isEmpty();
-      return null;
-    });
-    TenantContextHolder.runWithTenant(new TenantInfo(HOME, 701L), () ->
-        assertThat(users.findEligibleByUuids(List.of(person), enabled)).hasSize(1));
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(EXTRA, 702L),
+        () -> {
+          assertThat(users.findEligibleByUuids(List.of(person), enabled)).isEmpty();
+          assertThat(users.findEligibleFirstPage("%" + person + "%", 50, enabled)).isEmpty();
+          assertThat(
+                  divisions
+                      .findEligibleCandidatesByRefs(List.of(division), enabled)
+                      .getFirst()
+                      .memberCount())
+              .isZero();
+          assertThat(members.findEligibleEmployeeRefsByDivisionIds(List.of(id), 2, enabled))
+              .isEmpty();
+          return null;
+        });
+    TenantContextHolder.runWithTenant(
+        new TenantInfo(HOME, 701L),
+        () -> assertThat(users.findEligibleByUuids(List.of(person), enabled)).hasSize(1));
   }
 
   private List<de.brasi.nova.taskmanagement.entity.TaskPersonFirm> rows(final UUID person) {
@@ -187,14 +259,27 @@ class PersonFirmProjectionIT {
   }
 
   @SpringBootConfiguration
-  @AutoConfigurationPackage(basePackages = {"de.brasi.nova.taskmanagement.entity",
-      "de.brasi.nova.taskmanagement.repository", "de.brasi.nova.taskmanagement.refentity"})
-  @EnableNovaRepositories(basePackages = {"de.brasi.nova.taskmanagement.entity",
-      "de.brasi.nova.taskmanagement.repository", "de.brasi.nova.taskmanagement.refentity"})
-  @ImportAutoConfiguration({DataSourceAutoConfiguration.class,
-      DataSourceTransactionManagerAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
-      FlywayAutoConfiguration.class, KsfPersistenceAutoConfiguration.class,
-      KsfIntegrationAutoConfiguration.class, AopAutoConfiguration.class})
+  @AutoConfigurationPackage(
+      basePackages = {
+        "de.brasi.nova.taskmanagement.entity",
+        "de.brasi.nova.taskmanagement.repository",
+        "de.brasi.nova.taskmanagement.refentity"
+      })
+  @EnableNovaRepositories(
+      basePackages = {
+        "de.brasi.nova.taskmanagement.entity",
+        "de.brasi.nova.taskmanagement.repository",
+        "de.brasi.nova.taskmanagement.refentity"
+      })
+  @ImportAutoConfiguration({
+    DataSourceAutoConfiguration.class,
+    DataSourceTransactionManagerAutoConfiguration.class,
+    JdbcTemplateAutoConfiguration.class,
+    FlywayAutoConfiguration.class,
+    KsfPersistenceAutoConfiguration.class,
+    KsfIntegrationAutoConfiguration.class,
+    AopAutoConfiguration.class
+  })
   @Import({PersonFirmWriter.class, DefaultAuditorProvider.class})
   static class ItConfig {}
 }

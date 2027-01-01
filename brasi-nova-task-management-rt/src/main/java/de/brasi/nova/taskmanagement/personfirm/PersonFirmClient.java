@@ -18,26 +18,41 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 /** Liest nur das KSF-Antwortformat; kein Mirror und keine Beteiligung an Token-Pruefungen. */
 @Component
-@ConditionalOnProperty(prefix = PersonFirmSyncProperties.PREFIX, name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+    prefix = PersonFirmSyncProperties.PREFIX,
+    name = "enabled",
+    havingValue = "true")
 public class PersonFirmClient {
   private static final String PATH = "/api/v1/security/effective-permissions";
-  private static final ParameterizedTypeReference<List<EffectivePermissions>> PAGE = new ParameterizedTypeReference<>() {};
+  private static final ParameterizedTypeReference<List<EffectivePermissions>> PAGE =
+      new ParameterizedTypeReference<>() {};
   private final RestTemplate template;
   private final PersonFirmSyncProperties properties;
 
-  public PersonFirmClient(@Qualifier("personFirmSyncRestTemplate") final RestTemplate template,
+  public PersonFirmClient(
+      @Qualifier("personFirmSyncRestTemplate") final RestTemplate template,
       final PersonFirmSyncProperties properties) {
     this.template = template;
     this.properties = properties;
   }
 
   public List<EffectivePermissions> fetchPage(final int page) {
-    final URI uri = UriComponentsBuilder.fromUriString(properties.identityBaseUrl()).path(PATH)
-        .queryParam("page", page).queryParam("size", properties.pageSize()).build().encode().toUri();
+    final URI uri =
+        UriComponentsBuilder.fromUriString(properties.identityBaseUrl())
+            .path(PATH)
+            .queryParam("page", page)
+            .queryParam("size", properties.pageSize())
+            .build()
+            .encode()
+            .toUri();
     try {
-      final var response = template.exchange(RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), PAGE);
-      if (response.getStatusCode().value() != 200 || response.getBody() == null
-          || response.getBody().size() > properties.pageSize()) throw new PersonFirmFetchException();
+      final var response =
+          template.exchange(
+              RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), PAGE);
+      if (response.getStatusCode().value() != 200
+          || response.getBody() == null
+          || response.getBody().size() > properties.pageSize())
+        throw new PersonFirmFetchException();
       return response.getBody();
     } catch (final RestClientException failure) {
       throw new PersonFirmFetchException();
@@ -46,12 +61,20 @@ public class PersonFirmClient {
 
   /** Ausschliesslich HTTP 404 entzieht den gesamten Stand einer fehlenden Person. */
   public Optional<EffectivePermissions> fetchPerson(final UUID person) {
-    final URI uri = UriComponentsBuilder.fromUriString(properties.identityBaseUrl())
-        .path(PATH + "/{person}").buildAndExpand(person).encode().toUri();
+    final URI uri =
+        UriComponentsBuilder.fromUriString(properties.identityBaseUrl())
+            .path(PATH + "/{person}")
+            .buildAndExpand(person)
+            .encode()
+            .toUri();
     try {
-      final var response = template.exchange(RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(), EffectivePermissions.class);
+      final var response =
+          template.exchange(
+              RequestEntity.get(uri).accept(MediaType.APPLICATION_JSON).build(),
+              EffectivePermissions.class);
       final var body = response.getBody();
-      if (response.getStatusCode().value() != 200 || body == null
+      if (response.getStatusCode().value() != 200
+          || body == null
           || !person.equals(body.userExternalId())) throw new PersonFirmFetchException();
       PersonFirmRule.firms(body);
       return Optional.of(body);

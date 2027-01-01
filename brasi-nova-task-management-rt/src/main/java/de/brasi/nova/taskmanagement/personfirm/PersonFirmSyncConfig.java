@@ -19,15 +19,23 @@ public class PersonFirmSyncConfig {
   }
 
   @Bean(defaultCandidate = false)
-  @Qualifier("personFirmSyncRestTemplate")
-  @ConditionalOnProperty(prefix = PersonFirmSyncProperties.PREFIX, name = "enabled", havingValue = "true")
-  RestTemplate personFirmSyncRestTemplate(final RestTemplateBuilder builder,
-      final PersonFirmSyncProperties properties, final PersonFirmTokenProvider tokens) {
+  @Qualifier("personFirmSyncRestTemplate") @ConditionalOnProperty(
+      prefix = PersonFirmSyncProperties.PREFIX,
+      name = "enabled",
+      havingValue = "true")
+  RestTemplate personFirmSyncRestTemplate(
+      final RestTemplateBuilder builder,
+      final PersonFirmSyncProperties properties,
+      final PersonFirmTokenProvider tokens) {
     properties.requireCompleteWhenEnabled();
-    return builder.connectTimeout(properties.connectTimeout()).readTimeout(properties.readTimeout())
-        .additionalInterceptors((request, body, execution) -> {
-          request.getHeaders().setBearerAuth(tokens.accessToken());
-          return execution.execute(request, body);
-        }).build();
+    return builder
+        .connectTimeout(properties.connectTimeout())
+        .readTimeout(properties.readTimeout())
+        .additionalInterceptors(
+            (request, body, execution) -> {
+              request.getHeaders().setBearerAuth(tokens.accessToken());
+              return execution.execute(request, body);
+            })
+        .build();
   }
 }

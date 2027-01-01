@@ -34,29 +34,37 @@ public interface TaskDivisionMemberQueryRepository extends BaseTaskDivisionMembe
 
   /** Bestehende Grenzpruefung bei ausgeschaltetem Abgleich: alle aktiven Rohmitglieder. */
   @NovaQuery(
-      value = "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED"
-          + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
-          + " AND ABTEILUNG_ID IN (:divisionIds)",
-      mssql = "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED]"
-          + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
-          + " AND ABTEILUNG_ID IN (:divisionIds)")
-  List<UUID> findRawEmployeeRefsByDivisionIds(@Param("divisionIds") Collection<Long> divisionIds,
-      @Param("limit") int limit);
+      value =
+          "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED"
+              + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
+              + " AND ABTEILUNG_ID IN (:divisionIds)",
+      mssql =
+          "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED]"
+              + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
+              + " AND ABTEILUNG_ID IN (:divisionIds)")
+  List<UUID> findRawEmployeeRefsByDivisionIds(
+      @Param("divisionIds") Collection<Long> divisionIds, @Param("limit") int limit);
 
   /** Aktive auswaehlbare Personen, vor der Groessengrenze mit derselben Regel wie die Vorschau. */
   @NovaQuery(
-      value = "SELECT DISTINCT TOP (:limit) m.MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED m"
-          + " JOIN PROD_BENUTZER b ON b.EXTERNALID = m.MITARBEITER_REF"
-          + " AND b.ENTITY_STATUS = 'ACTIVE' AND " + PersonFirmEligibilitySql.STANDARD
-          + " WHERE m.TENANT_ID = :tenantId AND m.ENTITY_STATUS = 'ACTIVE'"
-          + " AND m.ABTEILUNG_ID IN (:divisionIds)",
-      mssql = "SELECT DISTINCT TOP (:limit) m.MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED] m"
-          + " JOIN [dbo].[PROD_BENUTZER] b ON b.EXTERNALID = m.MITARBEITER_REF"
-          + " AND b.ENTITY_STATUS = 'ACTIVE' AND " + PersonFirmEligibilitySql.MSSQL
-          + " WHERE m.TENANT_ID = :tenantId AND m.ENTITY_STATUS = 'ACTIVE'"
-          + " AND m.ABTEILUNG_ID IN (:divisionIds)")
-  List<UUID> findEligibleEmployeeRefsByDivisionIds(@Param("divisionIds") Collection<Long> divisionIds,
-      @Param("limit") int limit, @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
+      value =
+          "SELECT DISTINCT TOP (:limit) m.MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED m"
+              + " JOIN PROD_BENUTZER b ON b.EXTERNALID = m.MITARBEITER_REF"
+              + " AND b.ENTITY_STATUS = 'ACTIVE' AND "
+              + PersonFirmEligibilitySql.STANDARD
+              + " WHERE m.TENANT_ID = :tenantId AND m.ENTITY_STATUS = 'ACTIVE'"
+              + " AND m.ABTEILUNG_ID IN (:divisionIds)",
+      mssql =
+          "SELECT DISTINCT TOP (:limit) m.MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED] m"
+              + " JOIN [dbo].[PROD_BENUTZER] b ON b.EXTERNALID = m.MITARBEITER_REF"
+              + " AND b.ENTITY_STATUS = 'ACTIVE' AND "
+              + PersonFirmEligibilitySql.MSSQL
+              + " WHERE m.TENANT_ID = :tenantId AND m.ENTITY_STATUS = 'ACTIVE'"
+              + " AND m.ABTEILUNG_ID IN (:divisionIds)")
+  List<UUID> findEligibleEmployeeRefsByDivisionIds(
+      @Param("divisionIds") Collection<Long> divisionIds,
+      @Param("limit") int limit,
+      @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
 
   /** Der Delegat bindet den Schalter fuer alle bestehenden Aufrufer. */
   @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)

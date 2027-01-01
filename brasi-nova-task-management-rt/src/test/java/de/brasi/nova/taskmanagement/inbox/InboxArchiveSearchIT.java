@@ -230,6 +230,7 @@ class InboxArchiveSearchIT {
 
   /** Nur die dritte Firmenzeile ist aktiv; die eigene Beteiligung des Anfragers ist beendet. */
   private static final UUID T_D_THIRD_FIRM_ONLY = UUID.randomUUID();
+
   private static final UUID T_OWN_FOREIGN_FIRM_ONLY = UUID.randomUUID();
 
   /**
@@ -430,14 +431,23 @@ class InboxArchiveSearchIT {
         jt, 550L, USER_XA_REF, "user-xa-search@brasi.de", "Ximena Auswaertig", TENANT_X_ID);
     seedBenutzer(jt, 551L, USER_XE_REF, "user-xe-search@brasi.de", "Xeno Ausgetreten", TENANT_X_ID);
     // Eine Stammzeile in D; die Beteiligung liegt in X. Ein unbeteiligter Namenssatz trifft nicht.
-    seedBenutzer(jt, 552L, USER_XD_REF, "user-xd-search@brasi.de", "Xandra Grenzgaengerin", TENANT_ID);
-    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 552L, USER_XD_REF, TENANT_X_ID);
     seedBenutzer(
-        jt, 553L, UUID.randomUUID(), "unrelated-xd@example.test", "Dirk Doppelgaenger", TENANT_X_ID);
+        jt, 552L, USER_XD_REF, "user-xd-search@brasi.de", "Xandra Grenzgaengerin", TENANT_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
+        jt, 552L, USER_XD_REF, TENANT_X_ID);
+    seedBenutzer(
+        jt,
+        553L,
+        UUID.randomUUID(),
+        "unrelated-xd@example.test",
+        "Dirk Doppelgaenger",
+        TENANT_X_ID);
     // Anfrager F: Stammzeile in D, Paar in X und unbeteiligter Satz als negative Namenskontrolle.
     seedBenutzer(jt, 554L, USER_F_REF, USER_F_LOGIN, "Frieda Fernsucher", TENANT_ID);
-    seedBenutzer(jt, 555L, UUID.randomUUID(), "unrelated-f@example.test", "Frieda Spiegelname", TENANT_X_ID);
-    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 555L, USER_F_REF, TENANT_X_ID);
+    seedBenutzer(
+        jt, 555L, UUID.randomUUID(), "unrelated-f@example.test", "Frieda Spiegelname", TENANT_X_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
+        jt, 555L, USER_F_REF, TENANT_X_ID);
     // (a) aktiver fremder Teilnehmer.
     archivedFor(jt, 30, T_X_ACTIVE, done, base.plusMinutes(70), "Fremdname eins", null);
     seedParticipant(
@@ -471,8 +481,15 @@ class InboxArchiveSearchIT {
     // X). Dieselbe Aufgabe traegt eine aktive Zeile mit der UUID von K aus der dritten Firma Y.
     seedFirmaIfAbsent(jt, TENANT_Y_ID, TENANT_Y_UUID);
     seedBenutzer(jt, 556L, USER_K_REF, USER_K_LOGIN, "Konrad Kontextsucher", TENANT_X_ID);
-    seedBenutzer(jt, 557L, UUID.randomUUID(), "unrelated-k@example.test", "Konrad Drittfirmenname", TENANT_Y_ID);
-    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(jt, 557L, USER_K_REF, TENANT_Y_ID);
+    seedBenutzer(
+        jt,
+        557L,
+        UUID.randomUUID(),
+        "unrelated-k@example.test",
+        "Konrad Drittfirmenname",
+        TENANT_Y_ID);
+    de.brasi.nova.taskmanagement.personfirm.PersonFirmTestData.seedPair(
+        jt, 557L, USER_K_REF, TENANT_Y_ID);
     seedBenutzer(jt, 558L, USER_DG_REF, "user-dg-search@brasi.de", "Gundula Mitwirkend", TENANT_ID);
     seedTask(jt, ID_BASE + 34, T_D_FOREIGN_BRANCH, done, base.plusMinutes(74), "Zweigprobe", null);
     seedParticipant(jt, ID_BASE + 134, ID_BASE + 34, USER_DG_REF, true, true, true, null);
@@ -485,22 +502,41 @@ class InboxArchiveSearchIT {
     // Mit eindeutiger Stammzeile unterscheiden sich die Namen nicht mehr je Firmenzeile.
     // Deshalb fuer beide Suchzweige ein sichtbarer Fall mit beendeter eigener Beteiligung:
     // Die aktive dritte Firmenzeile darf den Namen des Anfragers nicht zum Treffer machen.
-    seedTask(jt, ID_BASE + 35, T_D_THIRD_FIRM_ONLY, done, base.plusMinutes(75), "Drittzweigprobe", null);
+    seedTask(
+        jt, ID_BASE + 35, T_D_THIRD_FIRM_ONLY, done, base.plusMinutes(75), "Drittzweigprobe", null);
     seedParticipant(jt, ID_BASE + 135, ID_BASE + 35, USER_X_REF, true, true, true, null);
-    seedParticipant(jt, ID_BASE + 636, ID_BASE + 35, USER_K_REF, false, false, true,
-        "UNSUBSCRIBED", TENANT_X_ID);
-    seedParticipant(jt, ID_BASE + 637, ID_BASE + 35, USER_K_REF, false, true, true, null, TENANT_Y_ID);
-    seedTask(jt, ID_BASE + 36, T_OWN_FOREIGN_FIRM_ONLY, done, base.plusMinutes(76), "Eigenzweigprobe", null);
+    seedParticipant(
+        jt,
+        ID_BASE + 636,
+        ID_BASE + 35,
+        USER_K_REF,
+        false,
+        false,
+        true,
+        "UNSUBSCRIBED",
+        TENANT_X_ID);
+    seedParticipant(
+        jt, ID_BASE + 637, ID_BASE + 35, USER_K_REF, false, true, true, null, TENANT_Y_ID);
+    seedTask(
+        jt,
+        ID_BASE + 36,
+        T_OWN_FOREIGN_FIRM_ONLY,
+        done,
+        base.plusMinutes(76),
+        "Eigenzweigprobe",
+        null);
     seedParticipant(jt, ID_BASE + 136, ID_BASE + 36, USER_X_REF, true, true, true, null);
-    seedParticipant(jt, ID_BASE + 638, ID_BASE + 36, USER_F_REF, false, false, true, "UNSUBSCRIBED");
-    seedParticipant(jt, ID_BASE + 639, ID_BASE + 36, USER_F_REF, false, true, true, null, TENANT_X_ID);
+    seedParticipant(
+        jt, ID_BASE + 638, ID_BASE + 36, USER_F_REF, false, false, true, "UNSUBSCRIBED");
+    seedParticipant(
+        jt, ID_BASE + 639, ID_BASE + 36, USER_F_REF, false, true, true, null, TENANT_X_ID);
   }
 
   /**
    * Fremder Zweig ({@code FOREIGN_MATCH}) mit demselben Anfrager-Filter wie {@code OWN_MATCH} und
    * {@code InboxSnapshotService#addForeignRows}: eine aktive Zeile mit der UUID des Anfragers aus
-   * einer dritten Firma Y (nicht sein Kontext-Mandant X) trifft nicht ueber den Stammnamen.
-   * Der Name eines echten Mitteilnehmers und der eigene Name bei aktiver eigener Zeile treffen.
+   * einer dritten Firma Y (nicht sein Kontext-Mandant X) trifft nicht ueber den Stammnamen. Der
+   * Name eines echten Mitteilnehmers und der eigene Name bei aktiver eigener Zeile treffen.
    */
   @Test
   @DisplayName("fremder_zweig_ignoriert_anfrager_zeile_aus_dritter_firma")
@@ -510,7 +546,8 @@ class InboxArchiveSearchIT {
     assertThat(search(tokenK, "mitwirkend", null)).containsExactly(T_D_FOREIGN_BRANCH.toString());
     assertThat(search(tokenK, "kontextsucher", null))
         .containsExactly(T_D_FOREIGN_BRANCH.toString());
-    assertThat(search(tokenK, "Drittzweigprobe", null)).containsExactly(T_D_THIRD_FIRM_ONLY.toString());
+    assertThat(search(tokenK, "Drittzweigprobe", null))
+        .containsExactly(T_D_THIRD_FIRM_ONLY.toString());
     // Die Zeile mit der UUID von K aus Y zaehlt nicht.
     assertThat(search(tokenK, "drittfirmenname", null)).isEmpty();
   }
@@ -531,22 +568,27 @@ class InboxArchiveSearchIT {
     final String tokenF = jwt(USER_F_REF, USER_F_LOGIN);
     assertThat(search(tokenF, "spiegelname", null)).isEmpty();
     assertThat(search(tokenF, "fernsucher", null)).containsExactly(T_X_REQUESTER.toString());
-    assertThat(search(tokenF, "Eigenzweigprobe", null)).containsExactly(T_OWN_FOREIGN_FIRM_ONLY.toString());
+    assertThat(search(tokenF, "Eigenzweigprobe", null))
+        .containsExactly(T_OWN_FOREIGN_FIRM_ONLY.toString());
   }
 
   @Test
   void archive_name_from_home_firm_survives_revoked_pair_and_inactive_person() throws Exception {
     try {
-      jdbcTemplate.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
+      jdbcTemplate.update(
+          "UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'DEACTIVE' WHERE PERSON_REF = ?",
           USER_XD_REF.toString());
-      jdbcTemplate.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
+      jdbcTemplate.update(
+          "UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'DEACTIVE' WHERE EXTERNALID = ?",
           USER_XD_REF.toString());
       assertThat(search(userS(), "grenzgaengerin", null)).containsExactly(T_X_SAME_UUID.toString());
       assertThat(search(userS(), "doppelgaenger", null)).isEmpty();
     } finally {
-      jdbcTemplate.update("UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'ACTIVE' WHERE PERSON_REF = ?",
+      jdbcTemplate.update(
+          "UPDATE TASK_PERSON_FIRMA SET ENTITY_STATUS = 'ACTIVE' WHERE PERSON_REF = ?",
           USER_XD_REF.toString());
-      jdbcTemplate.update("UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'ACTIVE' WHERE EXTERNALID = ?",
+      jdbcTemplate.update(
+          "UPDATE PROD_BENUTZER SET ENTITY_STATUS = 'ACTIVE' WHERE EXTERNALID = ?",
           USER_XD_REF.toString());
     }
   }

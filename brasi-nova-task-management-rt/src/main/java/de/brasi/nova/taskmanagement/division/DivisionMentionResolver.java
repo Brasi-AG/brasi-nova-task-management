@@ -24,8 +24,8 @@ import org.springframework.stereotype.Service;
  * ist durch {@link DivisionMentionProperties#maxPersons()} begrenzt. Gezaehlt werden die
  * verschiedenen Rohmitglieder bei ausgeschaltetem Personen-Firmen-Abgleich. Eingeschaltet zaehlen
  * nur auswaehlbare aktive Benutzer nach derselben Regel wie in der Vorschau. Die Mitglieder-Query
- * liest hoechstens {@code maxPersons + 1} verschiedene Personen;
- * mehr als {@code maxPersons} ergibt den Fehler, ohne dass alle Mitglieder geladen werden.
+ * liest hoechstens {@code maxPersons + 1} verschiedene Personen; mehr als {@code maxPersons} ergibt
+ * den Fehler, ohne dass alle Mitglieder geladen werden.
  *
  * <p>Laeuft in der Transaktion des Aufrufers und dort vor jeder Schreibung (Lock-Reihenfolge von
  * {@code CommentService#createComment}): beide Queries sind reine Reads.
