@@ -1,6 +1,9 @@
 package de.brasi.nova.taskmanagement.repository;
 
+import de.brasi.nova.taskmanagement.personfirm.PersonFirmEligibilitySql;
+import de.brasi.nova.taskmanagement.personfirm.PersonFirmSelectionQueries;
 import io.keel.framework.api.annotation.db.NovaQuery;
+import io.keel.framework.api.annotation.db.NovaQueryDelegate;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -29,23 +32,7 @@ public interface TaskDivisionMemberQueryRepository extends BaseTaskDivisionMembe
               + " AND ABTEILUNG_ID = :divisionId")
   int deleteByDivisionId(@Param("divisionId") Long divisionId);
 
-  /**
-   * Hoechstens {@code limit} verschiedene Personen ({@code MITARBEITER_REF}) der angegebenen
-   * Abteilungen (Aufloesung der Abteilungserwaehnung). Ob die Person einen aktiven Benutzer hat,
-   * prueft der Aufrufer danach.
-   *
-   * <p>Die Obergrenze verhindert, dass bei sehr grossen Abteilungen alle Mitglieder geladen werden,
-   * bevor die Personengrenze der Erwaehnung greift: der Aufrufer fragt mit Grenze plus eins und
-   * erkennt am Ergebnis, ob die Grenze ueberschritten ist.
-   *
-   * <p><b>Pflicht des Aufrufers:</b> {@code divisionIds} nie leer uebergeben (MSSQL {@code IN ()}
-   * ist ein Syntaxfehler); die Menge ist durch das Eingabe-DTO auf 10 begrenzt.
-   *
-   * @param divisionIds interne IDs der Abteilungskoepfe ({@code TASK_ABTEILUNG.ID}, nicht leer)
-   * @param limit hoechste Zahl der gelieferten Personen (mindestens 1)
-   * @return hoechstens {@code limit} verschiedene Personen-UUIDs, ohne feste Reihenfolge (bei mehr
-   *     Personen eine beliebige Auswahl)
-   */
+  /** Bestehende Grenzpruefung bei ausgeschaltetem Abgleich: alle aktiven Rohmitglieder. */
   @NovaQuery(
       value =
           "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED"
@@ -55,6 +42,32 @@ public interface TaskDivisionMemberQueryRepository extends BaseTaskDivisionMembe
           "SELECT DISTINCT TOP (:limit) MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED]"
               + " WHERE TENANT_ID = :tenantId AND ENTITY_STATUS = 'ACTIVE'"
               + " AND ABTEILUNG_ID IN (:divisionIds)")
+  List<UUID> findRawEmployeeRefsByDivisionIds(
+      @Param("divisionIds") Collection<Long> divisionIds, @Param("limit") int limit);
+
+  /** Aktive auswaehlbare Personen, vor der Groessengrenze mit derselben Regel wie die Vorschau. */
+  @NovaQuery(
+      value =
+          "SELECT DISTINCT TOP (:limit) m.MITARBEITER_REF FROM TASK_ABTEILUNG_MITGLIED m"
+              + " JOIN PROD_BENUTZER b ON b.EXTERNALID = m.MITARBEITER_REF"
+              + " AND b.ENTITY_STATUS = 'ACTIVE' AND "
+              + PersonFirmEligibilitySql.STANDARD
+              + " WHERE m.TENANT_ID = :tenantId AND m.ENTITY_STATUS = 'ACTIVE'"
+              + " AND m.ABTEILUNG_ID IN (:divisionIds)",
+      mssql =
+          "SELECT DISTINCT TOP (:limit) m.MITARBEITER_REF FROM [dbo].[TASK_ABTEILUNG_MITGLIED] m"
+              + " JOIN [dbo].[PROD_BENUTZER] b ON b.EXTERNALID = m.MITARBEITER_REF"
+              + " AND b.ENTITY_STATUS = 'ACTIVE' AND "
+              + PersonFirmEligibilitySql.MSSQL
+              + " WHERE m.TENANT_ID = :tenantId AND m.ENTITY_STATUS = 'ACTIVE'"
+              + " AND m.ABTEILUNG_ID IN (:divisionIds)")
+  List<UUID> findEligibleEmployeeRefsByDivisionIds(
+      @Param("divisionIds") Collection<Long> divisionIds,
+      @Param("limit") int limit,
+      @Param("personFirmSyncEnabled") boolean personFirmSyncEnabled);
+
+  /** Der Delegat bindet den Schalter fuer alle bestehenden Aufrufer. */
+  @NovaQueryDelegate(implementation = PersonFirmSelectionQueries.class)
   List<UUID> findDistinctEmployeeRefsByDivisionIds(
       @Param("divisionIds") Collection<Long> divisionIds, @Param("limit") int limit);
 }

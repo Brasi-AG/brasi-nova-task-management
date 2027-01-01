@@ -143,7 +143,7 @@ public record TaskPatchInput(
                             + " leert), sonst 400. Wirkung wie mentions am Kommentar: Mitglieder"
                             + " der Aufgabe erhalten eine MENTION 'Du wurdest in der"
                             + " Aufgabenbeschreibung erwaehnt.' (auch bei stummgeschalteter"
-                            + " Aufgabe), aktive Benutzer des eigenen Mandanten, die noch kein"
+                            + " Aufgabe), fuer den Mandanten auswaehlbare aktive Personen, die noch kein"
                             + " Mitglied sind, werden mit der Berechtigung TASK_WRITE als"
                             + " Beteiligte hinzugefuegt und erhalten die MENTION, sonst still"
                             + " verworfen. Fremde Teilnehmer der Aufgabe mit Schreibrecht (laufende,"
@@ -175,7 +175,9 @@ public record TaskPatchInput(
                             + " unbekannte, nicht aktive oder mandantenfremde Abteilung und mehr als"
                             + " 200 verschiedene Personen in den erwaehnten Abteilungen zusammen"
                             + " (Vorgabe, konfigurierbar). Vorschlaege liefert GET"
-                            + " /api/v1/tasks/divisions.",
+                            + " /api/v1/tasks/divisions; memberCount zaehlt auswaehlbare aktive"
+                            + " Personen. Die Personengrenze kann mehr Mitglieder zaehlen, daher darf"
+                            + " der Client memberCount nicht gegen die Grenze vorpruefen.",
                     nullable = true),
             schema =
                 @Schema(

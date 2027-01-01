@@ -60,11 +60,10 @@ public class DivisionCandidateController {
           unbekannte, nicht aktive und mandantenfremde Abteilungen erscheinen nie.
 
           Je Abteilung: divisionId (der Wert fuer divisionMentions), name (null, solange \
-          application keinen Namen geliefert hat) und memberCount (Mitglieder mit Unterabteilungen, \
-          die einen aktiven Benutzer im eigenen Mandanten haben: so viele Personen erreicht eine \
-          Erwaehnung hoechstens). memberCount zaehlt nur aktive Benutzer; die Personengrenze der \
-          Erwaehnung am Kommentar zaehlt dagegen alle Mitglieder, auch solche ohne aktiven \
-          Benutzer. Ein Client darf memberCount daher nicht gegen diese Grenze vorpruefen.
+          application keinen Namen geliefert hat) und memberCount (auswaehlbare aktive Personen \
+          der Abteilung mit Unterabteilungen: so viele Personen erreicht eine Erwaehnung \
+          hoechstens). Die Personengrenze der Erwaehnung kann mehr Mitglieder zaehlen. Ein \
+          Client darf memberCount daher nicht gegen diese Grenze vorpruefen.
 
           Suche: q filtert als Teiltreffer ueber den Namen, unabhaengig von Gross- und \
           Kleinschreibung; Leerzeichen aussen werden entfernt (danach hoechstens 200 Zeichen, \

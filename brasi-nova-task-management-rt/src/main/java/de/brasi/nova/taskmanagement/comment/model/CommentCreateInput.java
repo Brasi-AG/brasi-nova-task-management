@@ -56,14 +56,14 @@ public record CommentCreateInput(
                 @Schema(
                     description =
                         "UUIDs der erwaehnten Benutzer (hoechstens 100, keine null-Elemente; null oder"
-                            + " fehlend = keine). Mitglieder der Aufgabe erhalten eine MENTION. Aktive"
-                            + " Benutzer des eigenen Mandanten, die noch kein Mitglied sind (auch"
+                            + " fehlend = keine). Mitglieder der Aufgabe erhalten eine MENTION. Fuer den"
+                            + " Mandanten auswaehlbare aktive Personen, die noch kein Mitglied sind (auch"
                             + " Ausgetretene und Personen mit deaktivierter Teilnehmerzeile; der Benutzer"
                             + " selbst ist aktiv), werden als Beteiligte hinzugefuegt und erhalten nur die"
                             + " MENTION, wenn die aufrufende Person Beteiligte hinzufuegen darf"
                             + " (Berechtigung TASK_WRITE wie bei POST /participants); sonst werden sie"
-                            + " still verworfen. Ist eine erwaehnte Person kein aktiver Benutzer des"
-                            + " Mandanten der Aufgabe, aber fremder Teilnehmer mit Schreibrecht"
+                            + " still verworfen. Ist eine erwaehnte Person fuer den Mandanten der Aufgabe"
+                            + " nicht auswaehlbar, aber fremder Teilnehmer mit Schreibrecht"
                             + " (laufende, nicht ausgetretene Beteiligung ueber ihre eigene Firma),"
                             + " erhaelt sie die MENTION in ihrer Firma und wird nie als Beteiligte"
                             + " aufgenommen. Unbekannte und inaktive UUIDs sowie mandantenfremde"
@@ -87,7 +87,7 @@ public record CommentCreateInput(
                             + " zum Zeitpunkt des Kommentars kennt (Momentaufnahme: spaetere"
                             + " Aenderungen der Abteilung wirken nicht nach). Die Personen werden mit"
                             + " mentions vereinigt und dedupliziert und dann wie mentions behandelt:"
-                            + " Personen ohne aktiven Benutzer im eigenen Mandanten fallen still weg"
+                            + " Fuer den Mandanten nicht auswaehlbare Personen fallen still weg"
                             + " (ausser fremden Teilnehmern mit Schreibrecht: sie erhalten die MENTION"
                             + " in ihrer Firma und werden nie aufgenommen),"
                             + " die aufrufende Person und der Empfaenger einer REPLY erhalten keine"
@@ -98,7 +98,10 @@ public record CommentCreateInput(
                             + " Text fuer alle Faelle) und mehr als 200 verschiedene Personen in den"
                             + " erwaehnten Abteilungen zusammen (Vorgabe, konfigurierbar; mentions"
                             + " zaehlt nicht mit). Eine aktive Abteilung ohne Mitglieder ist kein"
-                            + " Fehler. Vorschlaege liefert GET /api/v1/tasks/divisions.",
+                            + " Fehler. Vorschlaege liefert GET /api/v1/tasks/divisions; memberCount"
+                            + " zaehlt auswaehlbare aktive Personen. Die Personengrenze kann mehr"
+                            + " Mitglieder zaehlen, daher darf der Client memberCount nicht gegen"
+                            + " die Grenze vorpruefen.",
                     nullable = true),
             schema =
                 @Schema(

@@ -82,6 +82,19 @@ class TaskKeysetSqlTest {
         .hasSize(3);
   }
 
+  /** Der Firmenbezug der Beteiligung schraenkt den Stammnamen nicht ein. */
+  @Test
+  void archive_names_use_the_unique_person_row_inside_the_task_participant_scope()
+      throws IllegalAccessException {
+    for (final var type : List.of(TaskKeysetSql.Std.class, TaskKeysetSql.Ms.class)) {
+      for (final String name : List.of("OWN_MATCH", "FOREIGN_MATCH")) {
+        assertThat(constants(type).get(name))
+            .contains("b.EXTERNALID = sp.PARTICIPANT_REF", "sp.TASK_ID = t.ID")
+            .doesNotContain("b.TENANT_ID = sp.PARTICIPANT_TENANT_ID");
+      }
+    }
+  }
+
   /** Ersetzt {@code [dbo].[NAME]} durch {@code NAME}. */
   private static String stripSchema(final String sql) {
     return sql == null ? null : sql.replaceAll("\\[dbo\\]\\.\\[(\\w+)\\]", "$1");

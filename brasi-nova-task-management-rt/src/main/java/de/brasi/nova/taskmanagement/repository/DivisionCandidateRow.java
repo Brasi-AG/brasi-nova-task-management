@@ -9,6 +9,6 @@ import java.util.UUID;
  *
  * @param divisionRef UUID der Abteilung in application ({@code ABTEILUNG_REF})
  * @param name Anzeigename, {@code null}, solange application keinen liefert
- * @param memberCount Mitglieder der Abteilung mit aktivem Benutzer im selben Mandanten
+ * @param memberCount auswaehlbare aktive Benutzer der Abteilung; ausgeschaltet nur Stammfirma
  */
 public record DivisionCandidateRow(UUID divisionRef, String name, int memberCount) {}
